@@ -67,6 +67,7 @@ import {
   fetchWithValidatedRedirects,
   validateUrlNotBlocked,
 } from './utils/network.js';
+import {raceWithTimeout} from './utils/raceWithTimeout.js';
 import type {TaskQueue, TaskRunner} from './utils/TaskRunner.js';
 import {isAllowedUrl} from './utils/url.js';
 
@@ -143,6 +144,41 @@ const FEATURE_CONTROLLERS: readonly FeatureController[] = [
 // before a reconnect then fails to resolve instead of hitting an unrelated
 // page of the reconnected browser.
 let nextPageId = 1;
+
+// Chrome cannot cancel an extension install or uninstall, so this bounds only
+// how long we wait.
+const EXTENSION_OPERATION_TIMEOUT_MS = 30_000;
+
+function extensionTimeoutError(
+  action: 'install' | 'uninstall',
+  timeoutMs: number,
+): Error {
+  if (action === 'install') {
+    return new Error(
+      `Timed out after ${timeoutMs}ms waiting for Chrome to install the ` +
+        `extension. Chrome cannot cancel an in-flight install, so it may ` +
+        `still complete. Check list_extensions before retrying.`,
+    );
+  }
+  return new Error(
+    `Timed out after ${timeoutMs}ms waiting for Chrome to uninstall the ` +
+      `extension. Chrome cannot cancel an in-flight uninstall, so it may ` +
+      `still complete. Check list_extensions before retrying: if the ` +
+      `extension is already gone, a retry fails with "could not find ` +
+      `extension".`,
+  );
+}
+
+function raceExtensionOperation<T>(
+  operation: Promise<T>,
+  action: 'install' | 'uninstall',
+): Promise<T> {
+  return raceWithTimeout(operation, {
+    timeoutMs: EXTENSION_OPERATION_TIMEOUT_MS,
+    createError: () =>
+      extensionTimeoutError(action, EXTENSION_OPERATION_TIMEOUT_MS),
+  });
+}
 
 export class McpContext implements Context, BrowserlessContext {
   logger: Logger;
@@ -282,10 +318,11 @@ export class McpContext implements Context, BrowserlessContext {
   }
 
   /**
-   * Stops and saves active screencast recordings across all pages when
-   * screencast tools are disabled.
+   * Stops and saves active screencast recordings across all pages.
    */
-  async releaseScreencasts(): Promise<void> {
+  async releaseScreencasts(
+    reason = 'screencast tools were disabled',
+  ): Promise<void> {
     for (const mcpPage of this.#allMcpPages()) {
       const screenRecorderData = mcpPage.getScreenRecorder();
       if (!screenRecorderData) {
@@ -296,7 +333,7 @@ export class McpContext implements Context, BrowserlessContext {
       try {
         await recorder.stop();
         this.logger?.(
-          `The screencast recording was stopped and saved to ${filePath} because screencast tools were disabled.`,
+          `The screencast recording was stopped and saved to ${filePath} because ${reason}.`,
         );
       } catch (err) {
         this.logger?.('Failed to stop the screencast recording', err);
@@ -317,10 +354,11 @@ export class McpContext implements Context, BrowserlessContext {
   }
 
   /**
-   * Discards recorded performance traces and stops any running trace when
-   * performance tools are disabled.
+   * Discards recorded performance traces and stops any running trace.
    */
-  async releasePerformanceTrace(): Promise<void> {
+  async releasePerformanceTrace(
+    reason = 'performance tools were disabled',
+  ): Promise<void> {
     this.#traceResults = [];
     for (const mcpPage of this.#allMcpPages()) {
       if (!mcpPage.isRunningPerformanceTrace()) {
@@ -333,7 +371,7 @@ export class McpContext implements Context, BrowserlessContext {
         this.logger?.('Failed to stop the performance trace', err);
       }
       this.logger?.(
-        'The running performance trace was discarded because performance tools were disabled.',
+        `The running performance trace was discarded because ${reason}.`,
       );
     }
   }
@@ -425,6 +463,18 @@ export class McpContext implements Context, BrowserlessContext {
     this.#serviceWorkerCollector = undefined;
     this.#browser = undefined;
     this.#browserReady = undefined;
+  }
+
+  /**
+   * Releases all state bound to the current browser connection before the
+   * browser is closed or disconnected, while preserving `#hasConnected` so the
+   * next connection surfaces a reconnect notice.
+   */
+  onBrowserClosed(): void {
+    if (!this.#browser) {
+      return;
+    }
+    this.#resetBrowserState();
   }
 
   dispose(): void {
@@ -751,8 +801,12 @@ export class McpContext implements Context, BrowserlessContext {
     return notice;
   }
 
+  #findPageById(pageId: number): McpPage | undefined {
+    return this.#mcpPages.values().find(mcpPage => mcpPage.id === pageId);
+  }
+
   getPageById(pageId: number): McpPage {
-    const page = this.#mcpPages.values().find(mcpPage => mcpPage.id === pageId);
+    const page = this.#findPageById(pageId);
     if (!page) {
       throw new Error('No page found');
     }
@@ -760,13 +814,16 @@ export class McpContext implements Context, BrowserlessContext {
   }
 
   /**
-   * The queue for tasks on page `pageId`. The queue exists before the page
-   * does, so a tool call can enter it before the browser connects. It is a
-   * child of {@link taskQueue}.
+   * The queue for tasks on page `pageId`, a child of {@link taskQueue}.
+   * Returns {@link taskQueue} when no page has this id, for example before
+   * the browser connects. No queue is stored for such an id.
    */
   pageTaskQueue(pageId: number): TaskQueue {
     let queue = this.#pageTaskQueues.get(pageId);
     if (!queue) {
+      if (!this.#findPageById(pageId)) {
+        return this.taskQueue;
+      }
       queue = this.#taskRunner.createQueue(this.taskQueue);
       this.#pageTaskQueues.set(pageId, queue);
     }
@@ -995,6 +1052,9 @@ export class McpContext implements Context, BrowserlessContext {
   }
 
   #isPageTarget(target: Target): boolean {
+    if (target.subtype()) {
+      return false;
+    }
     const existingMcpPage =
       this.#mcpPages.get(target) ??
       (this.#selectedPage?.target === target ? this.#selectedPage : undefined);
@@ -1106,25 +1166,18 @@ export class McpContext implements Context, BrowserlessContext {
   }
 
   async installExtension(extensionPath: string): Promise<string> {
-    const id = await Promise.race([
+    const extension = await raceExtensionOperation(
       this.browser.installExtension(extensionPath),
-      new Promise<string>((_, rej) =>
-        setTimeout(() => rej(new Error('Timeout installing extension')), 30000),
-      ),
-    ]);
-    return id;
+      'install',
+    );
+    return extension.id;
   }
 
   async uninstallExtension(id: string): Promise<void> {
-    await Promise.race([
+    await raceExtensionOperation(
       this.browser.uninstallExtension(id),
-      new Promise<void>((_, rej) =>
-        setTimeout(
-          () => rej(new Error('Timeout uninstalling extension')),
-          30000,
-        ),
-      ),
-    ]);
+      'uninstall',
+    );
   }
 
   async triggerExtensionAction(id: string): Promise<void> {

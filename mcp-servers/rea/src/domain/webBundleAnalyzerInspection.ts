@@ -27,6 +27,7 @@ import type { JavaScriptOpenReceiverFact } from "./javascript/javascriptSemantic
 import { isIntrinsicMapLookup } from "./javascript/javascriptSemanticIntrinsicInstances.js";
 import { isUnmodifiedGlobalReference } from "./javascript/javascriptSemanticGlobalReference.js";
 import {
+  stringValue,
   semanticStaticPropertyKey,
   isNullishJavaScriptSyntax,
   staticObjectProperty,
@@ -37,7 +38,6 @@ import {
   STATIC_ROUTE_CALL_NAMES,
   calleeName,
   endpointArgument,
-  stringValue,
 } from "./javascript/javascriptStaticAnalysisHelpers.js";
 import {
   location,
@@ -158,15 +158,15 @@ export const analyzeScript = (
         node: endpoint.node,
         accumulator,
       });
-  if (index.bindings.returnedReferenceWidenings.size > 0)
+  if (index.bindings.observations.returnedReferenceWidenings.size > 0)
     accumulator.widenedScripts.push(script.script_key);
   // Finishing route recovery can itself exhaust a getter or alias budget.
   // Snapshot the evaluator's facts only after every consumer has finished.
   const routeFacts = completeSemanticSteps(routeScan.finishSteps());
   const { bindings } = index;
   const reached = new Set([
-    ...bindings.valueResourceLimits,
-    ...bindings.getterResourceLimits,
+    ...bindings.observations.valueResourceLimits,
+    ...bindings.observations.getterResourceLimits,
   ]);
   return {
     routeFacts,
@@ -608,60 +608,42 @@ const basis = (script: IncludedScript, detector: string) => ({
   detector,
 });
 
-const vendorDetectors: readonly {
-  readonly value: string;
-  readonly detector: string;
-  readonly patterns: readonly string[];
-  readonly confidence: Inference["confidence"];
-  readonly kind: Inference["kind"];
-}[] = [
-  {
-    value: "webpack",
-    detector: "webpack-runtime",
-    patterns: ["__webpack_require__"],
-    confidence: "high",
-    kind: "bundle_runtime",
-  },
-  {
-    value: "Vite",
-    detector: "vite-runtime",
-    patterns: ["__vite__", "import.meta.hot"],
-    confidence: "medium",
-    kind: "bundle_runtime",
-  },
-  {
-    value: "React",
-    detector: "react-runtime",
-    patterns: ["__REACT_DEVTOOLS_GLOBAL_HOOK__", "React.createElement"],
-    confidence: "medium",
-    kind: "vendor_fingerprint",
-  },
-  {
-    value: "Vue",
-    detector: "vue-runtime",
-    patterns: ["__VUE__", "createApp("],
-    confidence: "medium",
-    kind: "vendor_fingerprint",
-  },
-  {
-    value: "Next.js",
-    detector: "next-runtime",
-    patterns: ["__NEXT_DATA__", "/_next/"],
-    confidence: "high",
-    kind: "vendor_fingerprint",
-  },
-  {
-    value: "Angular",
-    detector: "angular-runtime",
-    patterns: ["ɵɵdefineComponent"],
-    confidence: "high",
-    kind: "vendor_fingerprint",
-  },
-  {
-    value: "Svelte",
-    detector: "svelte-runtime",
-    patterns: ["svelte/internal"],
-    confidence: "medium",
-    kind: "vendor_fingerprint",
-  },
-];
+const vendorDetector = (
+  value: string,
+  detector: string,
+  patterns: readonly string[],
+  confidence: Inference["confidence"],
+  kind: Inference["kind"] = "vendor_fingerprint",
+) => ({ value, detector, patterns, confidence, kind });
+
+const vendorDetectors = [
+  vendorDetector(
+    "webpack",
+    "webpack-runtime",
+    ["__webpack_require__"],
+    "high",
+    "bundle_runtime",
+  ),
+  vendorDetector(
+    "Vite",
+    "vite-runtime",
+    ["__vite__", "import.meta.hot"],
+    "medium",
+    "bundle_runtime",
+  ),
+  vendorDetector(
+    "React",
+    "react-runtime",
+    ["__REACT_DEVTOOLS_GLOBAL_HOOK__", "React.createElement"],
+    "medium",
+  ),
+  vendorDetector("Vue", "vue-runtime", ["__VUE__", "createApp("], "medium"),
+  vendorDetector(
+    "Next.js",
+    "next-runtime",
+    ["__NEXT_DATA__", "/_next/"],
+    "high",
+  ),
+  vendorDetector("Angular", "angular-runtime", ["ɵɵdefineComponent"], "high"),
+  vendorDetector("Svelte", "svelte-runtime", ["svelte/internal"], "medium"),
+] as const;

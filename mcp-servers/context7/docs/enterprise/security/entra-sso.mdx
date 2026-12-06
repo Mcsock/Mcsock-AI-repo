@@ -43,7 +43,7 @@ Deployments that already saved settings in the older **Microsoft Entra ID** tab 
 By default, every user in your tenant can try to sign in. To restrict access, open **Properties** on the Context7 Enterprise application, set **Assignment required?** to **Yes**, and click **Save**.
 
 <Frame>
-  ![Enterprise app Properties page with Assignment required set to Yes](/images/enterprise/entra-sso/05-assignment-required.png)
+  <img src="/images/enterprise/entra-sso/05-assignment-required.png" alt="Enterprise app Properties page with Assignment required set to Yes" />
 </Frame>
 
 Then open **Users and groups**, click **+ Add user/group**, and assign the users or groups that can sign in. Assign yourself, so that you can test the flow.
@@ -89,6 +89,10 @@ To map Entra app roles instead of groups, set **Groups claim** to `roles` and en
 
 Click **Check configuration**, then **Save and apply**. Open `/login` in a private browser window to test the sign-in.
 
+## Sign-in from MCP clients
+
+With [OAuth sign-in for MCP clients](/enterprise/security/mcp-oauth), MCP clients use the same Entra sign-in. After Entra sends the user back, Context7 returns to the client's consent step. No change to the Entra app registration is needed.
+
 ## Troubleshooting
 
 ### `AADSTS50011: redirect URI mismatch`
@@ -110,6 +114,6 @@ Create a new secret in **Certificates & secrets**, paste the new **Value** into 
 ## What this does *not* cover
 
 - **SCIM provisioning**. Context7 creates users when they first sign in. It does not sync the whole directory.
-- **Revoking sessions**. When you remove a user in Entra, their existing Context7 sessions stay valid until they expire, after at most 7 days. To block the user at once, open **Members** and choose **Disable sign-in** in the user's row menu.
+- **Revoking sessions**. When you remove a user in Entra, their existing Context7 sessions stay valid until they expire, after at most 7 days, and their MCP client authorizations and personal API keys keep working. To block the user at once, open **Members** and choose **Disable sign-in** in the user's row menu.
 
 If you run into a problem that this page does not cover, contact [context7@upstash.com](mailto:context7@upstash.com) with the **Request Id** from the Microsoft error page.

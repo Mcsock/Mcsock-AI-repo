@@ -3,14 +3,14 @@
 > *"Every repo I need to vibe code"*  
 > Bộ sưu tập tập trung các **Agent Skills**, **MCP Servers**, và **Code Intelligence Tools** tối tân nhất dành cho lập trình viên AI & Vibe Coders (tương thích toàn diện với Google Antigravity, Cursor, Claude Code, Copilot, Codex...).
 >
-> 🤖 **Dành cho AI Agent:** Đọc ngay [**`AGENTS.md`**](./AGENTS.md) để biết bảng điều phối tác vụ (Task Routing Matrix), cách cài đặt và cú pháp CLI chi tiết cho toàn bộ 19 công cụ trong kho này!
+> 🤖 **Dành cho AI Agent:** Đọc [**`AGENTS.md`**](./AGENTS.md) (bộ điều hướng ICM `<60` dòng) -> [**`CONTEXT.md`**](./CONTEXT.md) để chỉ nạp đúng skill/tool mà project cần, thay vì đọc toàn bộ 20 kho vũ khí cùng lúc!
 
 ---
 
 ## 🧭 Mục lục
 
 1. [Cấu trúc Monorepo](#-cấu-trúc-monorepo)
-2. [Danh mục 19 Vũ khí Vibe Coding](#-danh-mục-19-vũ-khí-vibe-coding)
+2. [Danh mục 20 Vũ khí Vibe Coding](#-danh-mục-20-vũ-khí-vibe-coding)
    - [🧠 1. Agent Skills (Quy tắc & Tư duy)](#1-agent-skills-quy-tắc--tư-duy-lập-trình)
    - [🔌 2. MCP Servers (Giao thức mở rộng)](#2-mcp-servers-giao-thức-mở-rộng-siêu-năng-lực)
    - [🛠️ 3. Tools & Frameworks (Phân tích mã nguồn)](#3-tools--frameworks-phân-tích-mã-nguồn--research)
@@ -23,22 +23,35 @@
 
 ```text
 Mcsock-AI-repo/
-├── AGENTS.md                   # Sổ tay hướng dẫn cài đặt & sử dụng toàn diện cho mọi AI Agent
+├── AGENTS.md                   # [L0 Catalog] Điều hướng chính (<60 dòng, tiết kiệm token)
+├── CLAUDE.md                   # [L0 Pointer] @AGENTS.md cho Claude Code
+├── GEMINI.md                   # [L0 Pointer] @./AGENTS.md cho Gemini CLI
+├── CONTEXT.md                  # [L1 Contract] Quy tắc chọn lọc theo project & kiểm tra ICM
+├── _shared/                    # [L3 Factory] Playbook dùng chung (routing, combos, install)
+│   ├── routing-matrix.md       # Bảng điều phối + hướng dẫn chọn lọc theo loại project
+│   ├── synergy-pipelines.md    # Sơ đồ Mermaid & 9 Combo phối hợp
+│   └── agent-install.md        # Cách nạp có chọn lọc vào từng AI Agent
+├── _tools/
+│   └── links.py                # Script ICM kiểm tra link & input path
 ├── skills/                     # Bộ kỹ năng, quy tắc & system prompts cho AI Agent
+│   ├── CONTEXT.md              # [L2 Shelf] Danh mục & khi nào nên nạp 8 bộ Skills
 │   ├── karpathy-skills/        # Triết lý code thực dụng của Andrej Karpathy
 │   ├── fable-5-skills/         # Bộ 10 kỹ năng kiểm soát kỷ luật hành vi & runtime của Agent
 │   ├── ui-ux-pro-max/          # Thiết kế UI/UX đỉnh cao, design tokens & hệ thống màu
 │   ├── spec-kit/               # Quy chuẩn đặc tả kỹ thuật trước khi code từ GitHub
 │   ├── replica-skills/         # Bộ kỹ năng phân tích, reverse engineer & clone full-stack app
 │   ├── universal-modder/       # Kỹ năng refactor & can thiệp AST code đa ngôn ngữ
-│   └── mattpocock-skills/      # Bộ kỹ năng lập trình TypeScript & Web chuyên sâu
+│   ├── mattpocock-skills/      # Bộ kỹ năng lập trình TypeScript & Web chuyên sâu
+│   └── icm-architect/          # Thiết kế workspace & quy trình cho Agent bằng cấu trúc thư mục ICM
 │
 ├── mcp-servers/                # Giao thức Model Context Protocol mở rộng cho Agent
+│   ├── CONTEXT.md              # [L2 Shelf] Hướng dẫn bật chọn lọc 3 MCP Servers
 │   ├── context7/               # Tra cứu live documentation thư viện chính thức (chống bịa code)
 │   ├── chrome-devtools/        # Tự động hóa trình duyệt, test UI, đo lường a11y & Core Web Vitals
 │   └── rea/                    # Reverse Engineering Anything (dịch ngược APK, binary, web)
 │
 ├── tools/                      # Công cụ CLI & Framework phân tích mã nguồn
+│   ├── CONTEXT.md              # [L2 Shelf] Cài đặt & CLI cho 9 Tools & Frameworks
 │   ├── graphify/               # Xây dựng đồ thị tri thức (Knowledge Graph AST) cho codebase
 │   ├── agent-reach/            # Công cụ cào dữ liệu web, mạng xã hội đa nền tảng cho Agent
 │   ├── skillspector/           # NVIDIA SkillSpector: Kiểm định & đánh giá chất lượng Agent Skills
@@ -50,14 +63,15 @@ Mcsock-AI-repo/
 │   └── cli-anything/
 │
 ├── scripts/
-│   └── sync-upstream.ps1       # Script 1-click kéo cập nhật mới nhất từ 19 repo gốc
+│   ├── sync-upstream.ps1       # Script 1-click kéo cập nhật mới nhất từ 20 repo gốc
+│   └── check-icm.ps1           # Script chạy _tools/links.py kiểm tra toàn bộ liên kết ICM
 │
 └── README.md
 ```
 
 ---
 
-## 🧰 Danh mục 19 Vũ khí Vibe Coding
+## 🧰 Danh mục 20 Vũ khí Vibe Coding
 
 ### 1. Agent Skills (Quy tắc & Tư duy Lập trình)
 
@@ -70,6 +84,7 @@ Mcsock-AI-repo/
 | **`replica-skills`** | [Jakeschincariol/replica-skill](https://github.com/Jakeschincariol/replica-skill) | Quy trình bóc tách sản phẩm: lập kế hoạch clone kiến trúc, thiết kế database, tái tạo giao diện và dựng backend tương đương cho một ứng dụng có sẵn. |
 | **`universal-modder`** | [rehan-remade/universal-modder](https://github.com/rehan-remade/universal-modder) | Kỹ năng can thiệp và sửa đổi mã nguồn đa ngôn ngữ dựa trên AST, an toàn và hạn chế tối đa sinh side-effect. |
 | **`mattpocock-skills`** | [mattpocock/skills](https://github.com/mattpocock/skills) | Bộ skill đỉnh cao dành cho TypeScript, React, Next.js và web development hiện đại từ Matt Pocock. |
+| **`icm-architect`** | [RinDig/icm-architect](https://github.com/RinDig/icm-architect) | Thiết kế bất kỳ quy trình, ý tưởng, knowledge base hoặc tái cấu trúc thư mục/Obsidian vault có sẵn thành **ICM workspace** (cấu trúc thư mục làm kiến trúc cho Agent), kèm script kiểm tra link, trích dẫn, index và sơ đồ. |
 
 ---
 
@@ -133,9 +148,10 @@ Kho vũ khí này đi kèm script tự động hóa PowerShell `scripts/sync-ups
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\sync-upstream.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\check-icm.ps1
 ```
 
-Script sẽ tự động kéo các commit mới nhất từ 19 repo gốc và ghi đè an toàn vào Monorepo của bạn.
+Script `sync-upstream.ps1` tự động kéo các commit mới nhất từ 20 repo gốc vào các thư mục upstream (không chạm tới lớp điều hướng ICM), sau đó `check-icm.ps1` kiểm tra mọi đường dẫn liên kết trong repo.
 
 ---
 

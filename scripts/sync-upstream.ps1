@@ -14,6 +14,7 @@ $repos = @(
     [PSCustomObject]@{ Cat = "skills";      Name = "mattpocock-skills"; Url = "https://github.com/mattpocock/skills.git" },
     [PSCustomObject]@{ Cat = "skills";      Name = "fable-5-skills";    Url = "https://github.com/kpab/claude-fable-5-skills.git" },
     [PSCustomObject]@{ Cat = "skills";      Name = "ui-ux-pro-max";     Url = "https://github.com/nextlevelbuilder/ui-ux-pro-max-skill.git" },
+    [PSCustomObject]@{ Cat = "skills";      Name = "icm-architect";     Url = "https://github.com/RinDig/icm-architect.git" },
     [PSCustomObject]@{ Cat = "mcp-servers"; Name = "context7";          Url = "https://github.com/upstash/context7.git" },
     [PSCustomObject]@{ Cat = "mcp-servers"; Name = "chrome-devtools";   Url = "https://github.com/ChromeDevTools/chrome-devtools-mcp.git" },
     [PSCustomObject]@{ Cat = "mcp-servers"; Name = "rea";               Url = "https://github.com/morluto/rea.git" },

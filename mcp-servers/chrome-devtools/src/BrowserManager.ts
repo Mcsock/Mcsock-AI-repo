@@ -18,12 +18,78 @@ import type {
   PuppeteerNode,
 } from './third_party/browser.js';
 import {loadBrowser, Mutex} from './third_party/index.js';
+import {devToolsActivePortPermissionError} from './utils/errorHandling.js';
 import {
   logger,
   puppeteerLogger,
   redactConnectOptionsForLogging,
 } from './utils/logger.js';
 import {isAllowedUrl} from './utils/url.js';
+
+/**
+ * Leaf error codes from Node `fetch()` (undici) and `ws` that mean the
+ * DevTools endpoint was briefly unreachable, e.g. Chrome is still starting.
+ */
+const TRANSIENT_CONNECT_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EPIPE',
+  'EAI_AGAIN',
+  'UND_ERR_SOCKET',
+]);
+
+const CONNECT_RETRY_ATTEMPTS = 3;
+const CONNECT_RETRY_BASE_DELAY_MS = 250;
+
+/**
+ * Returns the transient leaf code of a connect error, or undefined if the
+ * error is permanent or unrecognized. Follows `cause` to the root, unwraps
+ * `ws` ErrorEvents via `.error`, and requires every `AggregateError` entry
+ * to be transient.
+ */
+function extractTransientConnectCode(
+  error: unknown,
+  seen = new Set<unknown>(),
+): string | undefined {
+  if (typeof error !== 'object' || error === null || seen.has(error)) {
+    return undefined;
+  }
+  seen.add(error);
+
+  if (!(error instanceof Error)) {
+    return 'error' in error
+      ? extractTransientConnectCode(error.error, seen)
+      : undefined;
+  }
+
+  if (error instanceof AggregateError) {
+    if (error.errors.length === 0) {
+      return undefined;
+    }
+    let firstCode: string | undefined;
+    for (const inner of error.errors) {
+      const code = extractTransientConnectCode(inner, seen);
+      if (!code) {
+        return undefined;
+      }
+      firstCode ??= code;
+    }
+    return firstCode;
+  }
+
+  if (error.cause !== undefined) {
+    return extractTransientConnectCode(error.cause, seen);
+  }
+
+  if (
+    'code' in error &&
+    typeof error.code === 'string' &&
+    TRANSIENT_CONNECT_CODES.has(error.code)
+  ) {
+    return error.code;
+  }
+  return undefined;
+}
 
 export interface BrowserManagerOptions {
   logFile?: fs.WriteStream;
@@ -193,7 +259,9 @@ export class BrowserManager {
       throw new Error('Connection attempt was abandoned before it completed.');
     }
     if (!this.#browser?.connected) {
-      await this.#initBrowser();
+      await this.#initBrowser(
+        () => this.#closingCount > 0 || this.#browserAttempt !== attempt,
+      );
     }
     if (
       this.#closingCount > 0 ||
@@ -233,13 +301,13 @@ export class BrowserManager {
     this.#forgetCurrentBrowser();
   }
 
-  async #initBrowser(): Promise<Browser> {
+  async #initBrowser(isAborted: () => boolean): Promise<Browser> {
     if (
       this.#config.resolved.browserUrl ||
       this.#config.resolved.wsEndpoint ||
       this.#config.resolved.autoConnect
     ) {
-      return await this.#connect();
+      return await this.#connect(isAborted);
     }
     return await this.#launch();
   }
@@ -335,8 +403,9 @@ export class BrowserManager {
       if (this.#options.logFile) {
         // FIXME: we are probably subscribing too late to catch startup logs. We
         // should expose the process earlier or expose the getRecentLogs() getter.
-        browser.process()?.stderr?.pipe(this.#options.logFile);
-        browser.process()?.stdout?.pipe(this.#options.logFile);
+        // The log file outlives the browser, so a browser exit must not end it.
+        browser.process()?.stderr?.pipe(this.#options.logFile, {end: false});
+        browser.process()?.stdout?.pipe(this.#options.logFile, {end: false});
       }
       if (viewport) {
         const [page] = await browser.pages();
@@ -383,7 +452,7 @@ export class BrowserManager {
     }
   }
 
-  async #connect(): Promise<Browser> {
+  async #connect(isAborted: () => boolean): Promise<Browser> {
     const {
       browserUrl: browserURL,
       wsEndpoint,
@@ -448,6 +517,13 @@ export class BrowserManager {
           const browserWSEndpoint = `ws://127.0.0.1:${port}${rawPath}`;
           connectOptions.browserWSEndpoint = browserWSEndpoint;
         } catch (error) {
+          const permissionError = devToolsActivePortPermissionError(
+            error,
+            userDataDir,
+          );
+          if (permissionError) {
+            throw permissionError;
+          }
           throw new Error(
             `Could not connect to Chrome in ${userDataDir}. Check if Chrome is running and remote debugging is enabled by going to chrome://inspect/#remote-debugging.`,
             {
@@ -474,19 +550,58 @@ export class BrowserManager {
     );
     const puppeteer = await loadPuppeteer();
     try {
-      const connected = await puppeteer.connect(connectOptions);
+      const connected = await this.#connectWithRetry(
+        puppeteer,
+        connectOptions,
+        isAborted,
+      );
       logger?.('Connected Puppeteer');
       this.#browserMode = 'connected';
       this.#browser = connected;
       connected.once('disconnected', () => this.#evictIfCurrent(connected));
       return connected;
     } catch (err) {
+      const permissionError = devToolsActivePortPermissionError(err);
+      if (permissionError) {
+        throw permissionError;
+      }
       throw new Error(
         `Could not connect to Chrome. ${autoConnect ? `Check if Chrome is running and remote debugging is enabled by going to chrome://inspect/#remote-debugging.` : `Check if Chrome is running.`}`,
         {
           cause: err,
         },
       );
+    }
+  }
+
+  /**
+   * Calls puppeteer.connect() and retries it with backoff (250ms, then 500ms)
+   * only while the failure has a transient leaf code. Permanent errors, the
+   * last transient error, and any error after the attempt was closed or
+   * abandoned are rethrown unchanged.
+   */
+  async #connectWithRetry(
+    puppeteer: PuppeteerNode,
+    connectOptions: ConnectOptions,
+    isAborted: () => boolean,
+  ): Promise<Browser> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await puppeteer.connect(connectOptions);
+      } catch (error) {
+        const code = extractTransientConnectCode(error);
+        if (!code || attempt >= CONNECT_RETRY_ATTEMPTS || isAborted()) {
+          throw error;
+        }
+        const delay = CONNECT_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1);
+        logger?.(
+          `Connect attempt ${attempt} failed with ${code}, retrying in ${delay}ms`,
+        );
+        await new Promise(resolve => setTimeout(resolve, delay));
+        if (isAborted()) {
+          throw error;
+        }
+      }
     }
   }
 
