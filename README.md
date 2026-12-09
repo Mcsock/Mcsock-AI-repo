@@ -25,6 +25,7 @@
 Trước khi nạp bất kỳ skill/tool chuyên sâu nào, luôn định hình workspace theo chuẩn **Interpretable Context Methodology** ([`skills/icm-architect/SKILL.md`](./skills/icm-architect/SKILL.md), [`CONTEXT.md`](./CONTEXT.md)):
 - **L0 (`AGENTS.md` / `CLAUDE.md` / `GEMINI.md`):** File điều hướng `< 60` dòng chỉ đường cho Agent đúng nơi cần đọc.
 - **L1–L3 (`CONTEXT.md` & `_shared/`):** Mỗi thư mục chỉ giữ hợp đồng `Inputs -> Process -> Outputs -> Check`, giúp mỗi bước làm việc dưới **~8,000 tokens**.
+- **Cấu hình ICM & kiểm tra tự động:** Kiểm chứng link nội bộ, độ gọn `AGENTS.md`, đầy đủ hợp đồng `CONTEXT.md` và token budget cho 2 nhánh (`Design Track` / `Backend Track`) bằng `./scripts/check-icm.ps1`.
 - **Chỉ dùng ICM khi đúng bài toán:** Dùng cho workspace quy trình lặp lại, kho tri thức (knowledge bundle), context map, system map hoặc vault; **không** over-structure script nhỏ lẻ 1–2 file và không phá cấu trúc framework app chuẩn.
 
 ---
@@ -157,7 +158,7 @@ Mcsock-AI-repo/
 ## 🔄 Cài đặt chọn lọc & Đồng bộ Upstream
 
 - **Cài đặt chọn lọc theo từng project:** Xem chi tiết trong [`_shared/agent-install.md`](./_shared/agent-install.md) (nạp core trước, rồi chỉ copy phần **Design** hoặc phần **Backend** mà project cần).
-- **Cập nhật cả 34 upstream repos và kiểm tra toàn bộ link ICM:**
+- **Cập nhật cả 34 upstream repos và chạy ICM Walk-Test (link, hợp đồng & token budget):**
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\scripts\sync-upstream.ps1
   powershell -ExecutionPolicy Bypass -File .\scripts\check-icm.ps1

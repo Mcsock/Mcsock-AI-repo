@@ -25,4 +25,81 @@ if (-not (Test-Path -LiteralPath $pythonExe)) {
 }
 
 & $pythonExe -I $linksScript $repo @skipDirs
-exit $LASTEXITCODE
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+}
+
+function Get-EstimatedTokens {
+    param([string]$RelPath)
+    $full = Join-Path $repo $RelPath
+    if (-not (Test-Path -LiteralPath $full)) {
+        throw "Missing ICM file: $RelPath"
+    }
+    return [int][math]::Round(((Get-Item -LiteralPath $full).Length / 4.0))
+}
+
+$agentsPath = Join-Path $repo 'AGENTS.md'
+$agentsLines = (Get-Content -LiteralPath $agentsPath).Count
+$agentsTokens = Get-EstimatedTokens -RelPath 'AGENTS.md'
+if ($agentsLines -gt 60) {
+    throw "AGENTS.md exceeds 60-line cap ($agentsLines lines)"
+}
+if ($agentsTokens -gt 650) {
+    throw "AGENTS.md exceeds 650-token cap ($agentsTokens tokens)"
+}
+
+$requiredContracts = @(
+    'CONTEXT.md',
+    'skills\CONTEXT.md',
+    'design\CONTEXT.md',
+    'mcp-servers\CONTEXT.md',
+    'tools\CONTEXT.md',
+    'personal-config\CONTEXT.md'
+)
+foreach ($rel in $requiredContracts) {
+    $full = Join-Path $repo $rel
+    if (-not (Test-Path -LiteralPath $full)) {
+        throw "Missing contract: $rel"
+    }
+    $raw = Get-Content -LiteralPath $full -Raw -Encoding UTF8
+    $trimmed = $raw.TrimStart([char]0xFEFF)
+    if (-not $trimmed.StartsWith('---')) {
+        throw "$rel is missing YAML frontmatter"
+    }
+    if ($raw -notmatch '(?m)^## Inputs\b') {
+        throw "$rel is missing '## Inputs' section"
+    }
+    if ($raw -notmatch '(?m)^## Check\b') {
+        throw "$rel is missing '## Check' section"
+    }
+}
+
+$designTrackFiles = @(
+    'AGENTS.md',
+    'CONTEXT.md',
+    'personal-config\CONTEXT.md',
+    'design\CONTEXT.md',
+    '_shared\design-guide.md'
+)
+$backendTrackFiles = @(
+    'AGENTS.md',
+    'CONTEXT.md',
+    'personal-config\CONTEXT.md',
+    'skills\CONTEXT.md',
+    '_shared\backend-guide.md'
+)
+
+$designTokens = ($designTrackFiles | ForEach-Object { Get-EstimatedTokens -RelPath $_ } | Measure-Object -Sum).Sum
+$backendTokens = ($backendTrackFiles | ForEach-Object { Get-EstimatedTokens -RelPath $_ } | Measure-Object -Sum).Sum
+if ($designTokens -ge 4500) {
+    throw "Design Track cold-start exceeds 4500-token budget ($designTokens tokens)"
+}
+if ($backendTokens -ge 4500) {
+    throw "Backend Track cold-start exceeds 4500-token budget ($backendTokens tokens)"
+}
+
+Write-Output "[PASS] AGENTS.md: $agentsLines lines, $agentsTokens est. tokens"
+Write-Output "[PASS] Contracts validated: $($requiredContracts.Count)/$($requiredContracts.Count) (frontmatter + Inputs + Check)"
+Write-Output "[PASS] Cold-start Design Track: $designTokens est. tokens (< 4500)"
+Write-Output "[PASS] Cold-start Backend Track: $backendTokens est. tokens (< 4500)"
+exit 0

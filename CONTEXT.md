@@ -1,30 +1,32 @@
+---
+title: Mcsock-AI-repo Workspace Contract
+type: contract
+description: L1 workspace contract defining shelf roles, frozen paths, Design vs Backend isolation, and automated walk-test checks.
+tags: [icm, l1, contract, monorepo]
+---
+
 # Mcsock-AI-repo - Workspace Contract
 
-This monorepo stores 34 vendored AI repositories across four shelves (`skills/`, `design/`, `mcp-servers/`, `tools/`) plus `personal-config/`, wrapped in an ICM L0-L3 layer so agents load strictly in order: **1. ICM Architect -> 2. Global Rules -> 3. Combos (Design vs Backend)**.
+## Inputs
+- Reference: `AGENTS.md`
 
-## Priority Order & Contracts
+Do NOT load: multiple shelves simultaneously or raw vendored trees under `skills/*`, `design/*`, `mcp-servers/*`, `tools/*` before selecting the exact target file.
 
-| Step | Layer | File | Rule |
-|---|---|---|---|
-| **1** | **ICM Architect** | [skills/icm-architect/SKILL.md](skills/icm-architect/SKILL.md) | Apply L0-L3 scoping only when a project needs structured stages or knowledge maps; keep single-step scripts lean. |
-| **2** | **Global Rules** | [personal-config/CONTEXT.md](personal-config/CONTEXT.md) | Enforce No-Comments, 400k hygiene, Pre-Code User Intake + Prior-Art Search, and `karpathy` / `fable-5` discipline. |
-| **3A** | **Design Track** | [_shared/design-guide.md](_shared/design-guide.md) | Exclusive home for UI/UX, anti-slop (`impeccable`/`hallmark`), Design Systems, Figma MCP, Motion, 3D & Media combos (`D1`-`D5`). |
-| **3B** | **Backend Track** | [_shared/backend-guide.md](_shared/backend-guide.md) | Exclusive home for Architecture, DB, Code Graphs, QA/Security, CLI Harness, Desktop/Web & RE combos (`B1`-`B6`). |
+## Frozen Shelves (34 Upstream Repos + Personal Config)
 
-## Shelves & Frozen Paths
-
-| Folder | Role | Rule |
+| Path | Layer / Scope | Freeze Rule |
 |---|---|---|
-| [skills/CONTEXT.md](skills/CONTEXT.md) | Shelf L2 (`8` skill packs) | Keep subfolder names untouched for `sync-upstream.ps1`. |
-| [design/CONTEXT.md](design/CONTEXT.md) | Shelf L2 (`13` Design repos + `3` cross-refs) | Keep subfolder names untouched; cross-references `ui-ux-pro-max`, `design-md`, and `figma-context-mcp` without moving them. |
-| [mcp-servers/CONTEXT.md](mcp-servers/CONTEXT.md) | Shelf L2 (`4` MCP servers) | Keep subfolder names untouched (`figma-context-mcp`, `context7`, `chrome-devtools`, `rea`). |
-| [tools/CONTEXT.md](tools/CONTEXT.md) | Shelf L2 (`9` tools & frameworks) | Keep `tools/ponytail` path frozen (`~/.codex/config.toml` points here). |
-| [_shared/routing-matrix.md](_shared/routing-matrix.md) | Factory L3 routing (Design vs Backend profiles) | Load instead of crawling upstream READMEs. |
-| [_shared/synergy-pipelines.md](_shared/synergy-pipelines.md) | Factory L3 master flowchart (`D1`-`D5` vs `B1`-`B6`) | Route cleanly between ICM, Rules, Design, and Backend. |
-| [_shared/agent-install.md](_shared/agent-install.md) | Factory L3 selective provisioning & sync | Install strictly by project track (Core -> Design / Backend). |
+| [personal-config/CONTEXT.md](personal-config/CONTEXT.md) | L2 Global Rules & templates | Sync via [sync-personal-config.ps1](scripts/sync-personal-config.ps1); sanitize paths as `<USERPROFILE>`. |
+| [design/CONTEXT.md](design/CONTEXT.md) | L2 Design Shelf (`13` + `3` refs) | Keep folder names frozen for [sync-upstream.ps1](scripts/sync-upstream.ps1). |
+| [skills/CONTEXT.md](skills/CONTEXT.md) | L2 Skills Shelf (`8` packs) | Keep `icm-architect`, `ui-ux-pro-max`, etc. in place. |
+| [mcp-servers/CONTEXT.md](mcp-servers/CONTEXT.md) | L2 MCP Shelf (`4` servers) | Keep `figma-context-mcp`, `context7`, `chrome-devtools`, `rea` frozen. |
+| [tools/CONTEXT.md](tools/CONTEXT.md) | L2 Tools Shelf (`9` tools) | Keep `tools/ponytail` path frozen (`~/.codex/config.toml` points here). |
+| [_shared/synergy-pipelines.md](_shared/synergy-pipelines.md) | L3 Master Flow & Track Split | Routes `ICM -> Rules -> Design | Backend`. |
 
-## Maintenance & Check
+## Process
+1. Apply **ICM Architect** scoping when designing/restructuring multi-step workspaces or knowledge maps; keep single-file tasks minimal.
+2. Enforce **Global Rules** (`personal-config/` + `karpathy-guidelines` + `fable-5`): ask domain knowledge, search prior art, emit zero code comments, respect `400k` context limits.
+3. Enter **only one active track** per subtask (`_shared/design-guide.md` or `_shared/backend-guide.md`) and read only the targeted entrypoint (`< 8,000` tokens/step).
 
-- Sync personal global rules & sanitized templates: run [scripts/sync-personal-config.ps1](scripts/sync-personal-config.ps1) (`-Mode Export` or `-Mode Apply`).
-- Sync all 34 upstream repos: run [scripts/sync-upstream.ps1](scripts/sync-upstream.ps1) (supports `-Only name1,name2` for targeted refreshes and auto-prunes heavy binary caches/demo assets).
-- Check every relative link and contract input across ICM docs: run [scripts/check-icm.ps1](scripts/check-icm.ps1) (`powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1`), which wraps [_tools/links.py](_tools/links.py). Must report `0 broken`.
+## Check
+Run `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1` (wraps [_tools/links.py](_tools/links.py) plus AGENTS/contract/token gates). Must exit `0` with `0 broken` links.

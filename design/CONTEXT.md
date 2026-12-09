@@ -1,54 +1,41 @@
-# design - Vendored Design, UI, Motion, 3D & Media Shelf (13 Repos + 3 Cross-Refs)
+---
+title: design Shelf
+type: shelf
+description: 13 vendored Design/UI/Motion/3D/Video/Media repos plus 3 cross-references (ui-ux-pro-max, design-md, figma-context-mcp).
+tags: [icm, shelf, design, ui, motion, 3d]
+---
 
-Nạp có chọn lọc đúng nhóm công cụ UI/Design mà project cần; không nạp trùng lặp các thư viện cùng vai trò (ví dụ: chỉ chọn 1 giữa `shadcn-ui` và `astryx`, hoặc 1 giữa `motion` và `gsap-skills`).
+# design - Design, UI, Motion, 3D & Media Shelf (16 Weapons)
 
 ## Inputs
+- Reference: `../CONTEXT.md`
 - Reference: `../_shared/design-guide.md`
-- Reference: `../_shared/routing-matrix.md`
 
-## A. Design Taste, Vocabulary & Anti-AI-Slop (4)
+Do NOT load: Backend tools (`graphify`, `auto-ontology`, `rea`, `cli-anything`), duplicate competing UI kits together, or pruned binary/media directories (`apps/docsite`, `examples/models`, `.yarn/cache`, `site`, `demos`) — navigate directly to `skills/`, `packages/`, `src/`, `docs/`, `AGENTS.md`, or `llms.txt`.
 
-| Tool | Entrypoint | When to Load |
-|---|---|---|
-| `impeccable` | [impeccable](impeccable/.agents/skills/impeccable/SKILL.md) | Từ vựng thiết kế, critique/audit/polish UI nâng cao, chặn AI slop trước khi ship ([README](impeccable/README.md)). |
-| `hallmark` | [hallmark](hallmark/skills/hallmark/SKILL.md) | Bộ anti-AI-slop gọn nhẹ cho web/landing page ([README](hallmark/README.md)). |
-| `ui-ux-pro-max` | [ui-ux-pro-max](../skills/ui-ux-pro-max/.claude/skills/ui-ux-pro-max/SKILL.md) | Khởi tạo ý tưởng UI/UX, chọn palette màu WCAG, font pairing & bố cục trang (giữ ở `skills/`). |
-| `design-md` | [design-md](../tools/design-md/README.md) | Khóa Design Tokens vào `DESIGN.md`, kiểm tra tương phản WCAG & export Tailwind CSS (giữ ở `tools/`). |
+## Catalog
 
-## B. Design Systems, CSS & Component Libraries (4)
-
-| Tool | Entrypoint | When to Load |
-|---|---|---|
-| `astryx` | [astryx](astryx/plugins/astryx/skills/astryx/SKILL.md) | Open-source design system agent-ready trọn bộ của Meta ([AGENTS.md](astryx/AGENTS.md)). |
-| `shadcn-ui` | [shadcn-ui](shadcn-ui/skills/shadcn/SKILL.md) | Thư viện component chuẩn React/Next.js có thể copy-paste & tùy biến sâu. |
-| `tailwindcss` | [tailwindcss](tailwindcss/README.md) | Utility-first CSS v4 engine & chuẩn cấu hình `@theme` / styling. |
-| `magicui` | [magicui](magicui/skills/magic-ui/SKILL.md) | Animated UI components & hiệu ứng điểm nhấn cho landing/marketing page. |
-
-## C. Figma-to-Code Integration (1 Cross-Ref)
-
-| Tool | Entrypoint | When to Load |
-|---|---|---|
-| `figma-context-mcp` | [figma-context-mcp](../mcp-servers/figma-context-mcp/README.md) | Đọc layout, token, component tree từ link Figma đưa thẳng cho AI code UI (giữ ở `mcp-servers/`). |
-
-## D. Motion, Video & 3D Graphics (5)
-
-| Tool | Entrypoint | When to Load |
-|---|---|---|
-| `motion` | [motion AGENTS](motion/AGENTS.md) | Micro-interaction, layout animation, gesture React/JS ([improve skill](motion/.agents/skills/improve/SKILL.md)). |
-| `gsap-skills` | [gsap-core](gsap-skills/skills/gsap-core/SKILL.md) | Timeline phức tạp, ScrollTrigger, SVG morph & web storytelling. |
-| `remotion-skills` | [remotion-best-practices](remotion-skills/skills/remotion-best-practices/SKILL.md) | Render video MP4/WebM lập trình bằng React & captions/elements. |
-| `manim` | [manim](manim/README.md) | Render video minh họa toán học, đồ thị, thuật toán bằng Python. |
-| `three.js` | [three.js llms.txt](three.js/docs/llms.txt) | Đồ họa 3D WebGL / WebGPU tương tác ([AGENTS.md](three.js/AGENTS.md)). |
-
-## E. Diagrams & Visual Media Assets (2)
-
-| Tool | Entrypoint | When to Load |
-|---|---|---|
-| `excalidraw` | [excalidraw](excalidraw/AGENTS.md) | Whiteboard, sơ đồ kiến trúc tay vẽ, nhúng hoặc tự động sinh diagram. |
-| `rembg` | [rembg](rembg/README.md) | Công cụ Python/CLI tách nền ảnh tự động trước khi đưa vào UI hoặc video. |
+| Group | Weapon | Entrypoint | When to Load |
+|---|---|---|---|
+| **Taste / Anti-Slop** | `impeccable` | [impeccable](impeccable/.agents/skills/impeccable/SKILL.md) | Advanced design vocabulary, critique/audit/polish & anti-slop ([README](impeccable/README.md)). |
+| **Taste / Anti-Slop** | `hallmark` | [hallmark](hallmark/skills/hallmark/SKILL.md) | Lightweight anti-AI-slop check for web UIs ([README](hallmark/README.md)). |
+| **Taste / Tokens** | `ui-ux-pro-max` | [ui-ux-pro-max](../skills/ui-ux-pro-max/.claude/skills/ui-ux-pro-max/SKILL.md) | Initial palettes WCAG, typography & layout systems (stored in `skills/`). |
+| **Tokens CLI** | `design-md` | [design-md](../tools/design-md/README.md) | Lock `DESIGN.md` YAML tokens, check WCAG contrast & export Tailwind CSS (stored in `tools/`). |
+| **Design System** | `astryx` | [astryx](astryx/plugins/astryx/skills/astryx/SKILL.md) | Meta's agent-ready open-source design system ([AGENTS.md](astryx/AGENTS.md)). |
+| **UI Components** | `shadcn-ui` | [shadcn-ui](shadcn-ui/skills/shadcn/SKILL.md) | Default composable React/Next.js components & theme patterns. |
+| **CSS Engine** | `tailwindcss` | [tailwindcss](tailwindcss/README.md) | Tailwind CSS v4 utility engine & `@theme` tokens. |
+| **Animated UI** | `magicui` | [magicui](magicui/skills/magic-ui/SKILL.md) | Animated landing/marketing UI accents paired with Tailwind/shadcn. |
+| **Figma MCP** | `figma-context-mcp` | [figma-context-mcp](../mcp-servers/figma-context-mcp/README.md) | Fetch live Figma layout, tokens & nodes via MCP (stored in `mcp-servers/`). |
+| **UI Motion** | `motion` | [motion AGENTS](motion/AGENTS.md) | React/JS micro-interactions & gestures ([improve skill](motion/.agents/skills/improve/SKILL.md)). |
+| **Scroll Motion** | `gsap-skills` | [gsap-core](gsap-skills/skills/gsap-core/SKILL.md) | Complex GSAP timelines, ScrollTrigger & SVG animations. |
+| **Video (React)** | `remotion-skills` | [remotion](remotion-skills/skills/remotion-best-practices/SKILL.md) | Programmatic MP4/WebM videos, captions & motion compositions in React. |
+| **Video (Python)** | `manim` | [manim](manim/README.md) | Math, graph & algorithm explanation animations in Python. |
+| **3D WebGL/GPU** | `three.js` | [three.js llms.txt](three.js/docs/llms.txt) | Interactive 3D WebGL/WebGPU scenes ([AGENTS.md](three.js/AGENTS.md)). |
+| **Diagrams** | `excalidraw` | [excalidraw](excalidraw/AGENTS.md) | Hand-drawn architecture diagrams & whiteboard embeds. |
+| **Media Asset** | `rembg` | [rembg](rembg/README.md) | Automated background removal CLI/Python for UI & video assets. |
 
 ## Naming & Sync Rule
-Keep subfolder names in `design/` identical to [sync-upstream.ps1](../scripts/sync-upstream.ps1). Never copy ICM docs inside any upstream subfolder.
+Keep subfolder names in `design/` aligned with [sync-upstream.ps1](../scripts/sync-upstream.ps1). Never write inside upstream folders.
 
 ## Check
-Run `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1` from the repo root to verify all shelf links resolve.
+Run `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1` from the repo root.

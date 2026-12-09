@@ -1,25 +1,35 @@
+---
+title: tools Shelf
+type: shelf
+description: 9 vendored CLI tools and frameworks split by Core routing, Design tokens (design-md), and Backend/QA/Automation/RE workflows.
+tags: [icm, shelf, tools, cli, backend, design-md]
+---
+
 # tools - Vendored Tools & Frameworks Shelf (9 Tools)
 
-Load only the tool required by the active track or project phase. Do **not** move or rename `ponytail/` or `design-md/` because external configs and [sync-upstream.ps1](../scripts/sync-upstream.ps1) depend on exact paths.
-
 ## Inputs
-- Reference: `../_shared/routing-matrix.md`
+- Reference: `../CONTEXT.md`
 - Reference: `../_shared/design-guide.md`
 - Reference: `../_shared/backend-guide.md`
 
+Do NOT load: `design-md` during headless backend tasks, or `auto-ontology` / `cli-anything` during frontend-only UI builds. Preserve `ponytail/` path (`~/.codex/config.toml` points directly here).
+
 ## Catalog
 
-| Tool | Entrypoint | Track | Quick Setup / CLI |
+| Tool | Entrypoint | Track | Quick Command / Role |
 |---|---|---|---|
-| `skill-autopilot` | [skill-autopilot/SKILL.md](skill-autopilot/skill-autopilot/SKILL.md) | **Core Router** | Intent-to-skill router and chain resolver |
-| `design-md` | [design-md/README.md](design-md/README.md) | **Design** | `npx @google/design.md spec` / `lint` / `export --format css-tailwind` (cross-referenced in [design/CONTEXT.md](../design/CONTEXT.md)) |
-| `graphify` | [graphify/skill.md](graphify/graphify/skill.md) | **Backend** | `pip install -e tools/graphify` -> `graphify update .`, `graphify query`, `graphify path` |
-| `auto-ontology` | [auto-ontology/README.md](auto-ontology/README.md) | **Backend / DB** | Semantic DB graph + MCP (`uv sync` in `tools/auto-ontology/mcp`, skills in `auto-ontology/skills/`) |
-| `ponytail` | [ponytail/README.md](ponytail/README.md) | **Backend / QA** | Tech debt & review (`ponytail/skills/ponytail-*`). Frozen path for Codex marketplace! |
-| `skillspector` | [skill-inspector/SKILL.md](skillspector/skills/skill-inspector/SKILL.md) | **Security** | `uv run skillspector scan <path>` (in `tools/skillspector`) |
-| `cli-anything` | [cli-anything/SKILL.md](cli-anything/codex-skill/SKILL.md) | **Backend / CLI** | Build tested JSON/REPL CLI harnesses from source (`cli-anything-plugin/HARNESS.md`) |
-| `agent-desktop` | [agent-desktop/SKILL.md](agent-desktop/skills/agent-desktop/SKILL.md) | **Desktop Auto** | `npm install -g @vercellabs/agent-desktop` -> `agent-desktop snapshot -i` |
-| `agent-reach` | [agent_reach/SKILL.md](agent-reach/agent_reach/skill/SKILL.md) | **Research** | `pip install -e tools/agent-reach` -> `agent-reach doctor` |
+| `skill-autopilot` | [skill-autopilot](skill-autopilot/skill-autopilot/SKILL.md) | **Core Router** | Intent classification, deduplication & workflow chaining |
+| `design-md` | [design-md](design-md/README.md) | **Design** | `npx @google/design.md lint` / `export --format css-tailwind` (cross-ref: [design/CONTEXT.md](../design/CONTEXT.md)) |
+| `graphify` | [graphify](graphify/graphify/skill.md) | **Backend** | `graphify update .`, `graphify query` (AST codebase knowledge graph) |
+| `auto-ontology` | [auto-ontology](auto-ontology/README.md) | **Backend / DB** | Semantic DB graph & MCP (`uv sync` in `tools/auto-ontology/mcp`) |
+| `ponytail` | [ponytail](ponytail/README.md) | **Backend / QA** | `ponytail-audit`, `ponytail-debt`, `ponytail-review` (**frozen path**) |
+| `skillspector` | [skill-inspector](skillspector/skills/skill-inspector/SKILL.md) | **Security** | `uv run skillspector scan <path>` for untrusted skills/MCPs |
+| `cli-anything` | [cli-anything](cli-anything/codex-skill/SKILL.md) | **Backend / CLI** | Build tested JSON/REPL CLI harnesses ([HARNESS.md](cli-anything/cli-anything-plugin/HARNESS.md)) |
+| `agent-desktop` | [agent-desktop](agent-desktop/skills/agent-desktop/SKILL.md) | **Desktop Auto** | `agent-desktop snapshot -i` (Windows GUI + Accessibility tree) |
+| `agent-reach` | [agent_reach](agent-reach/agent_reach/skill/SKILL.md) | **Research** | `agent-reach doctor` (Web, GitHub, Reddit, X, YouTube extraction) |
+
+## Naming & Sync Rule
+Keep subfolder names identical to [sync-upstream.ps1](../scripts/sync-upstream.ps1).
 
 ## Check
-Run `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1` from the repo root to verify all shelf links resolve.
+Run `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1` from the repo root.

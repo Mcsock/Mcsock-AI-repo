@@ -1,54 +1,34 @@
-# Design & UI Combos Playbook (Tách riêng khỏi Backend)
+---
+title: Design & UI Combos Playbook
+type: playbook
+description: Dedicated Design track combos (D1-D5) for UI/UX, anti-slop polish, Figma-to-Code, motion, 3D, video, and media — isolated from backend tools.
+tags: [icm, l3, design, ui, motion, 3d, figma]
+---
 
-Playbook chuyên biệt cho **UI/UX, Design System, Figma-to-Code, Animation, 3D, Video và Visual Media**. Luôn khởi tạo cấu trúc theo **ICM** (`icm-architect`) và giữ kỷ luật theo **Rules** (`personal-config` + `karpathy-skills` + `fable-5-skills`) trước khi chạy các combo dưới đây.
+# Design & UI Combos Playbook (Separated from Backend)
 
 ## Inputs
+- Reference: `../CONTEXT.md`
 - Reference: `../design/CONTEXT.md`
-- Reference: `routing-matrix.md`
+- Reference: `../mcp-servers/CONTEXT.md`
 
----
+Do NOT load: Backend tools (`graphify`, `auto-ontology`, `rea`, `cli-anything`, `spec-kit`) or two overlapping tools for the same layer (`shadcn-ui` + `astryx`, or `motion` + `gsap-skills`) unless merging components explicitly.
 
-## Nguyên tắc chọn nhánh Design (Tránh chồng chéo)
+## Single-Pick Selection Rules
 
-1. **Design Taste & Chống AI Slop (chọn đúng vai trò):**
-   - Lên ý tưởng giao diện mới, chọn style/palette/font -> `ui-ux-pro-max`.
-   - Khóa tokens vào `DESIGN.md`, audit WCAG AA, xuất Tailwind CSS -> `design-md`.
-   - Critique/Audit/Polish UI chuyên sâu bằng từ vựng thiết kế -> `impeccable` **hoặc** dùng kiểm tra anti-slop gọn nhẹ bằng `hallmark` (không nạp cả hai cùng lúc cho một trang nhỏ).
-2. **Component Base & Styling (chọn 1 hệ component):**
-   - Mặc định React/Next.js linh hoạt -> `shadcn-ui` + `tailwindcss` (cộng thêm `magicui` chỉ cho hero/landing sections cần hiệu ứng).
-   - Cần hệ design system hoàn chỉnh sẵn cho agent -> `astryx` + `tailwindcss`.
-3. **Animation, Video & 3D (chọn 1 công cụ chính):**
-   - UI micro-interaction & state transition -> `motion`.
-   - Timeline/ScrollTrigger phức tạp -> `gsap-skills`.
-   - Scene 3D WebGL/WebGPU -> `three.js`.
-   - Xuất video bằng code -> `remotion-skills` (React) hoặc `manim` (toán/thuật toán Python).
+1. **Taste & Tokens:** `ui-ux-pro-max` (direction, palette, typography) -> `design-md` (`DESIGN.md`, WCAG AA lint, CSS/Tailwind export) -> pick **1** polish tool: `impeccable` (deep critique/audit/polish) **or** `hallmark` (fast anti-slop guard).
+2. **Component Base:** Pick **1**: `shadcn-ui` (flexible React/Next.js default) **or** `astryx` (complete agent-ready Meta system), always paired with `tailwindcss` (+ `magicui` strictly for hero/accent animations).
+3. **Motion, Video & 3D:** Pick **1** engine per job: `motion` (React micro-interactions) | `gsap-skills` (ScrollTrigger/timelines) | `three.js` (3D WebGL/WebGPU) | `remotion-skills` (React video) | `manim` (Python math video).
 
----
+## Combos (`D1`-`D5`)
 
-## Combo D1: Design System & Anti-AI-Slop (Website / App UI mới)
-1. **Định hướng thẩm mỹ:** Chạy `ui-ux-pro-max` (nếu dự án mới) hoặc `replica-design` (nếu học layout từ app mẫu).
-2. **Khóa Tokens:** Ghi vào `DESIGN.md` và kiểm tra bằng `design-md`:
-   - `npx @google/design.md lint DESIGN.md`
-   - `npx @google/design.md export --format css-tailwind DESIGN.md > theme.css`
-3. **Rà soát & đánh bóng:** Chạy `impeccable` (critique / polish / bolder) hoặc `hallmark` để loại bỏ bố cục rập khuôn AI slop trước khi bàn giao.
+| Combo | Sequence | Done Criteria |
+|---|---|---|
+| **D1. Design System & Anti-Slop** | `ui-ux-pro-max` -> `design-md` (`lint` + `export --format css-tailwind`) -> `impeccable` or `hallmark` | `DESIGN.md` lint passes WCAG AA and UI polish clears anti-slop review. |
+| **D2. Figma-to-Code & Web UI** | `figma-context-mcp` -> `tailwindcss` + (`shadcn-ui` \| `astryx`) + `magicui` -> `chrome-devtools` | Layout/tokens match Figma nodes; Chrome DevTools DOM, A11y & LCP verify clean. |
+| **D3. Web Motion & 3D** | `motion` (app UI) \| `gsap-skills` (scroll story) \| `three.js` (`docs/llms.txt`) | Smooth 60fps transitions/scene respecting reduced-motion constraints. |
+| **D4. Video, Diagrams & Cutouts** | `rembg` (cutout assets) -> `remotion-skills` \| `manim` \| `excalidraw` | Rendered video MP4/WebM or valid diagram matches target resolution cleanly. |
+| **D5. Clone & Redesign UI** | `replica-skills` (`recon` -> `design`) -> `design-md` -> `shadcn-ui` + `impeccable` | Rebuilt UI passes Playwright/Chrome visual & responsive verification. |
 
-## Combo D2: Figma-to-Code & Build UI Production
-1. **Đọc thiết kế thật:** Bật MCP `figma-context-mcp` để lấy node layout, spacing, color variables từ Figma URL (không đoán pixel).
-2. **Dựng component:** Dùng `tailwindcss` + (`shadcn-ui` **hoặc** `astryx`) + `magicui` (cho các block điểm nhấn).
-3. **Kiểm chứng trình duyệt thật:** Dùng `chrome-devtools` kiểm tra DOM, responsive viewport, A11y contrast và Core Web Vitals (LCP/CLS), kết hợp `impeccable` nếu cần tinh chỉnh thẩm mỹ.
-
-## Combo D3: Web Motion & Interactive 3D
-- **UI app thường nhật & chuyển trạng thái React:** Dùng `motion` (`motion/AGENTS.md` + `.agents/skills/improve/SKILL.md`).
-- **Landing page kể chuyện theo cuộn trang & timeline:** Dùng `gsap-skills` (`gsap-core` -> `gsap-scrolltrigger` / `gsap-react`).
-- **Trải nghiệm 3D / Shader / Canvas WebGPU:** Dùng `three.js` (`docs/llms.txt` + `AGENTS.md`).
-
-## Combo D4: Video, Sơ đồ & Xử lý Media
-- **Video sản phẩm / demo / caption chạy bằng React:** `remotion-skills`.
-- **Video giải thích công thức toán, đồ thị, thuật toán:** `manim`.
-- **Sơ đồ kiến trúc / whiteboard tương tác:** `excalidraw`.
-- **Tách nền ảnh trước khi ghép vào UI/Video/3D:** `rembg` (chạy CLI hoặc Python batch trên thư mục assets).
-
-## Combo D5: Clone & Redesign Giao diện Có sẵn
-1. **Bóc tách UI cũ:** Dùng `replica-skills` (`replica-recon` -> `replica-design`).
-2. **Chuẩn hóa lại Design System:** Khóa tokens qua `design-md`, nâng cấp chất lượng bằng `impeccable`.
-3. **Dựng lại sạch:** Code mới bằng `shadcn-ui` + `tailwindcss` (+ `motion` nếu cần), kiểm chứng diff trực quan bằng `chrome-devtools`.
+## Check
+Verify rendered UI in `chrome-devtools` (layout, contrast, console, LCP) or preview exported assets before shipping.

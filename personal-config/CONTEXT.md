@@ -1,53 +1,43 @@
+---
+title: personal-config Shelf
+type: shelf
+description: Personal global rules, sanitized MCP/CLI templates, and cross-agent config sync (ICM Priority -> Rules -> Design/Backend tracks).
+tags: [icm, shelf, rules, codex, antigravity, claude]
+---
+
 # Personal Agent Configuration - L2 Shelf
 
-Centralizes Mcsock's personal global rules, sanitized Codex/Antigravity configuration templates, Claude global instructions, and machine toolchain notes across all active AI coding agents.
+Centralizes Mcsock's global rules, sanitized Antigravity/Codex/Claude templates, and sync tooling in execution priority order (**1. ICM Architect -> 2. Global Rules -> 3. Track Selection**).
 
-## Shelf Contents
+## Inputs
+- Reference: `../CONTEXT.md`
+- Reference: `../_shared/agent-install.md`
 
-| File | Scope | Source Location on Windows |
+Do NOT load: vendored `skills/*`, `design/*`, or `tools/*` source trees while syncing machine rules.
+
+## Priority Rule Stack Across Agents
+
+| Priority | Rule Pillar | Antigravity | Codex | Claude Code |
+|---|---|---|---|---|
+| **1** | **ICM Architect (`icm-architect`)** | [icm-workspace-routing.md](antigravity/rules/icm-workspace-routing.md) | Section 1 ([codex/AGENTS.md](codex/AGENTS.md)) | Section 1 ([claude/CLAUDE.md](claude/CLAUDE.md)) |
+| **2** | **Selective Track Loading (Design vs Backend)** | [icm-workspace-routing.md](antigravity/rules/icm-workspace-routing.md) | Section 2 | Section 2 |
+| **3** | **Pre-Code Intake & Prior-Art Search** | [pre-code-research-and-intake.md](antigravity/rules/pre-code-research-and-intake.md) | Section 3 | Section 3 |
+| **4** | **No Comments / Docstrings in Code** | [coding-and-context.md](antigravity/rules/coding-and-context.md) | Section 4 | Section 4 |
+| **5** | **400k Context Hygiene & Compacting** | [coding-and-context.md](antigravity/rules/coding-and-context.md) (`400k` `/compact` prompt) | Section 5 (`400000` in [config.template.toml](codex/config.template.toml)) | Section 5 |
+| **6** | **Major-Step Checkpoints** | Artifacts / Steps | Section 6 (`PROGRESS.md`) | Section 6 (`PROGRESS.md`) |
+
+## Templates & Inventory
+
+| File | Role | Target Template / Reference |
 |---|---|---|
-| [antigravity/rules/coding-and-context.md](antigravity/rules/coding-and-context.md) | No comments in code + `/compact` reminder at 400k tokens | `~/.gemini/config/rules/coding-and-context.md` |
-| [antigravity/rules/icm-workspace-routing.md](antigravity/rules/icm-workspace-routing.md) | ICM workspace routing + selective per-project skill loading | `~/.gemini/config/rules/icm-workspace-routing.md` |
-| [antigravity/rules/pre-code-research-and-intake.md](antigravity/rules/pre-code-research-and-intake.md) | Ask user domain knowledge first + search GitHub/Reddit/SO/YouTube/Bilibili before coding | `~/.gemini/config/rules/pre-code-research-and-intake.md` |
-| [antigravity/mcp_config.template.json](antigravity/mcp_config.template.json) | Sanitized Antigravity MCP servers (`rea`, `context7`, `chrome-devtools`, `agent-desktop`) | `~/.gemini/config/mcp_config.json` |
-| [antigravity/plugins-and-settings.template.json](antigravity/plugins-and-settings.template.json) | Installed plugins + portable Antigravity runtime preferences | `~/.gemini/config/config.json` |
-| [codex/AGENTS.md](codex/AGENTS.md) | Codex global rules (no comments, 400k auto-compact hygiene, `PROGRESS.md` checkpoints, ICM, selective loading, pre-code intake & research) | `~/.codex/AGENTS.md` |
-| [codex/config.template.toml](codex/config.template.toml) | Sanitized Codex runtime config (`400000` auto-compact, `high` reasoning, live web search, memories, `ponytail` plugin, 4 MCP servers) | `~/.codex/config.toml` |
-| [claude/CLAUDE.md](claude/CLAUDE.md) | Claude Code global rules synced with Antigravity & Codex pillars | `~/.claude/CLAUDE.md` |
-| [tooling-inventory.md](tooling-inventory.md) | Git defaults, `<USERPROFILE>\.local\bin` wrappers, MCP/plugin/skill parity summary | Machine-wide (`~/.local`, `git config`) |
+| [antigravity/mcp_config.template.json](antigravity/mcp_config.template.json) | Sanitized Antigravity MCP servers | `~/.gemini/config/mcp_config.json` |
+| [antigravity/plugins-and-settings.template.json](antigravity/plugins-and-settings.template.json) | Installed plugins + portable preferences | `~/.gemini/config/config.json` |
+| [codex/config.template.toml](codex/config.template.toml) | Sanitized Codex runtime config (`400000` compact, `high` reasoning, `ponytail`) | `~/.codex/config.toml` |
+| [tooling-inventory.md](tooling-inventory.md) | Machine CLI wrappers, MCP wiring & cross-agent parity | Summary only (`<USERPROFILE>`) |
 
-## Global Rule Matrix Across Agents
+## Sync & Check
+- Export local rules & sanitized templates into repo: `powershell -ExecutionPolicy Bypass -File scripts/sync-personal-config.ps1 -Mode Export`
+- Restore rules onto machine (`-IncludeTemplates` emits `*.from-repo` safely): `powershell -ExecutionPolicy Bypass -File scripts/sync-personal-config.ps1 -Mode Apply`
 
-| Rule Pillar | Antigravity | Codex | Claude Code |
-|---|---|---|---|
-| **No Comments / No Docstrings in Code** | Yes (`always_on`) | Yes | Yes |
-| **400k Context Hygiene & Compacting** | Manual `/compact` reminder at ~400k | `model_auto_compact_token_limit = 400000` + exclude build caches | Covered by shared discipline |
-| **ICM Architecture (`icm-architect`)** | Yes (`icm-workspace-routing.md`) | Yes (+ validation script refs) | Yes |
-| **Selective Per-Project Skill Loading** | Yes (~8k tokens/step cap) | Yes (~8k tokens/step cap) | Yes (~8k tokens/step cap) |
-| **Major-Step Checkpoints (`PROGRESS.md`)** | Conversation artifacts / steps | Explicit `PROGRESS.md` rule | Session handoff |
-| **Pre-Code Intake & Prior-Art Search** | Yes (`always_on`) | Yes | Yes |
-
-## Sync & Restore (`scripts/sync-personal-config.ps1`)
-
-Export current machine rules and sanitized templates into the repo:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Export
-```
-
-Restore global rule files onto a machine (`-DryRun` previews all copies):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply
-```
-
-Also write expanded `mcp_config` and `config.toml` templates (writes `*.from-repo` alongside existing files so live local settings are never overwritten):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply -IncludeTemplates
-```
-
-## Secret-Safety Boundary
-
-- Never commit credentials, credential stores, access keys, SQLite history databases, machine hostnames, local project trust paths, or IPC pipe IDs.
-- All home paths are normalized to `<USERPROFILE>` by [../scripts/sync-personal-config.ps1](../scripts/sync-personal-config.ps1).
+## Check
+Run `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1` and `powershell -ExecutionPolicy Bypass -File scripts/sync-personal-config.ps1 -Mode Apply -DryRun` from the repo root.
