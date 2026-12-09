@@ -12,6 +12,7 @@ This monorepo stores 20 vendored AI repositories across three shelves (`skills/`
 | [_shared/routing-matrix.md](_shared/routing-matrix.md) | Factory L3 routing & project profiles | Load instead of crawling upstream READMEs. |
 | [_shared/synergy-pipelines.md](_shared/synergy-pipelines.md) | Factory L3 combo workflows | Use to avoid overlapping skill chains. |
 | [_shared/agent-install.md](_shared/agent-install.md) | Factory L3 install & upstream sync | Selective per-project install guide + sync workflow. |
+| [personal-config/CONTEXT.md](personal-config/CONTEXT.md) | Shelf L2 (personal agent config) | Sanitized global rules, MCP/runtime templates & sync rules. |
 
 ## Selective Skill & Tool Loading
 
@@ -21,5 +22,6 @@ This monorepo stores 20 vendored AI repositories across three shelves (`skills/`
 
 ## Maintenance & Check
 
+- Sync personal global rules & sanitized templates: run [scripts/sync-personal-config.ps1](scripts/sync-personal-config.ps1) (`-Mode Export` or `-Mode Apply`).
 - Sync the 20 upstream repos: run [scripts/sync-upstream.ps1](scripts/sync-upstream.ps1) (upstream folders hold their own files; L0-L3 ICM contracts live outside them).
 - Check every relative link and contract input across ICM docs: run [scripts/check-icm.ps1](scripts/check-icm.ps1) (`powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1`), which wraps [_tools/links.py](_tools/links.py). Must report `0 broken`.

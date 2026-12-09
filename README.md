@@ -64,7 +64,15 @@ Mcsock-AI-repo/
 │
 ├── scripts/
 │   ├── sync-upstream.ps1       # Script 1-click kéo cập nhật mới nhất từ 20 repo gốc
+│   ├── sync-personal-config.ps1 # Script 1-click export/apply global rules & template cấu hình
 │   └── check-icm.ps1           # Script chạy _tools/links.py kiểm tra toàn bộ liên kết ICM
+│
+├── personal-config/            # [L2 Shelf] Global rules, MCP/runtime templates & inventory cá nhân
+│   ├── CONTEXT.md
+│   ├── tooling-inventory.md
+│   ├── antigravity/
+│   ├── codex/
+│   └── claude/
 │
 └── README.md
 ```
@@ -152,6 +160,20 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check-icm.ps1
 ```
 
 Script `sync-upstream.ps1` tự động kéo các commit mới nhất từ 20 repo gốc vào các thư mục upstream (không chạm tới lớp điều hướng ICM), sau đó `check-icm.ps1` kiểm tra mọi đường dẫn liên kết trong repo.
+
+---
+
+## ⚙️ Bộ Tối Ưu Cá Nhân (`personal-config/`)
+
+Kho lưu trữ đồng bộ toàn bộ cấu hình và kỷ luật làm việc cá nhân giữa **Antigravity**, **Codex** và **Claude Code** (xem chi tiết tại [personal-config/CONTEXT.md](personal-config/CONTEXT.md)):
+
+- **Global Rules thống nhất:** Không viết comment/docstring thừa trong source code, giới hạn ngữ cảnh 400k token (`model_auto_compact_token_limit = 400000` trên Codex, nhắc `/compact` trên Antigravity), checkpoint theo chặng (`PROGRESS.md`), định tuyến ICM (`icm-architect`), nạp skill chọn lọc theo project (`<= 8,000` tokens/step), và luôn **hỏi kiến thức domain của người dùng + search prior art (GitHub, Reddit, Stack Overflow, YouTube, Bilibili)** trước khi viết code.
+- **Template cấu hình đã lọc sạch secret:** Template cho Codex ([`config.template.toml`](personal-config/codex/config.template.toml)) và Antigravity ([`mcp_config.template.json`](personal-config/antigravity/mcp_config.template.json), [`plugins-and-settings.template.json`](personal-config/antigravity/plugins-and-settings.template.json)) dùng placeholder `<USERPROFILE>`, nối sẵn `context7`, `rea`, `chrome-devtools`, `agent-desktop`, plugin `ponytail` và bộ plugin Antigravity.
+- **Đồng bộ 1-click sang máy mới:**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Export
+  powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply
+  ```
 
 ---
 

@@ -13,7 +13,9 @@ Monorepo holding 20 vendored AI weapons (`8` Skill packs, `3` MCP servers, `9` T
 | [skills/CONTEXT.md](skills/CONTEXT.md) | 8 Agent Skill packs | Needing discipline, planning, UI, modding, or ICM |
 | [mcp-servers/CONTEXT.md](mcp-servers/CONTEXT.md) | 3 MCP servers (`context7`, `chrome-devtools`, `rea`) | Configuring docs, browser debug, or RE MCP |
 | [tools/CONTEXT.md](tools/CONTEXT.md) | 9 Tools & CLI frameworks | Running `graphify`, `design-md`, `ponytail`, `cli-anything`, etc. |
+| [personal-config/CONTEXT.md](personal-config/CONTEXT.md) | Personal global rules & config shelf | Syncing or restoring Antigravity/Codex/Claude setups |
 | [scripts/sync-upstream.ps1](scripts/sync-upstream.ps1) | Pull updates from all 20 upstream repos | User asks to update upstream |
+| [scripts/sync-personal-config.ps1](scripts/sync-personal-config.ps1) | Export/apply sanitized global rules & templates | Backing up or bootstrapping machine configs |
 
 ## Route by task
 
@@ -22,6 +24,7 @@ Monorepo holding 20 vendored AI weapons (`8` Skill packs, `3` MCP servers, `9` T
 | Starting a new project / deciding what to load | [_shared/routing-matrix.md](_shared/routing-matrix.md) | Load only matching packs |
 | Combining multiple tools without overlap | [_shared/synergy-pipelines.md](_shared/synergy-pipelines.md) | Pick one combo |
 | Installing selected skills into a project | [_shared/agent-install.md](_shared/agent-install.md) | Copy only needed folders |
+| Backing up or restoring global rules & configs | [personal-config/CONTEXT.md](personal-config/CONTEXT.md) | Run `scripts/sync-personal-config.ps1` |
 | Auditing or updating links in ICM docs | [CONTEXT.md](CONTEXT.md) | Run `scripts/check-icm.ps1` |
 
 ## Core rules

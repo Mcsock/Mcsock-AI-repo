@@ -40,3 +40,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check-icm.ps1
 ```
 
 See [sync-upstream.ps1](../scripts/sync-upstream.ps1) and [check-icm.ps1](../scripts/check-icm.ps1). Keep the `skills/<name>`, `mcp-servers/<name>`, and `tools/<name>` folder names unchanged so upstream sync continues cleanly.
+
+## 4. Apply Personal Global Rules & Templates
+
+To restore Mcsock's global agent rules (`No Comments`, `400k` context hygiene, `ICM routing`, `Selective Skill Loading`, `Pre-Code Intake & Prior-Art Search`) and sanitized MCP/CLI templates onto a machine, see [personal-config/CONTEXT.md](../personal-config/CONTEXT.md) and run [sync-personal-config.ps1](../scripts/sync-personal-config.ps1):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply
+powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply -IncludeTemplates -DryRun
+```

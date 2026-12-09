@@ -1,0 +1,65 @@
+model = "gpt-6.1-sol"
+model_auto_compact_token_limit = 400000
+model_reasoning_effort = "high"
+service_tier = "priority"
+web_search = "live"
+sandbox_mode = "workspace-write"
+model_reasoning_summary = "detailed"
+
+[desktop]
+followUpQueueMode = "steer"
+conversationDetailMode = "STEPS_PROSE"
+sansFontSize = 14
+codeFontSize = 13
+ambient-suggestions-enabled = true
+external-agent-import-sync-enabled = true
+show-context-window-usage = true
+
+[marketplaces.ponytail]
+source_type = "local"
+source = '\\?\<USERPROFILE>\Downloads\code\Mcsock-AI-repo\tools\ponytail'
+
+[plugins."ponytail@ponytail"]
+enabled = true
+
+[mcp_servers.context7]
+url = "https://mcp.context7.com/mcp"
+
+[mcp_servers.rea]
+command = '<USERPROFILE>\.local\share\codex-tools\rea\node_modules\node\bin\node.exe'
+args = ['<USERPROFILE>\.local\share\codex-tools\rea\node_modules\rea-agents\scripts\rea.mjs', "mcp"]
+startup_timeout_sec = 30.0
+tool_timeout_sec = 450.0
+
+[mcp_servers.rea.env]
+REA_ANALYSIS_PROVIDER = "ghidra"
+GHIDRA_INSTALL_DIR = '<USERPROFILE>\.local\share\rea-tools\ghidra_12.2_PUBLIC'
+JAVA_HOME = '<USERPROFILE>\.local\share\rea-tools\jdk-25'
+REA_JADX_MCP_JAR = '<USERPROFILE>\.local\share\rea-tools\jadx\jadx-headless-mcp-0.7.1-all.jar'
+REA_APKTOOL_COMMAND = '<USERPROFILE>\.local\share\rea-tools\apktool\apktool.cmd'
+REA_ADB_PATH = '<USERPROFILE>\.local\share\rea-tools\platform-tools\adb.exe'
+REA_WABT_BIN_DIRECTORY = '<USERPROFILE>\.local\share\rea-tools\wabt-1.0.42\bin'
+REA_RIZIN_COMMAND = '<USERPROFILE>\.local\share\rea-tools\rizin\rizin-win-installer-clang_cl-64\bin\rizin.exe'
+REA_OBJDUMP_COMMAND = '<USERPROFILE>\.local\share\rea-tools\w64devkit\bin\objdump.exe'
+REA_BROWSER_EXECUTABLE = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+
+[mcp_servers.chrome-devtools]
+command = "C:/Program Files/nodejs/node.exe"
+args = ["<USERPROFILE>/AppData/Roaming/npm/node_modules/chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js", "--isolated", "--no-usage-statistics", "--no-performance-crux"]
+
+[mcp_servers.agent-desktop]
+command = '<USERPROFILE>\AppData\Roaming\npm\node_modules\agent-desktop\bin\agent-desktop-win32-x64.exe'
+args = ["mcp"]
+
+[windows]
+sandbox = "elevated"
+
+[sandbox_workspace_write]
+network_access = true
+
+[features]
+memories = true
+
+[memories]
+generate_memories = true
+use_memories = true

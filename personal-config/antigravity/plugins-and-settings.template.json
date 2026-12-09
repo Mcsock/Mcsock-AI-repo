@@ -1,0 +1,87 @@
+{
+  "plugins": {
+    "android-cli-plugin": {
+      "id": "antigravity-plugins-official/plugin/android-cli-plugin",
+      "marketplace": "antigravity-plugins-official",
+      "version": "1.0.16625370"
+    },
+    "cloudflare": {
+      "id": "antigravity-plugins-partners/plugin/cloudflare",
+      "marketplace": "antigravity-plugins-partners",
+      "version": "1.0.4-agy.b60dbb07"
+    },
+    "firebase": {
+      "id": "antigravity-plugins-official/plugin/firebase",
+      "marketplace": "antigravity-plugins-official",
+      "version": "1.0.3-agy.d2375b50"
+    },
+    "flutter": {
+      "id": "antigravity-plugins-official/plugin/flutter",
+      "marketplace": "antigravity-plugins-official",
+      "version": "1.0.7"
+    },
+    "gcalendar": {
+      "id": "antigravity-plugins-official/plugin/gcalendar",
+      "marketplace": "antigravity-plugins-official",
+      "version": "0.0.9"
+    },
+    "gdocs": {
+      "id": "antigravity-plugins-official/plugin/gdocs",
+      "marketplace": "antigravity-plugins-official",
+      "version": "0.0.10"
+    },
+    "gdrive": {
+      "id": "antigravity-plugins-official/plugin/gdrive",
+      "marketplace": "antigravity-plugins-official",
+      "version": "0.0.12"
+    },
+    "gemini-api": {
+      "id": "antigravity-plugins-official/plugin/gemini-api",
+      "marketplace": "antigravity-plugins-official",
+      "version": "2.9.0"
+    },
+    "google_maps_platform": {
+      "id": "antigravity-plugins-official/plugin/google_maps_platform",
+      "marketplace": "antigravity-plugins-official",
+      "version": "1.0.0"
+    },
+    "google-antigravity-sdk": {
+      "id": "antigravity-plugins-official/plugin/google-antigravity-sdk",
+      "marketplace": "antigravity-plugins-official",
+      "version": "0.0.9"
+    },
+    "google-cloud-developer": {
+      "id": "antigravity-plugins-official/plugin/google-cloud-developer",
+      "marketplace": "antigravity-plugins-official",
+      "version": "1.1.21-agy.d56e161c"
+    },
+    "google-developer-knowledge": {
+      "id": "antigravity-plugins-official/plugin/google-developer-knowledge",
+      "marketplace": "antigravity-plugins-official",
+      "version": "1.0.5"
+    },
+    "gsheets": {
+      "id": "antigravity-plugins-official/plugin/gsheets",
+      "marketplace": "antigravity-plugins-official",
+      "version": "0.0.9"
+    },
+    "gslides": {
+      "id": "antigravity-plugins-official/plugin/gslides",
+      "marketplace": "antigravity-plugins-official",
+      "version": "0.0.9"
+    },
+    "modern-web-guidance-plugin": {
+      "id": "antigravity-plugins-official/plugin/modern-web-guidance-plugin",
+      "marketplace": "antigravity-plugins-official",
+      "version": "1.0.4"
+    }
+  },
+  "userSettings": {
+    "autoExecutionPolicy": "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER",
+    "enableTerminalSandbox": false,
+    "nonWorkspaceFileAccessPolicy": "AGENT_SETTING_POLICY_ALLOW",
+    "orchestratorModel": "MODEL_PLACEHOLDER_M535",
+    "orchestratorExecutorModel": "MODEL_PLACEHOLDER_M528",
+    "permissionPreset": "AGENT_PERMISSION_PRESET_TURBO"
+  }
+}
