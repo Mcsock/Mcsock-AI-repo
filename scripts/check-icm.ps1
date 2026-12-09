@@ -7,7 +7,7 @@ if (-not (Test-Path -LiteralPath $linksScript)) {
 }
 
 $skipDirs = @()
-foreach ($shelf in @('skills', 'mcp-servers', 'tools')) {
+foreach ($shelf in @('skills', 'design', 'mcp-servers', 'tools')) {
     $shelfPath = Join-Path $repo $shelf
     if (Test-Path -LiteralPath $shelfPath) {
         foreach ($dir in (Get-ChildItem -LiteralPath $shelfPath -Directory)) {

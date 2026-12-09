@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-from urllib.parse import urlparse
+from urllib.parse import unquote_plus, urlparse
 
 from auto_ontology.catalog.table_filter import TableFilter, from_connection
 from auto_ontology.connectors.base import SQLDatabase
@@ -19,6 +19,7 @@ from auto_ontology.connectors.bigquery import BigQueryDatabase
 from auto_ontology.connectors.clickhouse import ClickHouseDatabase
 from auto_ontology.connectors.databricks import DatabricksDatabase
 from auto_ontology.connectors.duckdb import DuckDBDatabase
+from auto_ontology.connectors.fabric import FabricDatabase
 from auto_ontology.connectors.heavydb import HeavyDBDatabase
 from auto_ontology.connectors.kyuubi import KyuubiDatabase
 from auto_ontology.connectors.mysql import MySQLDatabase
@@ -48,6 +49,7 @@ CONNECTOR_REGISTRY: dict[str, type[SQLDatabase]] = {
     "mysql": MySQLDatabase,
     "databricks": DatabricksDatabase,
     "duckdb": DuckDBDatabase,
+    "fabric": FabricDatabase,
     "snowflake": SnowflakeDatabase,
     "clickhouse": ClickHouseDatabase,
     "heavydb": HeavyDBDatabase,
@@ -69,21 +71,50 @@ def parse_connection_strings(raw: str) -> list[str]:
     ]
 
 
-def _redact(connection_string: str) -> str:
-    """Mask the password/token in a connection string before logging it.
+def configured_connection_strings() -> list[str]:
+    """Return the ``CONNECTION_STRINGS`` entries from the environment, unredacted."""
+    return parse_connection_strings(os.environ.get("CONNECTION_STRINGS", ""))
+
+
+_SECRET_QUERY_NAME = re.compile(
+    r"password|passphrase|secret|token|private_key|credentials", re.IGNORECASE
+)
+
+
+def _redact_query(query: str) -> str:
+    """Mask the secret values of a query string, matching each name as decoded.
+
+    Connectors read names with ``parse_qs``, which percent-decodes them, so
+    ``%63redentials=KEY`` is the ``credentials`` parameter and must be masked
+    like it. The name is kept as written; only its value is replaced.
+    """
+    pairs = []
+    for pair in query.split("&"):
+        name, separator, value = pair.partition("=")
+        decoded = unquote_plus(name)
+        if separator and value:
+            if decoded == "truststore_data":
+                pair = f"{name}=<keystore>"
+            elif _SECRET_QUERY_NAME.search(decoded):
+                pair = f"{name}=***"
+        pairs.append(pair)
+    return "&".join(pairs)
+
+
+def redact_connection_string(connection_string: str) -> str:
+    """Mask every credential in a connection string before logging or showing it.
 
     Connection strings carry a PAT (or, with per-user auth, a caller's exchanged
-    Databricks token), so the raw value must never reach the logs.
+    Databricks token), so the raw value must never reach the logs or the UI.
 
     An uploaded Kyuubi truststore is also collapsed: it is base64 keystore bytes
     and runs to hundreds of kilobytes, which would otherwise be emitted verbatim
-    on every connector failure. A BigQuery service-account key travels in the
-    query string rather than the password slot, so it is masked separately.
+    on every connector failure. Secrets that travel in the query string rather
+    than the password slot — a BigQuery service-account key, a Snowflake private
+    key and its passphrase, a Kyuubi truststore password — are masked by name.
     """
-    connection_string = re.sub(
-        r"(truststore_data=)[^&]+", r"\1<keystore>", connection_string
-    )
-    connection_string = re.sub(r"(credentials=)[^&]+", r"\1***", connection_string)
+    base, question, query = connection_string.partition("?")
+    connection_string = base + question + _redact_query(query)
     parsed = urlparse(connection_string)
     if not parsed.password:
         return connection_string
@@ -144,8 +175,8 @@ def create_connector(
 
     *schemas* is an optional ingestion allowlist. It is only honoured by
     connectors that support schema filtering (currently Databricks, Snowflake,
-    Kyuubi, Trino, and BigQuery); for others it is ignored so their behaviour is
-    unchanged.
+    Kyuubi, Trino, BigQuery, and Fabric); for others it is ignored so their
+    behaviour is unchanged.
 
     *table_filter* is the connection's regex allow/deny pair. Unlike *schemas*
     it applies to every connector, because it is enforced centrally in
@@ -163,10 +194,7 @@ def create_connector(
         connector_class = CONNECTOR_REGISTRY.get(connector_type)
 
         if connector_class is None:
-            raise ValueError(
-                f"Unsupported database type: {connector_type!r}. "
-                f"Connection string: {connection_string}"
-            )
+            raise ValueError(f"Unsupported database type: {connector_type!r}")
 
         if schemas and connector_class in (
             DatabricksDatabase,
@@ -174,6 +202,7 @@ def create_connector(
             KyuubiDatabase,
             TrinoDatabase,
             BigQueryDatabase,
+            FabricDatabase,
         ):
             connector = connector_class(connection_string, schemas=schemas)
         else:
@@ -189,7 +218,7 @@ def create_connector(
     except Exception:
         logger.exception(
             "Failed to initialize connector for connection string: %s",
-            _redact(connection_string),
+            redact_connection_string(connection_string),
         )
         raise
 
@@ -277,8 +306,8 @@ def get_connectors() -> list[SQLDatabase]:
 
         # Each spec is (connection_string, schema_allowlist, table_filter). The
         # schema filter is honoured only during ingestion introspection
-        # (Databricks, Snowflake, Kyuubi, Trino, and BigQuery); it is inert for retrieval,
-        # which executes SQL rather than introspecting. The table filter is
+        # (Databricks, Snowflake, Kyuubi, Trino, BigQuery, and Fabric); it is inert
+        # for retrieval, which executes SQL rather than introspecting. The table filter is
         # likewise ingestion-only, but applies to every connector.
         try:
             specs: list[tuple[str, list[str] | None, TableFilter]] = [

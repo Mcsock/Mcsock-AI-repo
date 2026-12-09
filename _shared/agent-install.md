@@ -1,51 +1,68 @@
-# Selective Agent Install & Upstream Sync
+# Selective Agent Install, Rules & Upstream Sync
 
-## 1. Per-Project Selective Provisioning Rule
+Thực hiện cài đặt và cấu hình theo đúng thứ tự: **1. ICM Architect** -> **2. Global Rules (`personal-config`)** -> **3. Chọn riêng nhánh Design hoặc Backend**. Tuyệt đối không copy hàng loạt toàn bộ skill vào một project.
 
-Do **not** dump all 119 global skills into a target project repo or load every MCP server when a project only needs a small subset. Decide from the project first (see [routing-matrix.md](routing-matrix.md)):
+## Bước 1: Thiết lập khung ICM cho Workspace mới
+Khi project có nhiều bước lặp lại, kho tri thức hoặc cần map cấu trúc cho Agent:
 
-1. Start every coding project with the lean discipline core (`karpathy-guidelines` + needed `fable-5` skills).
-2. Add **only** domain skills required by that project's stack (for example: `ui-ux-pro-max` + `design-md` only if building UI; `tdd` / `code-review` for app code; `icm-architect` only for multi-step workspaces, vaults, or repo restructuring).
-3. Add new skills or MCP servers on demand as the project enters a new phase rather than pre-loading unused definitions.
+```powershell
+New-Item -ItemType Directory -Force -Path ".agents/skills" | Out-Null
+Copy-Item -Recurse -Force "<MCSOCK_REPO>\skills\icm-architect" ".agents/skills/"
+```
 
-## 2. Project-Level Copy Examples
+Tham khảo [skills/icm-architect/SKILL.md](../skills/icm-architect/SKILL.md) và kiểm tra link nội bộ bằng [_tools/links.py](../_tools/links.py).
 
-### Antigravity / Codex / OpenCode / Gemini CLI (`.agents/skills/`)
+## Bước 2: Áp dụng Global Rules & Template cấu hình (`personal-config/`)
+Đồng bộ bộ luật chuẩn (`No Comments/Docstrings`, `400k` context hygiene, `ICM Routing`, `Selective Loading`, `Pre-Code User Intake + Prior-Art Search`) lên Antigravity, Codex và Claude Code:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply
+powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply -IncludeTemplates -DryRun
+```
+
+Xem chi tiết tại [personal-config/CONTEXT.md](../personal-config/CONTEXT.md).
+
+## Bước 3: Nạp có chọn lọc theo Nhánh (Design vs Backend)
+
+Luôn bắt đầu với core kỷ luật (`karpathy-guidelines` + các `fable-5` skill cần thiết), sau đó chỉ nạp thêm 1 trong 2 nhánh:
+
+### 3A. Nhánh Design (UI, Design System, Figma, Motion, 3D, Video)
+Xem hướng dẫn combo chi tiết tại [design-guide.md](design-guide.md) và danh mục tại [design/CONTEXT.md](../design/CONTEXT.md).
 
 ```powershell
 New-Item -ItemType Directory -Force -Path ".agents/skills" | Out-Null
 Copy-Item -Recurse -Force "<MCSOCK_REPO>\skills\karpathy-skills\skills\karpathy-guidelines" ".agents/skills/"
-Copy-Item -Recurse -Force "<MCSOCK_REPO>\skills\icm-architect" ".agents/skills/"
+Copy-Item -Recurse -Force "<MCSOCK_REPO>\design\impeccable\.agents\skills\impeccable" ".agents/skills/"
+Copy-Item -Recurse -Force "<MCSOCK_REPO>\design\shadcn-ui\skills\shadcn" ".agents/skills/"
 ```
 
-### Claude Code (`.claude/skills/`)
+Nếu làm Figma-to-Code, bật thêm `figma-context-mcp` + `chrome-devtools` theo snippet trong [mcp-servers/CONTEXT.md](../mcp-servers/CONTEXT.md).
+
+### 3B. Nhánh Backend & Systems (API, Database, Architecture, QA, CLI, RE)
+Xem hướng dẫn combo chi tiết tại [backend-guide.md](backend-guide.md).
 
 ```powershell
-New-Item -ItemType Directory -Force -Path ".claude/skills" | Out-Null
-Copy-Item -Recurse -Force "<MCSOCK_REPO>\skills\karpathy-skills\skills\karpathy-guidelines" ".claude/skills/"
-Copy-Item -Recurse -Force "<MCSOCK_REPO>\skills\icm-architect" ".claude/skills/"
+New-Item -ItemType Directory -Force -Path ".agents/skills" | Out-Null
+Copy-Item -Recurse -Force "<MCSOCK_REPO>\skills\karpathy-skills\skills\karpathy-guidelines" ".agents/skills/"
+Copy-Item -Recurse -Force "<MCSOCK_REPO>\skills\mattpocock-skills\tdd" ".agents/skills/"
 ```
 
-### Cursor (`.cursor/rules/`)
+Dùng `context7` (API docs), `graphify` (code AST), `auto-ontology` (DB/SQL) khi project cần; **không** nạp các thư viện `design/*` vào repo backend thuần.
 
-Copy the relevant `SKILL.md` into `.cursor/rules/<skill-name>.mdc`.
+- **Claude Code:** thay `.agents/skills/` bằng `.claude/skills/`.
+- **Cursor:** copy nội dung `SKILL.md` vào `.cursor/rules/<skill-name>.mdc`.
 
-## 3. Sync & Validate This Monorepo
-
-Pull the latest commits from all 20 upstream repositories and verify every ICM link:
+## Bước 4: Đồng bộ Upstream (34 Repos) & Kiểm tra Link ICM
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\sync-upstream.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\check-icm.ps1
 ```
 
-See [sync-upstream.ps1](../scripts/sync-upstream.ps1) and [check-icm.ps1](../scripts/check-icm.ps1). Keep the `skills/<name>`, `mcp-servers/<name>`, and `tools/<name>` folder names unchanged so upstream sync continues cleanly.
-
-## 4. Apply Personal Global Rules & Templates
-
-To restore Mcsock's global agent rules (`No Comments`, `400k` context hygiene, `ICM routing`, `Selective Skill Loading`, `Pre-Code Intake & Prior-Art Search`) and sanitized MCP/CLI templates onto a machine, see [personal-config/CONTEXT.md](../personal-config/CONTEXT.md) and run [sync-personal-config.ps1](../scripts/sync-personal-config.ps1):
+Để chỉ cập nhật nhanh một vài repo cụ thể:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply
-powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply -IncludeTemplates -DryRun
+powershell -ExecutionPolicy Bypass -File .\scripts\sync-upstream.ps1 -Only impeccable,shadcn-ui
 ```
+
+Xem [sync-upstream.ps1](../scripts/sync-upstream.ps1) và [check-icm.ps1](../scripts/check-icm.ps1). Giữ nguyên tên các thư mục con trong `skills/`, `design/`, `mcp-servers/`, `tools/`.

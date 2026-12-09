@@ -4,6 +4,7 @@
 
 'use client';
 
+import { TextInput, Textarea } from '@/common/Input';
 import {
 	PaginationArrowButton,
 	PaginationItemRangeText,
@@ -150,9 +151,6 @@ const withCounts = (held: Map<string, number>, rows: TermCount[] | undefined) =>
 	for (const { term_id: termId, count } of rows ?? []) merged.set(termId, count);
 	return merged;
 };
-
-const FIELD_INPUT_CLASSNAME =
-	'w-full rounded-lg border border-zinc-200 bg-surface-default px-3 py-2 text-sm text-body outline-none transition-colors placeholder:text-secondary focus:border-action focus:ring-2 focus:ring-action/30 dark:border-zinc-700 dark:bg-zinc-900';
 
 const FIELD_LABEL_CLASSNAME = 'mb-1.5 block text-sm font-semibold text-heading';
 
@@ -795,6 +793,7 @@ export const TermsView = () => {
 					? {
 							...attr,
 							certified: res.data.certified,
+							review_status: res.data.review_status,
 						}
 					: attr,
 			),
@@ -840,7 +839,13 @@ export const TermsView = () => {
 			record(`col:${rowId}`, certified);
 			setColumnAttrs((prev) =>
 				prev.map((attr) =>
-					attr.id === rowId ? { ...attr, certified: res.data.certified } : attr,
+					attr.id === rowId
+						? {
+								...attr,
+								certified: res.data.certified,
+								review_status: res.data.review_status,
+							}
+						: attr,
 				),
 			);
 			applyTermCertification(focusId, res.term_certification);
@@ -977,7 +982,6 @@ export const TermsView = () => {
 
 			const primaryColumn = attr.primary_column ?? null;
 			const referencedColumns = attr.referenced_columns ?? [];
-			const userZoneIds: string[] | null = null;
 			// Sample values live on the owning Column, so its declared SQL type is
 			// what decides whether they can be edited here.
 			const samplesEditable = sampleValuesEditable(attr.datatype);
@@ -986,7 +990,7 @@ export const TermsView = () => {
 				header: {
 					header: {
 						title: attr.name,
-						icon: IconName.Key,
+						icon: IconName.Attributes,
 						titleEditable: true,
 						certification: { certified: attr.certified, showLabel: true },
 					},
@@ -999,6 +1003,18 @@ export const TermsView = () => {
 						body: attr.description ?? '',
 						editable: true,
 					},
+					...(attr.review_status === 'incompatible'
+						? [
+								{
+									type: ComposerSectionKind.TEXT_CARD as const,
+									id: 'review-status',
+									title: 'Source schema changed',
+									body: primaryColumn
+										? 'A column this attribute was certified against was renamed, retyped, moved or relinked, or its source was reset. Check it against the current schema, then certify it again.'
+										: 'This attribute is no longer linked to a column: the source dropped or renamed it, or a model import removed the link. Link it again by re-ingesting or compiling the source, or importing a model that declares it, then certify it again.',
+								},
+							]
+						: []),
 					{
 						type: ComposerSectionKind.TAG_LIST,
 						id: 'sample_values',
@@ -1006,18 +1022,6 @@ export const TermsView = () => {
 						values: Array.isArray(attr.sample_values) ? attr.sample_values : [],
 						editable: samplesEditable,
 						hint: samplesEditable ? undefined : sampleValuesReadOnlyHint(attr.datatype),
-					},
-					{
-						type: ComposerSectionKind.ZONES_CHIPS,
-						id: 'zones',
-						title: 'Zones',
-						zones: (attr.zones ?? []).map((zone) => ({
-							id: zone.id,
-							name: zone.name,
-							color: zone.color,
-							enabled: zone.enabled,
-						})),
-						userZoneIds,
 					},
 					{
 						type: ComposerSectionKind.ENTITY_CHIPS,
@@ -1110,23 +1114,22 @@ export const TermsView = () => {
 						editable: true,
 						suggestable: true,
 					},
+					...(attr.review_status === 'incompatible'
+						? [
+								{
+									type: ComposerSectionKind.TEXT_CARD as const,
+									id: 'review-status',
+									title: 'Source schema changed',
+									body: 'This definition is unavailable to the query agent. Check the SQL against the current schema, then certify it again.',
+								},
+							]
+						: []),
 					{
 						type: ComposerSectionKind.SQL_BLOCK,
 						id: 'sql',
 						title: 'SQL',
 						sql: attr.expression ?? '',
 						editable: true,
-					},
-					{
-						type: ComposerSectionKind.ZONES_CHIPS,
-						id: 'zones',
-						title: 'Zones',
-						zones: (attr.zones ?? []).map((z) => ({
-							id: z.id,
-							name: z.name,
-							color: z.color,
-							enabled: z.enabled,
-						})),
 					},
 				],
 				leftPanel: entitySidePanel({
@@ -1212,17 +1215,6 @@ export const TermsView = () => {
 							id: table.id,
 							name: table.name,
 							focusId: [table.db_id, table.schema_id, table.id].join('|'),
-						})),
-					},
-					{
-						type: ComposerSectionKind.ZONES_CHIPS,
-						id: 'zones',
-						title: 'Zones',
-						zones: term.zones.map((z) => ({
-							id: z.id,
-							name: z.name,
-							color: z.color,
-							enabled: z.enabled,
 						})),
 					},
 					{
@@ -1529,6 +1521,7 @@ export const TermsView = () => {
 				<ModalCreateNewItem
 					open={sqlEditModalOpen}
 					onClose={handleSqlEditClose}
+					error={sqlEditError}
 					title="SQL Code"
 					submitLabel={sqlEditSubmitting ? 'Saving…' : 'Save'}
 					onSubmit={handleSaveSqlEdit}
@@ -1552,12 +1545,6 @@ export const TermsView = () => {
 					{sqlEditValidationMessage != null && (
 						<p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-body dark:border-zinc-700 dark:bg-zinc-900/60">
 							{sqlEditValidationMessage}
-						</p>
-					)}
-
-					{sqlEditError != null && (
-						<p className="rounded-lg border border-error-bg bg-error-bg px-3 py-2 text-sm text-error-text dark:border-error-bg dark:bg-error-bg">
-							{sqlEditError}
 						</p>
 					)}
 				</ModalCreateNewItem>
@@ -1689,6 +1676,7 @@ export const TermsView = () => {
 				<ModalCreateNewItem
 					open={createSqlAttrModalOpen}
 					onClose={handleCreateSqlAttrClose}
+					error={sqlAttrSubmitError}
 					title="Create New SQL Attribute"
 					submitLabel={sqlAttrSubmitting ? 'Creating…' : 'Create'}
 					onSubmit={handleCreateSqlAttr}
@@ -1701,23 +1689,21 @@ export const TermsView = () => {
 				>
 					<div>
 						<label className={FIELD_LABEL_CLASSNAME}>Attribute Name</label>
-						<input
+						<TextInput
 							type="text"
 							value={sqlAttrName}
 							onChange={(e) => setSqlAttrName(e.target.value)}
 							placeholder="Attribute Name"
-							className={FIELD_INPUT_CLASSNAME}
 						/>
 					</div>
 
 					<div>
 						<label className={FIELD_LABEL_CLASSNAME}>Description (Optional)</label>
-						<textarea
+						<Textarea
 							value={sqlAttrDescription}
 							onChange={(e) => setSqlAttrDescription(e.target.value)}
 							placeholder="Add Description"
 							rows={3}
-							className={`resize-y ${FIELD_INPUT_CLASSNAME}`}
 						/>
 					</div>
 
@@ -1728,12 +1714,6 @@ export const TermsView = () => {
 					{sqlAttrValidationMessage != null && (
 						<p className="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-body dark:border-zinc-700 dark:bg-zinc-900/60">
 							{sqlAttrValidationMessage}
-						</p>
-					)}
-
-					{sqlAttrSubmitError != null && (
-						<p className="rounded-lg border border-error-bg bg-error-bg px-3 py-2 text-sm text-error-text dark:border-error-bg dark:bg-error-bg">
-							{sqlAttrSubmitError}
 						</p>
 					)}
 				</ModalCreateNewItem>
@@ -1752,7 +1732,7 @@ export const TermsView = () => {
 		<div className="flex h-full w-full flex-col bg-surface-default dark:bg-[#0b0b0d]">
 			{/* The toolbar stays put while the list scrolls beneath it. */}
 			{hasLoadedTerms && (
-				<div className="sticky top-0 z-10 shrink-0 border-b border-[#e9eaea] bg-[#f5f7f9] px-6 pt-6 dark:border-[#2e2e33] dark:bg-[#0b0b0d]">
+				<div className="sticky top-0 z-10 shrink-0 border-b border-[#e9eaea] bg-[#f5f7f9] px-10 pt-6 dark:border-[#2e2e33] dark:bg-[#0b0b0d]">
 					<TermsToolbar
 						searchQuery={searchQuery}
 						onSearchChange={setSearchQuery}
@@ -1795,7 +1775,7 @@ export const TermsView = () => {
 				<InfiniteScroll
 					className={`min-h-0 flex-1 bg-[#f5f7f9] dark:bg-[#0b0b0d] ${
 						// The table view has the Settings pages' 40px all round.
-						viewMode === TermsViewMode.Table ? 'p-10' : 'px-6 py-6'
+						viewMode === TermsViewMode.Table ? 'p-10' : 'px-10 py-6'
 					} ${showNoResults ? 'flex flex-col' : ''}`}
 					onLoadMore={loadMoreTerms}
 					isLoading={loadingMoreTerms}

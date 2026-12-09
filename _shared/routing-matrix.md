@@ -1,39 +1,86 @@
-# Task Routing Matrix & Selective Loading
+# Task Routing Matrix & Selective Loading (34 Weapons)
 
-Pick the minimum set of skills/tools needed for the project or task, then open only the target `SKILL.md` or `README.md`.
+Thứ tự áp dụng bắt buộc: **1. ICM Architect** -> **2. Global Rules** -> **3. Chọn riêng nhánh Design hoặc Backend**. Chỉ nạp đúng tập tối thiểu cho task hiện tại.
 
-## 1. Selective Project Loading Guide (Per Project)
+## 1. Selective Project Loading Guide
 
-| Project Profile | Load Now | Skip Until Needed |
+### A. Core (Luôn đi trước cho mọi project)
+
+| Stage / Need | Load Now | Reference |
 |---|---|---|
-| **Quick script / small bugfix (1-3 files)** | `karpathy-guidelines` + `no-gold-plating` | `spec-kit`, `icm-architect`, `replica-skills`, `ui-ux-pro-max` |
-| **Web Frontend / Design System** | `karpathy-guidelines`, `ui-ux-pro-max`, `design-md`, `chrome-devtools`, `context7` | `rea`, `universal-modder`, `auto-ontology`, `icm-architect` |
-| **Backend / API / Database** | `karpathy-guidelines`, `tdd`, `context7` (+ `auto-ontology` if large DB schema) | `ui-ux-pro-max`, `design-md`, `replica-skills`, `agent-desktop` |
-| **Large Existing Codebase Onboarding** | `graphify` (+ `karpathy-guidelines`, `codebase-design`) | `spec-kit`, `replica-skills` |
-| **New App from Scratch (multi-phase)** | `grill-me`, `spec-kit`, `karpathy-guidelines`, `tdd` | `replica-skills`, `universal-modder` |
-| **Clone Existing App End-to-End** | `replica-skills`, `design-md`, `chrome-devtools` | `spec-kit` |
-| **Workflow Workspace / Research Bundle / Vault** | `icm-architect` (plus its `scripts/` as needed) | `spec-kit`, framework-specific skills |
-| **Reverse Engineering / Binary / Modding** | `rea`, `universal-modder` (+ `cli-anything` / `agent-desktop` if automating) | `ui-ux-pro-max`, `spec-kit` |
+| **Mọi project / Workspace nhiều bước / Vault** | `icm-architect` -> quy chuẩn `AGENTS.md` + `CONTEXT.md` | [`icm-architect`](../skills/icm-architect/SKILL.md) |
+| **Mọi task viết code** | `personal-config` Global Rules + `karpathy-guidelines` + `no-gold-plating` | [`personal-config`](../personal-config/CONTEXT.md) |
 
-## 2. Task-to-Weapon Routing Matrix (All 20 Weapons)
+### B. Nhánh Design Profiles (UI / Figma / Motion / 3D / Media)
+
+| Design Profile | Load Now | Skip |
+|---|---|---|
+| **Web UI / Landing Page (chuẩn Tailwind + React)** | `ui-ux-pro-max`, `design-md`, `shadcn-ui`, `tailwindcss`, `impeccable` (hoặc `hallmark`), `chrome-devtools` | Backend tools (`auto-ontology`, `rea`, `cli-anything`) |
+| **Design System trọn bộ Agent-Ready** | `astryx`, `design-md`, `tailwindcss`, `impeccable` | `shadcn-ui`, `hallmark` |
+| **Figma URL -> Production UI** | `figma-context-mcp`, `tailwindcss`, `shadcn-ui` (+ `magicui` nếu cần hiệu ứng) | `manim`, `remotion-skills`, `excalidraw` |
+| **Animation & 3D Web** | `motion` (micro-UI) **hoặc** `gsap-skills` (scroll/timeline) **hoặc** `three.js` (3D) | Không bật chồng cả `motion` + `gsap-skills` khi không cần |
+| **Video, Sơ đồ & Tách nền Asset** | `remotion-skills` (React video) / `manim` (Toán) / `excalidraw` (Sơ đồ) / `rembg` (Tách nền) | `spec-kit`, `rea` |
+
+### C. Nhánh Backend & Systems Profiles (API / DB / Architecture / QA / RE)
+
+| Backend / Systems Profile | Load Now | Skip |
+|---|---|---|
+| **Quick script / small bugfix (1-3 files)** | `karpathy-guidelines` + `no-gold-plating` | `spec-kit`, toàn bộ `design/*` |
+| **Backend / API / Database Service** | `karpathy-guidelines`, `tdd`, `context7` (+ `auto-ontology` nếu schema SQL lớn) | Toàn bộ `design/*`, `ui-ux-pro-max`, `figma-context-mcp` |
+| **Large Codebase Onboarding** | `graphify`, `karpathy-guidelines`, `codebase-design` | Toàn bộ `design/*`, `spec-kit` |
+| **New App Architecture (Multi-Phase)** | `grill-me`, `spec-kit`, `karpathy-guidelines`, `tdd` | `replica-skills`, `universal-modder` |
+| **QA, Tech Debt & Security Scan** | `code-review`, `diagnosing-bugs`, `ponytail`, `skillspector` | Toàn bộ `design/*` |
+| **CLI Harness / Desktop / Reverse Engineering** | `cli-anything` / `agent-desktop` / `rea` + `universal-modder` | Toàn bộ `design/*` |
+
+---
+
+## 2. Complete 34-Weapon Routing Matrix
+
+### Core (ICM & Rules)
 
 | Task / Intent | Weapon | Entrypoint |
 |---|---|---|
-| Code discipline, surgical edits, no bloat | `karpathy-skills` + `fable-5-skills` | [`karpathy-guidelines`](../skills/karpathy-skills/skills/karpathy-guidelines/SKILL.md) / [`fable-5`](../skills/fable-5-skills/SKILL.md) |
-| Auto-route and chain multi-skill tasks | `skill-autopilot` | [`skill-autopilot/SKILL.md`](../tools/skill-autopilot/skill-autopilot/SKILL.md) |
-| Plan new complex app (Spec -> Plan -> Tasks) | `spec-kit` | [`spec-kit/README.md`](../skills/spec-kit/README.md) |
-| UI/UX design tokens, color, typography | `ui-ux-pro-max` | [`ui-ux-pro-max/SKILL.md`](../skills/ui-ux-pro-max/.claude/skills/ui-ux-pro-max/SKILL.md) |
-| Lock `DESIGN.md` WCAG contrast & export Tailwind | `design-md` | [`design-md/README.md`](../tools/design-md/README.md) |
-| Recon -> architect -> build app clone | `replica-skills` | [`replica-skills/README.md`](../skills/replica-skills/README.md) |
-| TypeScript, React, TDD, Grill-me, Code Review | `mattpocock-skills` | [`mattpocock-skills/README.md`](../skills/mattpocock-skills/README.md) |
-| Design/restructure workflow workspace or vault (ICM) | `icm-architect` | [`icm-architect/SKILL.md`](../skills/icm-architect/SKILL.md) |
-| Understand large codebase via AST graph | `graphify` | [`graphify/skill.md`](../tools/graphify/graphify/skill.md) |
-| Understand large DB schema & Text-to-SQL | `auto-ontology` | [`auto-ontology/README.md`](../tools/auto-ontology/README.md) |
-| Fetch live official library/framework docs | `context7` | [`context7-mcp/SKILL.md`](../mcp-servers/context7/skills/context7-mcp/SKILL.md) |
-| Debug Chrome/Edge DOM, network, LCP, cookies, a11y | `chrome-devtools` | [`chrome-devtools/README.md`](../mcp-servers/chrome-devtools/README.md) |
-| Build JSON + REPL CLI harness from app source | `cli-anything` | [`cli-anything/SKILL.md`](../tools/cli-anything/codex-skill/SKILL.md) / [`HARNESS.md`](../tools/cli-anything/cli-anything-plugin/HARNESS.md) |
-| Control Windows/desktop GUI (click, type, accessibility tree) | `agent-desktop` | [`agent-desktop/SKILL.md`](../tools/agent-desktop/skills/agent-desktop/SKILL.md) |
-| Extract Web, YouTube, Reddit, X, GitHub content | `agent-reach` | [`agent_reach/SKILL.md`](../tools/agent-reach/agent_reach/skill/SKILL.md) |
-| Reverse engineer APK, EXE, DLL, firmware, web bundle | `rea` + `universal-modder` | [`rea/SKILL.md`](../mcp-servers/rea/.agents/skills/reverse-engineer-anything/SKILL.md) / [`universal-modder`](../skills/universal-modder/README.md) |
-| Audit tech debt, review code, bloat audit | `ponytail` | [`ponytail/README.md`](../tools/ponytail/README.md) |
-| Security-scan untrusted skills or MCP servers | `skillspector` | [`skill-inspector/SKILL.md`](../tools/skillspector/skills/skill-inspector/SKILL.md) |
+| Thiết kế workspace, map codebase, cấu trúc ICM L0-L3 | `icm-architect` | [`icm-architect/SKILL.md`](../skills/icm-architect/SKILL.md) |
+| Global rules (No-Comments, 400k, Intake + Prior-Art, Configs) | `personal-config` | [`personal-config/CONTEXT.md`](../personal-config/CONTEXT.md) |
+| Kỷ luật viết code tối giản, surgical edits, xác minh | `karpathy-skills` | [`karpathy-guidelines/SKILL.md`](../skills/karpathy-skills/skills/karpathy-guidelines/SKILL.md) |
+| Kỷ luật phiên làm việc, chống over-plan & nói dối tiến độ | `fable-5-skills` | [`fable-5-skills/SKILL.md`](../skills/fable-5-skills/SKILL.md) |
+| Tự động định tuyến & xâu chuỗi skill theo ngữ cảnh | `skill-autopilot` | [`skill-autopilot/SKILL.md`](../tools/skill-autopilot/skill-autopilot/SKILL.md) |
+
+### Nhánh Design (16 Weapons)
+
+| Task / Intent | Weapon | Entrypoint |
+|---|---|---|
+| Từ vựng thiết kế, critique/audit/polish UI nâng cao | `impeccable` | [`impeccable/SKILL.md`](../design/impeccable/.agents/skills/impeccable/SKILL.md) |
+| Anti-AI-slop gọn nhẹ cho web/landing page | `hallmark` | [`hallmark/SKILL.md`](../design/hallmark/skills/hallmark/SKILL.md) |
+| Gợi ý style UI/UX, palette WCAG, typography | `ui-ux-pro-max` | [`ui-ux-pro-max/SKILL.md`](../skills/ui-ux-pro-max/.claude/skills/ui-ux-pro-max/SKILL.md) |
+| Khóa `DESIGN.md` YAML tokens, check WCAG & xuất Tailwind | `design-md` | [`design-md/README.md`](../tools/design-md/README.md) |
+| Open-source design system agent-ready (Meta) | `astryx` | [`astryx/SKILL.md`](../design/astryx/plugins/astryx/skills/astryx/SKILL.md) |
+| Component library React/Next.js chuẩn tùy biến | `shadcn-ui` | [`shadcn/SKILL.md`](../design/shadcn-ui/skills/shadcn/SKILL.md) |
+| CSS utility engine v4 & `@theme` tokens | `tailwindcss` | [`tailwindcss/README.md`](../design/tailwindcss/README.md) |
+| Animated UI & hiệu ứng landing/marketing page | `magicui` | [`magic-ui/SKILL.md`](../design/magicui/skills/magic-ui/SKILL.md) |
+| MCP đọc layout, style & nodes trực tiếp từ Figma | `figma-context-mcp` | [`figma-context-mcp/README.md`](../mcp-servers/figma-context-mcp/README.md) |
+| Animation React/JS mượt cho UI & gesture | `motion` | [`motion/AGENTS.md`](../design/motion/AGENTS.md) |
+| GSAP timeline, ScrollTrigger & SVG animations | `gsap-skills` | [`gsap-core/SKILL.md`](../design/gsap-skills/skills/gsap-core/SKILL.md) |
+| Tạo video lập trình bằng React & captions | `remotion-skills` | [`remotion-best-practices/SKILL.md`](../design/remotion-skills/skills/remotion-best-practices/SKILL.md) |
+| Render video minh họa toán học, biểu đồ bằng Python | `manim` | [`manim/README.md`](../design/manim/README.md) |
+| Đồ họa 3D WebGL / WebGPU tương tác | `three.js` | [`three.js/docs/llms.txt`](../design/three.js/docs/llms.txt) |
+| Whiteboard & sơ đồ kiến trúc tay vẽ | `excalidraw` | [`excalidraw/AGENTS.md`](../design/excalidraw/AGENTS.md) |
+| Xóa/tách nền ảnh tự động trước khi dựng UI/Video | `rembg` | [`rembg/README.md`](../design/rembg/README.md) |
+
+### Nhánh Backend, Architecture, QA & Systems (13 Remaining Weapons)
+
+| Task / Intent | Weapon | Entrypoint |
+|---|---|---|
+| Kế hoạch app mới nhiều chặng (Spec -> Plan -> Tasks) | `spec-kit` | [`spec-kit/README.md`](../skills/spec-kit/README.md) |
+| TypeScript, TDD, `grill-me`, `code-review`, `codebase-design` | `mattpocock-skills` | [`mattpocock-skills/README.md`](../skills/mattpocock-skills/README.md) |
+| Clone app end-to-end (tách kiến trúc Backend & UI) | `replica-skills` | [`replica-skills/README.md`](../skills/replica-skills/README.md) |
+| Hiểu nhanh codebase lớn qua đồ thị AST | `graphify` | [`graphify/skill.md`](../tools/graphify/graphify/skill.md) |
+| Semantic DB graph & sinh SQL chính xác | `auto-ontology` | [`auto-ontology/README.md`](../tools/auto-ontology/README.md) |
+| Tra cứu API docs chính thức live của mọi thư viện | `context7` | [`context7-mcp/SKILL.md`](../mcp-servers/context7/skills/context7-mcp/SKILL.md) |
+| Debug trình duyệt, DOM, Network, Cookie, LCP, A11y | `chrome-devtools` | [`chrome-devtools/README.md`](../mcp-servers/chrome-devtools/README.md) |
+| Tạo JSON/REPL CLI harness kiểm thử backend thật | `cli-anything` | [`cli-anything/SKILL.md`](../tools/cli-anything/codex-skill/SKILL.md) |
+| Điều khiển GUI Windows/Desktop (click, type, a11y tree) | `agent-desktop` | [`agent-desktop/SKILL.md`](../tools/agent-desktop/skills/agent-desktop/SKILL.md) |
+| Đọc nội dung Web, YouTube, Reddit, X, GitHub | `agent-reach` | [`agent_reach/SKILL.md`](../tools/agent-reach/agent_reach/skill/SKILL.md) |
+| Kiểm toán repo, nợ kỹ thuật, review tối giản | `ponytail` | [`ponytail/README.md`](../tools/ponytail/README.md) |
+| Quét bảo mật & đánh giá chất lượng Skill/MCP mới | `skillspector` | [`skill-inspector/SKILL.md`](../tools/skillspector/skills/skill-inspector/SKILL.md) |
+| Dịch ngược & mod APK/EXE/DLL/Firmware/Web bundle | `rea` + `universal-modder` | [`rea/SKILL.md`](../mcp-servers/rea/.agents/skills/reverse-engineer-anything/SKILL.md) / [`universal-modder`](../skills/universal-modder/README.md) |

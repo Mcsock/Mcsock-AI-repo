@@ -1,0 +1,235 @@
+import { nextFrame, pointer } from "../../drag/__tests__/utils"
+import { PanSession } from "../PanSession"
+import type { PanInfo } from "../types"
+
+/**
+ * JSDOM never scrolls, so drive window.scrollX/Y by hand and fire the
+ * scroll event ourselves. Browsers update scrollY synchronously but only
+ * dispatch the scroll event in the next frame's rendering steps, so a
+ * pointermove handled in between already includes the new scroll in its
+ * pageX/pageY.
+ */
+function setWindowScroll(x: number, y: number) {
+    Object.defineProperty(window, "scrollX", { value: x, configurable: true })
+    Object.defineProperty(window, "scrollY", { value: y, configurable: true })
+}
+
+function fireWindowScroll() {
+    window.dispatchEvent(new Event("scroll"))
+}
+
+describe("PanSession window scroll compensation", () => {
+    let session: PanSession | undefined
+    let points: PanInfo["point"][]
+
+    beforeEach(() => {
+        setWindowScroll(0, 0)
+        points = []
+        const element = document.createElement("div")
+        document.body.appendChild(element)
+
+        const down = new Event("pointerdown") as PointerEvent
+        Object.assign(down, {
+            isPrimary: true,
+            button: 0,
+            pageX: 100,
+            pageY: 100,
+        })
+
+        session = new PanSession(
+            down,
+            { onMove: (_, { point }) => points.push({ ...point }) },
+            { element }
+        )
+    })
+
+    afterEach(() => {
+        session?.end()
+        session = undefined
+        setWindowScroll(0, 0)
+        document.body.innerHTML = ""
+    })
+
+    const lastPoint = () => points[points.length - 1]
+
+    test("keeps the point under a stationary pointer while the window scrolls", async () => {
+        pointer(window, "pointermove", 100, 150)
+        await nextFrame()
+        expect(lastPoint()).toEqual({ x: 100, y: 150 })
+
+        setWindowScroll(0, 100)
+        fireWindowScroll()
+        await nextFrame()
+
+        expect(lastPoint()).toEqual({ x: 100, y: 250 })
+    })
+
+    test("doesn't count a scroll twice when a pointermove already includes it", async () => {
+        pointer(window, "pointermove", 100, 150)
+        await nextFrame()
+
+        // The window scrolls by 100px, then a pointermove (pointer held
+        // still) is handled before the scroll event fires. Its pageY
+        // already includes the new scroll.
+        setWindowScroll(0, 100)
+        pointer(window, "pointermove", 100, 250)
+        fireWindowScroll()
+        await nextFrame()
+
+        expect(lastPoint()).toEqual({ x: 100, y: 250 })
+    })
+
+    test("doesn't count a horizontal scroll twice either", async () => {
+        pointer(window, "pointermove", 150, 100)
+        await nextFrame()
+
+        setWindowScroll(40, 0)
+        pointer(window, "pointermove", 190, 100)
+        fireWindowScroll()
+        await nextFrame()
+
+        expect(lastPoint()).toEqual({ x: 190, y: 100 })
+    })
+
+    test("compensates only the scroll after the last pointermove", async () => {
+        pointer(window, "pointermove", 100, 150)
+        await nextFrame()
+
+        // 100px of scroll lands in the pointermove, 30px more arrives
+        // before the scroll event.
+        setWindowScroll(0, 100)
+        pointer(window, "pointermove", 100, 250)
+        setWindowScroll(0, 130)
+        fireWindowScroll()
+        await nextFrame()
+
+        expect(lastPoint()).toEqual({ x: 100, y: 280 })
+
+        // Later scrolls with the pointer held still are still compensated
+        setWindowScroll(0, 180)
+        fireWindowScroll()
+        await nextFrame()
+
+        expect(lastPoint()).toEqual({ x: 100, y: 330 })
+    })
+
+    test("doesn't drift over repeated scroll and pointermove rounds", async () => {
+        pointer(window, "pointermove", 100, 150)
+        await nextFrame()
+
+        // Pointer held at clientY 150 while the page keeps scrolling,
+        // with each pointermove handled before its scroll event.
+        for (let scrollY = 20; scrollY <= 200; scrollY += 20) {
+            setWindowScroll(0, scrollY)
+            pointer(window, "pointermove", 100, 150 + scrollY)
+            fireWindowScroll()
+            await nextFrame()
+            expect(lastPoint().y).toBe(150 + scrollY)
+        }
+    })
+})
+
+describe("PanSession release velocity", () => {
+    let now = 0
+    let session: PanSession | undefined
+
+    beforeEach(() => {
+        jest.spyOn(performance, "now").mockImplementation(() => now)
+    })
+
+    afterEach(() => {
+        session?.end()
+        session = undefined
+        jest.restoreAllMocks()
+    })
+
+    /**
+     * #1747: with the frameloop idle, frameData.timestamp is the time of
+     * the last frame that ran, which can be seconds old. A flick from a
+     * standstill measured from that stale time reported ~0 velocity.
+     */
+    test("a fast flick after the frameloop went idle keeps its velocity", async () => {
+        // Run a frame, then let the frameloop sit idle for a second
+        now = 1000
+        await nextFrame()
+        now = 2000
+
+        let velocity = { x: 0, y: 0 }
+        const down = new Event("pointerdown") as PointerEvent
+        Object.assign(down, {
+            isPrimary: true,
+            button: 0,
+            pageX: 0,
+            pageY: 500,
+        })
+        session = new PanSession(down, {
+            onEnd: (_, info) => (velocity = info.velocity),
+        })
+
+        // One 80px move 16ms later, then release
+        now = 2016
+        pointer(window, "pointermove", 0, 420)
+        await nextFrame()
+        pointer(window, "pointerup", 0, 420)
+
+        // 80px in 16ms is -5000px/s
+        expect(velocity.y).toBeCloseTo(-5000)
+    })
+})
+
+describe("PanSession immediate", () => {
+    let session: PanSession | undefined
+
+    afterEach(() => {
+        session?.end()
+        session = undefined
+    })
+
+    const press = () => {
+        const down = new Event("pointerdown") as PointerEvent
+        Object.assign(down, {
+            isPrimary: true,
+            button: 0,
+            pageX: 100,
+            pageY: 100,
+        })
+        return down
+    }
+
+    test("starts panning from the event, without waiting for a move", () => {
+        const onStart = jest.fn()
+        session = new PanSession(press(), { onStart }, { immediate: true })
+
+        expect(onStart).toBeCalledTimes(1)
+        expect(onStart.mock.calls[0][1].point).toEqual({ x: 100, y: 100 })
+        expect(onStart.mock.calls[0][1].offset).toEqual({ x: 0, y: 0 })
+    })
+
+    test("ends on release, even if the pointer never moved", () => {
+        const onEnd = jest.fn()
+        const onSessionEnd = jest.fn()
+        session = new PanSession(
+            press(),
+            { onEnd, onSessionEnd },
+            { immediate: true }
+        )
+
+        pointer(window, "pointerup", 100, 100)
+
+        expect(onEnd).toBeCalledTimes(1)
+        expect(onSessionEnd).toBeCalledTimes(1)
+    })
+
+    test("measures moves from the event", async () => {
+        const onMove = jest.fn()
+        session = new PanSession(press(), { onMove }, { immediate: true })
+
+        pointer(window, "pointermove", 101, 110)
+        await nextFrame()
+
+        expect(onMove).toHaveBeenLastCalledWith(
+            expect.anything(),
+            expect.objectContaining({ offset: { x: 1, y: 10 } })
+        )
+    })
+})

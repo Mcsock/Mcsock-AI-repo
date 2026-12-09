@@ -1,21 +1,127 @@
 # ⚡ Mcsock AI Arsenal — Ultimate Vibe Coding Monorepo 🚀
 
 > *"Every repo I need to vibe code"*  
-> Bộ sưu tập tập trung các **Agent Skills**, **MCP Servers**, và **Code Intelligence Tools** tối tân nhất dành cho lập trình viên AI & Vibe Coders (tương thích toàn diện với Google Antigravity, Cursor, Claude Code, Copilot, Codex...).
+> Kho hợp nhất **34 Upstream Repositories** (`8` Skill packs, `13` Design/Media repos, `4` MCP Servers, `9` Tools & Frameworks) + `personal-config/` dùng cho Google Antigravity, Codex CLI, Claude Code và Cursor.
 >
-> 🤖 **Dành cho AI Agent:** Đọc [**`AGENTS.md`**](./AGENTS.md) (bộ điều hướng ICM `<60` dòng) -> [**`CONTEXT.md`**](./CONTEXT.md) để chỉ nạp đúng skill/tool mà project cần, thay vì đọc toàn bộ 20 kho vũ khí cùng lúc!
+> 🤖 **Dành cho AI Agent:** Bắt đầu từ [**`AGENTS.md`**](./AGENTS.md) -> [**`CONTEXT.md`**](./CONTEXT.md) và tuân theo đúng thứ tự ưu tiên: **1. ICM Architect** -> **2. Global Rules** -> **3. Combo theo nhánh (Design riêng | Backend riêng)**.
 
 ---
 
 ## 🧭 Mục lục
 
-1. [Cấu trúc Monorepo](#-cấu-trúc-monorepo)
-2. [Danh mục 20 Vũ khí Vibe Coding](#-danh-mục-20-vũ-khí-vibe-coding)
-   - [🧠 1. Agent Skills (Quy tắc & Tư duy)](#1-agent-skills-quy-tắc--tư-duy-lập-trình)
-   - [🔌 2. MCP Servers (Giao thức mở rộng)](#2-mcp-servers-giao-thức-mở-rộng-siêu-năng-lực)
-   - [🛠️ 3. Tools & Frameworks (Phân tích mã nguồn)](#3-tools--frameworks-phân-tích-mã-nguồn--research)
-3. [Hướng dẫn tích hợp vào AI Coding Assistant](#-hướng-dẫn-tích-hợp-vào-ai-coding-assistant)
-4. [Tự động đồng bộ từ Upstream](#-tự-động-đồng-bộ-từ-upstream)
+1. [Thứ tự sử dụng ưu tiên (ICM -> Rules -> Design | Backend)](#-thứ-tự-sử-dụng-ưu-tiên-icm---rules---design--backend)
+   - [Bước 1: Kiến trúc ngữ cảnh ICM (`icm-architect`)](#bước-1-kiến-trúc-ngữ-cảnh-icm-icm-architect)
+   - [Bước 2: Global Rules & Kỷ luật Agent (`personal-config/` + `karpathy` + `fable-5`)](#bước-2-global-rules--kỷ-luật-agent-personal-config--karpathy--fable-5)
+   - [Bước 3: Cách Combo — Tách riêng 2 Nhánh (Design vs Backend)](#bước-3-cách-combo--tách-riêng-2-nhánh-design-vs-backend)
+2. [Danh mục 34 Vũ khí (Core, Design 16 & Backend/Systems)](#-danh-mục-34-vũ-khí-core-design--backendsystems)
+3. [Cấu trúc Monorepo](#-cấu-trúc-monorepo)
+4. [Cài đặt chọn lọc & Đồng bộ Upstream](#-cài-đặt-chọn-lọc--đồng-bộ-upstream)
+
+---
+
+## 🎯 Thứ tự sử dụng ưu tiên (ICM -> Rules -> Design | Backend)
+
+### Bước 1: Kiến trúc ngữ cảnh ICM (`icm-architect`)
+Trước khi nạp bất kỳ skill/tool chuyên sâu nào, luôn định hình workspace theo chuẩn **Interpretable Context Methodology** ([`skills/icm-architect/SKILL.md`](./skills/icm-architect/SKILL.md), [`CONTEXT.md`](./CONTEXT.md)):
+- **L0 (`AGENTS.md` / `CLAUDE.md` / `GEMINI.md`):** File điều hướng `< 60` dòng chỉ đường cho Agent đúng nơi cần đọc.
+- **L1–L3 (`CONTEXT.md` & `_shared/`):** Mỗi thư mục chỉ giữ hợp đồng `Inputs -> Process -> Outputs -> Check`, giúp mỗi bước làm việc dưới **~8,000 tokens**.
+- **Chỉ dùng ICM khi đúng bài toán:** Dùng cho workspace quy trình lặp lại, kho tri thức (knowledge bundle), context map, system map hoặc vault; **không** over-structure script nhỏ lẻ 1–2 file và không phá cấu trúc framework app chuẩn.
+
+---
+
+### Bước 2: Global Rules & Kỷ luật Agent (`personal-config/` + `karpathy` + `fable-5`)
+Khóa cứng kỷ luật trước khi viết dòng code đầu tiên (xem chi tiết [`personal-config/CONTEXT.md`](./personal-config/CONTEXT.md)):
+- **No Comments / Docstrings:** Không viết comment giải thích hay docstring thừa trong source code (trừ directive/shebang bắt buộc để chạy).
+- **Pre-Code Intake + Prior-Art Search:** Luôn hỏi kiến thức domain từ người dùng (ngưỡng ẩn, thứ tự ưu tiên, quirk) và tìm kiếm prior art trên **GitHub, Reddit, Stack Overflow, YouTube, Bilibili** trước khi tự code.
+- **400k Context Hygiene & Checkpoints:** Tự nén/nhắc `/compact` ở ngưỡng `400k` tokens, loại bỏ `node_modules`/`.venv` khỏi tìm kiếm định kỳ, ghi checkpoint theo chặng (`PROGRESS.md`).
+- **Selective Skill Loading:** Chỉ nạp đúng những gì project hiện tại cần; không copy ồ ạt toàn bộ skill.
+- **Kỷ luật thực thi:** Kết hợp [`karpathy-skills`](./skills/karpathy-skills/skills/karpathy-guidelines/SKILL.md) (surgical edits, tối giản, verify) và [`fable-5-skills`](./skills/fable-5-skills/SKILL.md) (`act-when-ready`, `no-gold-plating`, `grounded-progress`, `scope-guard`).
+
+Đồng bộ toàn bộ rules & template sạch secret lên máy mới bằng 1 lệnh:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply
+powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply -IncludeTemplates -DryRun
+```
+
+---
+
+### Bước 3: Cách Combo — Tách riêng 2 Nhánh (Design vs Backend)
+
+> Xem sơ đồ Mermaid tổng thể tại [**`_shared/synergy-pipelines.md`**](./_shared/synergy-pipelines.md) và bảng định tuyến 34 công cụ tại [**`_shared/routing-matrix.md`**](./_shared/routing-matrix.md).
+
+#### 🎨 Nhánh Design, UI, Motion, 3D & Media ([`_shared/design-guide.md`](./_shared/design-guide.md) | [`design/CONTEXT.md`](./design/CONTEXT.md))
+Chỉ nạp cho dự án giao diện, design system, animation, video hoặc 3D (chọn **1** nền tảng component/motion để tránh chồng chéo):
+- **Combo D1 — Design System & Anti-AI-Slop:** `ui-ux-pro-max` -> `design-md` (`DESIGN.md` + WCAG + Tailwind CSS) -> `impeccable` (critique/audit/polish nâng cao) **hoặc** `hallmark` (anti-slop gọn nhẹ).
+- **Combo D2 — Figma-to-Code & Build UI:** `figma-context-mcp` (đọc layout thật từ Figma) -> `tailwindcss` + (`shadcn-ui` **hoặc** `astryx`) + `magicui` -> `chrome-devtools` (kiểm DOM, responsive, A11y, LCP).
+- **Combo D3 — Web Motion & 3D:** Chọn đúng 1 theo nhu cầu: `motion` (micro-interaction React), `gsap-skills` (timeline & ScrollTrigger), hoặc `three.js` (3D WebGL/WebGPU).
+- **Combo D4 — Video, Sơ đồ & Tách nền:** `remotion-skills` (video React), `manim` (video toán/thuật toán Python), `excalidraw` (diagram kiến trúc), `rembg` (tách nền ảnh).
+- **Combo D5 — Clone & Redesign UI:** `replica-skills` (`recon`/`design`) -> `design-md` -> `shadcn-ui` + `impeccable` -> `chrome-devtools`.
+
+#### ⚙️ Nhánh Backend, Architecture, Data, QA & Systems ([`_shared/backend-guide.md`](./_shared/backend-guide.md))
+Chỉ nạp cho API, Database, Architecture, Kiểm toán code, Desktop/CLI automation và Reverse Engineering (tách khỏi toàn bộ `design/*`):
+- **Combo B1 — Planning & Specs:** `grill-me` (chốt quyết định mơ hồ) -> `spec-kit` cho app lớn, hoặc `to-spec` + `tdd` cho feature nhỏ.
+- **Combo B2 — Knowledge Sources:** `graphify` (đồ thị AST codebase nội bộ) + `auto-ontology` (Database schema & SQL) + `context7` (API docs chính thức bên thứ 3).
+- **Combo B3 — QA, Debt & Security:** `code-review` + `diagnosing-bugs` (PR/bug vừa làm) / `ponytail` (audit toàn repo & nợ kỹ thuật) / `skillspector` (quét an toàn skill & MCP).
+- **Combo B4 — Web Research & Desktop Automation:** `agent-reach` (cào web/Reddit/YouTube/GitHub) -> `chrome-devtools` (HTTP/cookies/runtime) -> `agent-desktop` (điều khiển GUI Windows/OS).
+- **Combo B5 — CLI Harness:** `cli-anything` (sinh CLI JSON + REPL kèm test backend thật) + `rea` / `agent-desktop` nếu đóng nguồn.
+- **Combo B6 — Reverse Engineering & Modding:** `universal-modder` (chiến thuật đa nền tảng) + `rea` (Ghidra, Rizin, Frida, JEB, APKTool).
+
+---
+
+## 🧰 Danh mục 34 Vũ khí (Core, Design & Backend/Systems)
+
+### 🧭 Core (ICM & Rules)
+
+| Vũ khí | Vị trí | Nguồn gốc | Vai trò chính |
+| :--- | :--- | :--- | :--- |
+| **`icm-architect`** | [`skills/icm-architect`](./skills/icm-architect/SKILL.md) | [RinDig/icm-architect](https://github.com/RinDig/icm-architect) | Thiết kế & tái cấu trúc workspace theo chuẩn ICM L0–L3, kèm scripts check link/index/viz. |
+| **`personal-config`** | [`personal-config`](./personal-config/CONTEXT.md) | Nội bộ | Global rules cá nhân, template đã lọc secret cho Antigravity/Codex/Claude & 1-click sync. |
+| **`karpathy-skills`** | [`skills/karpathy-skills`](./skills/karpathy-skills/skills/karpathy-guidelines/SKILL.md) | [multica-ai/andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills) | Kỷ luật viết code tối giản, surgical edits, không sửa lan và luôn verify. |
+| **`fable-5-skills`** | [`skills/fable-5-skills`](./skills/fable-5-skills/SKILL.md) | [kpab/claude-fable-5-skills](https://github.com/kpab/claude-fable-5-skills) | 10 skills kiểm soát hành vi Agent (`act-when-ready`, `no-gold-plating`, `grounded-progress`, `scope-guard`). |
+| **`skill-autopilot`** | [`tools/skill-autopilot`](./tools/skill-autopilot/skill-autopilot/SKILL.md) | [deepshal99/skill-autopilot](https://github.com/deepshal99/skill-autopilot) | Bộ định tuyến & xâu chuỗi skill tự động theo ý định người dùng. |
+
+---
+
+### 🎨 Nhánh Design, UI, Motion, 3D & Media (16 Vũ khí — xem [`design/CONTEXT.md`](./design/CONTEXT.md))
+
+| Nhóm | Tên | Nguồn gốc | Vai trò & Entrypoint |
+| :--- | :--- | :--- | :--- |
+| **Taste / Anti-Slop** | **`impeccable`** | [pbakaus/impeccable](https://github.com/pbakaus/impeccable) | Từ vựng thiết kế, critique/audit/polish UI chuyên sâu ([`SKILL.md`](./design/impeccable/.agents/skills/impeccable/SKILL.md)). |
+| **Taste / Anti-Slop** | **`hallmark`** | [Nutlope/hallmark](https://github.com/Nutlope/hallmark) | Anti-AI-slop design skill gọn nhẹ ([`SKILL.md`](./design/hallmark/skills/hallmark/SKILL.md)). |
+| **Taste / Tokens** | **`ui-ux-pro-max`** | [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) | Phối màu WCAG, typography, layout & design system ([`SKILL.md`](./skills/ui-ux-pro-max/.claude/skills/ui-ux-pro-max/SKILL.md)). |
+| **Tokens CLI** | **`design-md`** | [google-labs-code/design.md](https://github.com/google-labs-code/design.md) | Chuẩn `DESIGN.md` + CLI kiểm WCAG & export Tailwind CSS ([`README.md`](./tools/design-md/README.md)). |
+| **Design System** | **`astryx`** | [meta/astryx](https://github.com/meta/astryx) | Open-source design system agent-ready của Meta ([`SKILL.md`](./design/astryx/plugins/astryx/skills/astryx/SKILL.md)). |
+| **UI Components** | **`shadcn-ui`** | [shadcn-ui/ui](https://github.com/shadcn-ui/ui) | Thư viện component React/Next.js chuẩn tùy biến ([`SKILL.md`](./design/shadcn-ui/skills/shadcn/SKILL.md)). |
+| **CSS Engine** | **`tailwindcss`** | [tailwindlabs/tailwindcss](https://github.com/tailwindlabs/tailwindcss) | Framework utility-first CSS v4 ([`README.md`](./design/tailwindcss/README.md)). |
+| **Animated UI** | **`magicui`** | [magicuidesign/magicui](https://github.com/magicuidesign/magicui) | Animated UI components & hiệu ứng cho design engineer ([`SKILL.md`](./design/magicui/skills/magic-ui/SKILL.md)). |
+| **Figma MCP** | **`figma-context-mcp`** | [GLips/Figma-Context-MCP](https://github.com/GLips/Figma-Context-MCP) | MCP Server đọc trực tiếp layout & style từ Figma ([`README.md`](./mcp-servers/figma-context-mcp/README.md)). |
+| **UI Animation** | **`motion`** | [motiondivision/motion](https://github.com/motiondivision/motion) | Motion library cho React/JS + agent skills ([`AGENTS.md`](./design/motion/AGENTS.md)). |
+| **Scroll & Timeline** | **`gsap-skills`** | [greensock/gsap-skills](https://github.com/greensock/gsap-skills) | Skill GSAP chính thức cho timeline, ScrollTrigger, plugins ([`SKILL.md`](./design/gsap-skills/skills/gsap-core/SKILL.md)). |
+| **Video (React)** | **`remotion-skills`** | [remotion-dev/skills](https://github.com/remotion-dev/skills) | Render video MP4/WebM lập trình bằng React ([`SKILL.md`](./design/remotion-skills/skills/remotion-best-practices/SKILL.md)). |
+| **Video (Math)** | **`manim`** | [ManimCommunity/manim](https://github.com/ManimCommunity/manim) | Framework Python dựng video toán học, biểu đồ ([`README.md`](./design/manim/README.md)). |
+| **3D WebGL/GPU** | **`three.js`** | [mrdoob/three.js](https://github.com/mrdoob/three.js) | Thư viện 3D WebGL/WebGPU kèm [`llms.txt`](./design/three.js/docs/llms.txt). |
+| **Diagrams** | **`excalidraw`** | [excalidraw/excalidraw](https://github.com/excalidraw/excalidraw) | Whiteboard & sơ đồ kiến trúc tay vẽ ([`AGENTS.md`](./design/excalidraw/AGENTS.md)). |
+| **Asset Cutout** | **`rembg`** | [danielgatis/rembg](https://github.com/danielgatis/rembg) | CLI/Python tách nền ảnh tự động ([`README.md`](./design/rembg/README.md)). |
+
+---
+
+### ⚙️ Nhánh Backend, Architecture, Data, QA & Systems (13 Vũ khí chuyên biệt + Cross-tools)
+
+| Nhóm | Tên | Nguồn gốc | Vai trò & Entrypoint |
+| :--- | :--- | :--- | :--- |
+| **Planning** | **`spec-kit`** | [github/spec-kit](https://github.com/github/spec-kit) | Đặc tả trước khi code: `constitution -> specify -> plan -> tasks` ([`README.md`](./skills/spec-kit/README.md)). |
+| **TS / TDD / Review** | **`mattpocock-skills`** | [mattpocock/skills](https://github.com/mattpocock/skills) | `grill-me`, `tdd`, `code-review`, `codebase-design`, `diagnosing-bugs` ([`README.md`](./skills/mattpocock-skills/README.md)). |
+| **Full-Stack Clone** | **`replica-skills`** | [Jakeschincariol/replica-skill](https://github.com/Jakeschincariol/replica-skill) | Tái tạo kiến trúc & backend/UI cho app mẫu ([`README.md`](./skills/replica-skills/README.md)). |
+| **Code AST Graph** | **`graphify`** | [Graphify-Labs/graphify](https://github.com/Graphify-Labs/graphify) | Biến codebase thành đồ thị tri thức để query thay vì đọc thô ([`skill.md`](./tools/graphify/graphify/skill.md)). |
+| **DB Semantics** | **`auto-ontology`** | [NVIDIA/auto-ontology](https://github.com/NVIDIA/auto-ontology) | Sinh Semantic Knowledge Graph & MCP từ DB Schema giúp sinh SQL chính xác ([`README.md`](./tools/auto-ontology/README.md)). |
+| **Live API Docs MCP** | **`context7`** | [upstash/context7](https://github.com/upstash/context7) | MCP tra cứu docs thư viện chính thức mới nhất, chống bịa API ([`SKILL.md`](./mcp-servers/context7/skills/context7-mcp/SKILL.md)). |
+| **Browser Debug MCP** | **`chrome-devtools`** | [ChromeDevTools/chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) | Debug DOM, Network, Cookies, Auth, Core Web Vitals & A11y ([`README.md`](./mcp-servers/chrome-devtools/README.md)). |
+| **CLI Harness** | **`cli-anything`** | [HKUDS/CLI-Anything](https://github.com/HKUDS/CLI-Anything) | Tạo CLI harness có JSON + REPL từ source code và test backend thật ([`SKILL.md`](./tools/cli-anything/codex-skill/SKILL.md)). |
+| **Desktop GUI** | **`agent-desktop`** | [vercel-labs/agent-desktop](https://github.com/vercel-labs/agent-desktop) | Tự động hóa GUI OS, accessibility tree qua CLI/MCP ([`SKILL.md`](./tools/agent-desktop/skills/agent-desktop/SKILL.md)). |
+| **Web Scraper** | **`agent-reach`** | [Panniantong/Agent-Reach](https://github.com/Panniantong/Agent-Reach) | Cào nội dung Web, GitHub, Reddit, X, YouTube cho Agent ([`SKILL.md`](./tools/agent-reach/agent_reach/skill/SKILL.md)). |
+| **Code Audit / Debt** | **`ponytail`** | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) | Review, audit toàn repo & theo dõi nợ kỹ thuật ([`README.md`](./tools/ponytail/README.md)). |
+| **Skill Security** | **`skillspector`** | [NVIDIA/SkillSpector](https://github.com/NVIDIA/SkillSpector) | Kiểm định an toàn & chất lượng Agent Skills / MCP mới ([`SKILL.md`](./tools/skillspector/skills/skill-inspector/SKILL.md)). |
+| **Reverse Eng & Mod** | **`rea`** + **`universal-modder`** | [morluto/rea](https://github.com/morluto/rea) · [universal-modder](https://github.com/rehan-remade/universal-modder) | Dịch ngược APK/EXE/DLL/Firmware/Web + playbook mod ([`rea`](./mcp-servers/rea/.agents/skills/reverse-engineer-anything/SKILL.md), [`modder`](./skills/universal-modder/README.md)). |
 
 ---
 
@@ -23,156 +129,42 @@
 
 ```text
 Mcsock-AI-repo/
-├── AGENTS.md                   # [L0 Catalog] Điều hướng chính (<60 dòng, tiết kiệm token)
+├── AGENTS.md                   # [L0 Catalog] Điều hướng chính (<60 dòng): ICM -> Rules -> Design | Backend
 ├── CLAUDE.md                   # [L0 Pointer] @AGENTS.md cho Claude Code
 ├── GEMINI.md                   # [L0 Pointer] @./AGENTS.md cho Gemini CLI
-├── CONTEXT.md                  # [L1 Contract] Quy tắc chọn lọc theo project & kiểm tra ICM
-├── _shared/                    # [L3 Factory] Playbook dùng chung (routing, combos, install)
-│   ├── routing-matrix.md       # Bảng điều phối + hướng dẫn chọn lọc theo loại project
-│   ├── synergy-pipelines.md    # Sơ đồ Mermaid & 9 Combo phối hợp
-│   └── agent-install.md        # Cách nạp có chọn lọc vào từng AI Agent
+├── CONTEXT.md                  # [L1 Contract] Hợp đồng tổng, đường dẫn đóng băng & kiểm tra ICM
+├── _shared/                    # [L3 Playbooks]
+│   ├── design-guide.md         # Nhánh Design chuyên biệt (Combos D1-D5 & nguyên tắc chọn UI/Motion/3D)
+│   ├── backend-guide.md        # Nhánh Backend chuyên biệt (Combos B1-B6 & Systems/QA/RE)
+│   ├── synergy-pipelines.md    # Sơ đồ Mermaid tổng thể (ICM -> Rules -> Design | Backend)
+│   ├── routing-matrix.md       # Bảng phân loại project & định tuyến toàn bộ 34 vũ khí
+│   └── agent-install.md        # Hướng dẫn cài đặt chọn lọc & đồng bộ upstream
 ├── _tools/
 │   └── links.py                # Script ICM kiểm tra link & input path
-├── skills/                     # Bộ kỹ năng, quy tắc & system prompts cho AI Agent
-│   ├── CONTEXT.md              # [L2 Shelf] Danh mục & khi nào nên nạp 8 bộ Skills
-│   ├── karpathy-skills/        # Triết lý code thực dụng của Andrej Karpathy
-│   ├── fable-5-skills/         # Bộ 10 kỹ năng kiểm soát kỷ luật hành vi & runtime của Agent
-│   ├── ui-ux-pro-max/          # Thiết kế UI/UX đỉnh cao, design tokens & hệ thống màu
-│   ├── spec-kit/               # Quy chuẩn đặc tả kỹ thuật trước khi code từ GitHub
-│   ├── replica-skills/         # Bộ kỹ năng phân tích, reverse engineer & clone full-stack app
-│   ├── universal-modder/       # Kỹ năng refactor & can thiệp AST code đa ngôn ngữ
-│   ├── mattpocock-skills/      # Bộ kỹ năng lập trình TypeScript & Web chuyên sâu
-│   └── icm-architect/          # Thiết kế workspace & quy trình cho Agent bằng cấu trúc thư mục ICM
-│
-├── mcp-servers/                # Giao thức Model Context Protocol mở rộng cho Agent
-│   ├── CONTEXT.md              # [L2 Shelf] Hướng dẫn bật chọn lọc 3 MCP Servers
-│   ├── context7/               # Tra cứu live documentation thư viện chính thức (chống bịa code)
-│   ├── chrome-devtools/        # Tự động hóa trình duyệt, test UI, đo lường a11y & Core Web Vitals
-│   └── rea/                    # Reverse Engineering Anything (dịch ngược APK, binary, web)
-│
-├── tools/                      # Công cụ CLI & Framework phân tích mã nguồn
-│   ├── CONTEXT.md              # [L2 Shelf] Cài đặt & CLI cho 9 Tools & Frameworks
-│   ├── graphify/               # Xây dựng đồ thị tri thức (Knowledge Graph AST) cho codebase
-│   ├── agent-reach/            # Công cụ cào dữ liệu web, mạng xã hội đa nền tảng cho Agent
-│   ├── skillspector/           # NVIDIA SkillSpector: Kiểm định & đánh giá chất lượng Agent Skills
-│   ├── ponytail/               # Framework quản lý & điều phối workflow của AI Agent
-│   ├── skill-autopilot/        # Universal Skill Router & Autopilot xâu chuỗi workflow
-│   ├── agent-desktop/          # Vercel Labs Computer-Use & Desktop Automation CLI/MCP
-│   ├── auto-ontology/          # NVIDIA Auto-Ontology: Tự động xây dựng Semantic Knowledge Graph & MCP cho Database
-│   ├── design-md/              # Google Labs DESIGN.md: Chuẩn đặc tả Design System & CLI xuất Tailwind chống lệch màu
-│   └── cli-anything/
-│
-├── scripts/
-│   ├── sync-upstream.ps1       # Script 1-click kéo cập nhật mới nhất từ 20 repo gốc
-│   ├── sync-personal-config.ps1 # Script 1-click export/apply global rules & template cấu hình
-│   └── check-icm.ps1           # Script chạy _tools/links.py kiểm tra toàn bộ liên kết ICM
-│
-├── personal-config/            # [L2 Shelf] Global rules, MCP/runtime templates & inventory cá nhân
-│   ├── CONTEXT.md
-│   ├── tooling-inventory.md
-│   ├── antigravity/
-│   ├── codex/
-│   └── claude/
-│
-└── README.md
+├── personal-config/            # [L2 Shelf] Global rules, MCP/runtime templates đã lọc secret
+├── skills/                     # [L2 Shelf] 8 Agent Skill packs (icm-architect, karpathy, fable-5, spec-kit...)
+├── design/                     # [L2 Shelf] 13 Design/UI/Motion/3D/Video repos (+ 3 cross-refs)
+├── mcp-servers/                # [L2 Shelf] 4 MCP servers (figma-context-mcp, context7, chrome-devtools, rea)
+├── tools/                      # [L2 Shelf] 9 Tools & CLI frameworks (graphify, design-md, ponytail, cli-anything...)
+└── scripts/
+    ├── sync-upstream.ps1       # Đồng bộ 34 upstream repos (tự tỉa cache/media nặng qua sparse-checkout)
+    ├── sync-personal-config.ps1 # Export/Apply global rules & template cấu hình
+    └── check-icm.ps1           # Kiểm tra toàn bộ liên kết ICM (bắt buộc 0 broken)
 ```
 
 ---
 
-## 🧰 Danh mục 20 Vũ khí Vibe Coding
+## 🔄 Cài đặt chọn lọc & Đồng bộ Upstream
 
-### 1. Agent Skills (Quy tắc & Tư duy Lập trình)
-
-| Tên Skill | Nguồn gốc | Vai trò & Mục đích sử dụng |
-| :--- | :--- | :--- |
-| **`karpathy-skills`** | [multica-ai/andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills) | Triết lý lập trình thực dụng từ Andrej Karpathy: chống over-engineering, thay đổi có phẫu thuật (surgical edits), viết test rõ ràng và luôn xác minh trước khi coi là hoàn thành. |
-| **`fable-5-skills`** | [kpab/claude-fable-5-skills](https://github.com/kpab/claude-fable-5-skills) | Bộ 10 Agent Skills kiểm soát hành vi: chống over-planning (`act-when-ready`), chống "vẽ vời" (`no-gold-plating`), chống nói dối tiến độ (`grounded-progress`), ghi nhớ bài học (`markdown-memory`) và tự hành liên tục. |
-| **`ui-ux-pro-max`** | [nextlevelbuilder/ui-ux-pro-max-skill](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) | Kỹ năng thiết kế giao diện UI/UX chuyên nghiệp: phối màu chuẩn WCAG, typography tỷ lệ vàng, responsive layout và tạo dựng Design System hoàn chỉnh. |
-| **`spec-kit`** | [github/spec-kit](https://github.com/github/spec-kit) | Specification-Driven Development của GitHub: định nghĩa spec, plan, tasks trước khi viết code để AI không đi lạc hướng hay đoán mò nghiệp vụ. |
-| **`replica-skills`** | [Jakeschincariol/replica-skill](https://github.com/Jakeschincariol/replica-skill) | Quy trình bóc tách sản phẩm: lập kế hoạch clone kiến trúc, thiết kế database, tái tạo giao diện và dựng backend tương đương cho một ứng dụng có sẵn. |
-| **`universal-modder`** | [rehan-remade/universal-modder](https://github.com/rehan-remade/universal-modder) | Kỹ năng can thiệp và sửa đổi mã nguồn đa ngôn ngữ dựa trên AST, an toàn và hạn chế tối đa sinh side-effect. |
-| **`mattpocock-skills`** | [mattpocock/skills](https://github.com/mattpocock/skills) | Bộ skill đỉnh cao dành cho TypeScript, React, Next.js và web development hiện đại từ Matt Pocock. |
-| **`icm-architect`** | [RinDig/icm-architect](https://github.com/RinDig/icm-architect) | Thiết kế bất kỳ quy trình, ý tưởng, knowledge base hoặc tái cấu trúc thư mục/Obsidian vault có sẵn thành **ICM workspace** (cấu trúc thư mục làm kiến trúc cho Agent), kèm script kiểm tra link, trích dẫn, index và sơ đồ. |
-
----
-
-### 2. MCP Servers (Giao thức Mở rộng Siêu năng lực)
-
-| MCP Server | Nguồn gốc | Sức mạnh bổ sung cho Agent |
-| :--- | :--- | :--- |
-| **`context7`** | [upstash/context7](https://github.com/upstash/context7) | Kết nối API docs trực tiếp của hơn 1000+ thư viện mới nhất. AI đọc trực tiếp doc thật thay vì nhớ mang máng kiến thức cũ bị quá hạn. |
-| **`chrome-devtools`** | [ChromeDevTools/chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) | Cầu nối giữa AI và trình duyệt Chrome/Edge: click, scroll, chụp màn hình, kiểm tra network, debug console, audit khả năng truy cập (a11y) và hiệu năng LCP. |
-| **`rea`** | [morluto/rea](https://github.com/morluto/rea) | **Reverse Engineering Anything**: MCP server cực mạnh hỗ trợ dịch ngược binary, phân tích gói tin, bóc tách bundle JavaScript, kiểm tra mã nguồn Android/iOS. |
-
----
-
-### 3. Tools & Frameworks (Phân tích Mã nguồn & Research)
-
-| Công cụ | Nguồn gốc | Tính năng nổi bật |
-| :--- | :--- | :--- |
-| **`graphify`** | [Graphify-Labs/graphify](https://github.com/Graphify-Labs/graphify) | Biến toàn bộ codebase thành đồ thị tri thức (Knowledge Graph). Thay vì AI phải đọc hàng trăm file code thô, nó truy vấn quan hệ giữa Class/Function bằng lệnh `graphify query`. |
-| **`agent-reach`** | [Panniantong/Agent-Reach](https://github.com/Panniantong/Agent-Reach) | Giải pháp mở rộng tầm với của Agent lên Internet: cào dữ liệu, trích xuất nội dung bài viết, mạng xã hội và tài liệu nghiên cứu. |
-| **`skillspector`** | [NVIDIA/SkillSpector](https://github.com/NVIDIA/SkillSpector) | Bộ công cụ từ NVIDIA dùng để kiểm định, thẩm định độ an toàn, tính nhất quán và hiệu quả của các Agent Skill trước khi triển khai thực tế. |
-| **`ponytail`** | [DietrichGebert/ponytail](https://github.com/DietrichGebert/ponytail) | Công cụ tinh gọn hỗ trợ quản trị, cấu hình và chạy các luồng tự động hóa cho AI Agent. |
-| **`skill-autopilot`** | [deepshal99/skill-autopilot](https://github.com/deepshal99/skill-autopilot) | Universal skill router cho Claude Code & AI Agent: tự động so khớp task với skill, xử lý trùng lặp và xâu chuỗi (chain) workflow tự động từ đầu đến cuối. |
-| **`agent-desktop`** | [vercel-labs/agent-desktop](https://github.com/vercel-labs/agent-desktop) | Công cụ "Computer Use" từ Vercel Labs: trao quyền cho AI tương tác trực tiếp với hệ điều hành/màn hình desktop (click, type, đọc accessibility tree) qua CLI và MCP. |
-| **`auto-ontology`** | [NVIDIA/auto-ontology](https://github.com/NVIDIA/auto-ontology) | Framework từ NVIDIA tự động sinh Ontology & Semantic Knowledge Graph từ Database Schemas/Metadata, tích hợp MCP Server giúp AI viết SQL chính xác tuyệt đối. |
-| **`design-md`** | [google-labs-code/design.md](https://github.com/google-labs-code/design.md) | Chuẩn đặc tả `DESIGN.md` từ Google Labs: khoá chặt Design Tokens (YAML) + lý lẽ thiết kế (Markdown), kèm CLI kiểm tra độ tương phản WCAG và xuất thẳng sang Tailwind CSS. |
-| **`cli-anything`** | [HKUDS/CLI-Anything](https://github.com/HKUDS/CLI-Anything) | Tạo CLI harness có JSON và REPL từ mã nguồn ứng dụng, kèm kiểm thử backend thật và skill cho Codex. |
-
----
-
-## 🔌 Hướng dẫn tích hợp vào AI Coding Assistant
-
-### 1. Dành cho Google Antigravity
-* **Skills:** Sao chép các thư mục trong `skills/` vào `.agents/skills/` của workspace hoặc `~/.gemini/antigravity/skills/`.
-* **MCP Servers:** Đăng ký MCP Server tương ứng vào file cấu hình MCP của Antigravity (`~/.gemini/antigravity/mcp/`).
-
-### 2. Dành cho Cursor (`.cursorrules` hoặc `.cursor/rules/`)
-* Nhúng trực tiếp các hướng dẫn từ `skills/karpathy-skills` và `skills/ui-ux-pro-max` vào `.cursorrules`.
-
-### 3. Dành cho Claude Desktop / Claude Code
-* Khai báo MCP server trong file cấu hình:
-  ```json
-  {
-    "mcpServers": {
-      "context7": {
-        "command": "npx",
-        "args": ["-y", "@upstash/context7-mcp"]
-      },
-      "chrome-devtools": {
-        "command": "npx",
-        "args": ["-y", "chrome-devtools-mcp"]
-      }
-    }
-  }
-  ```
-
----
-
-## 🔄 Tự động đồng bộ từ Upstream
-
-Kho vũ khí này đi kèm script tự động hóa PowerShell `scripts/sync-upstream.ps1`. Khi các tác giả gốc có bản cập nhật mới, bạn chỉ cần mở terminal và chạy:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\sync-upstream.ps1
-powershell -ExecutionPolicy Bypass -File .\scripts\check-icm.ps1
-```
-
-Script `sync-upstream.ps1` tự động kéo các commit mới nhất từ 20 repo gốc vào các thư mục upstream (không chạm tới lớp điều hướng ICM), sau đó `check-icm.ps1` kiểm tra mọi đường dẫn liên kết trong repo.
-
----
-
-## ⚙️ Bộ Tối Ưu Cá Nhân (`personal-config/`)
-
-Kho lưu trữ đồng bộ toàn bộ cấu hình và kỷ luật làm việc cá nhân giữa **Antigravity**, **Codex** và **Claude Code** (xem chi tiết tại [personal-config/CONTEXT.md](personal-config/CONTEXT.md)):
-
-- **Global Rules thống nhất:** Không viết comment/docstring thừa trong source code, giới hạn ngữ cảnh 400k token (`model_auto_compact_token_limit = 400000` trên Codex, nhắc `/compact` trên Antigravity), checkpoint theo chặng (`PROGRESS.md`), định tuyến ICM (`icm-architect`), nạp skill chọn lọc theo project (`<= 8,000` tokens/step), và luôn **hỏi kiến thức domain của người dùng + search prior art (GitHub, Reddit, Stack Overflow, YouTube, Bilibili)** trước khi viết code.
-- **Template cấu hình đã lọc sạch secret:** Template cho Codex ([`config.template.toml`](personal-config/codex/config.template.toml)) và Antigravity ([`mcp_config.template.json`](personal-config/antigravity/mcp_config.template.json), [`plugins-and-settings.template.json`](personal-config/antigravity/plugins-and-settings.template.json)) dùng placeholder `<USERPROFILE>`, nối sẵn `context7`, `rea`, `chrome-devtools`, `agent-desktop`, plugin `ponytail` và bộ plugin Antigravity.
-- **Đồng bộ 1-click sang máy mới:**
+- **Cài đặt chọn lọc theo từng project:** Xem chi tiết trong [`_shared/agent-install.md`](./_shared/agent-install.md) (nạp core trước, rồi chỉ copy phần **Design** hoặc phần **Backend** mà project cần).
+- **Cập nhật cả 34 upstream repos và kiểm tra toàn bộ link ICM:**
   ```powershell
-  powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Export
-  powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply
+  powershell -ExecutionPolicy Bypass -File .\scripts\sync-upstream.ps1
+  powershell -ExecutionPolicy Bypass -File .\scripts\check-icm.ps1
+  ```
+- **Cập nhật riêng một vài repo:**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File .\scripts\sync-upstream.ps1 -Only impeccable,shadcn-ui
   ```
 
 ---
