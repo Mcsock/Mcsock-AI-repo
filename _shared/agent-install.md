@@ -31,6 +31,18 @@ powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mod
 powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply -IncludeTemplates -DryRun
 ```
 
+## 2B. Slim Global Token Budget (Antigravity, Codex & ~/.agents)
+Prevent Antigravity's customization cap from dropping global skills (like `icm-architect`) and keep Codex lean while still auto-routing skills & CLIs:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\optimize-agent-budget.ps1 -DryRun
+powershell -ExecutionPolicy Bypass -File .\scripts\optimize-agent-budget.ps1
+```
+
+- Keeps `15` lean core skills in `~/.gemini/config/skills/` (`14` + `.system` in `~/.codex/skills/`, `14` in shared `~/.agents/skills/`).
+- Packages `102` specialized skills into `5` disabled on-demand packs (`pack-design`, `pack-game-re`, `pack-replica`, `pack-web-desktop-tools`, `pack-dev-extra`) for Antigravity plugins and archives duplicates under `~/.codex/skills-vault/` + `~/.agents/skills-vault/`.
+- Isolates the 263-tool `rea` MCP out of global defaults (`rea.cmd` stays available in `~/.local/bin`); global rules auto-read matching pack `SKILL.md` files on demand at 0 idle token cost.
+
 ## 3. Copy Track Skills Selectively (Design vs Backend)
 Always start with `karpathy-guidelines` (+ needed `fable-5` discipline skills), then copy only **one** track:
 

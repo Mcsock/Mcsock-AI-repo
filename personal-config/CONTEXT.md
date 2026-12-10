@@ -34,10 +34,12 @@ Do NOT load: vendored `skills/*`, `design/*`, or `tools/*` source trees while sy
 | [antigravity/plugins-and-settings.template.json](antigravity/plugins-and-settings.template.json) | Installed plugins + portable preferences | `~/.gemini/config/config.json` |
 | [codex/config.template.toml](codex/config.template.toml) | Sanitized Codex runtime config (`400000` compact, `high` reasoning, `ponytail`) | `~/.codex/config.toml` |
 | [tooling-inventory.md](tooling-inventory.md) | Machine CLI wrappers, MCP wiring & cross-agent parity | Summary only (`<USERPROFILE>`) |
+| [optimize-agent-budget.ps1](../scripts/optimize-agent-budget.ps1) | Global token-budget & on-demand pack organizer | Antigravity, Codex & `~/.agents/skills` |
 
 ## Sync & Check
 - Export local rules & sanitized templates into repo: `powershell -ExecutionPolicy Bypass -File scripts/sync-personal-config.ps1 -Mode Export`
 - Restore rules onto machine (`-IncludeTemplates` emits `*.from-repo` safely): `powershell -ExecutionPolicy Bypass -File scripts/sync-personal-config.ps1 -Mode Apply`
+- Slim global skills into 5 disabled auto-routed track packs & isolate `rea` MCP (Antigravity, Codex, `~/.agents`): `powershell -ExecutionPolicy Bypass -File scripts/optimize-agent-budget.ps1 -DryRun` (omit `-DryRun` to apply)
 
 ## Check
 Run `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1` and `powershell -ExecutionPolicy Bypass -File scripts/sync-personal-config.ps1 -Mode Apply -DryRun` from the repo root.

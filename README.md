@@ -36,12 +36,14 @@ Khóa cứng kỷ luật trước khi viết dòng code đầu tiên (xem chi ti
 - **Pre-Code Intake + Prior-Art Search:** Luôn hỏi kiến thức domain từ người dùng (ngưỡng ẩn, thứ tự ưu tiên, quirk) và tìm kiếm prior art trên **GitHub, Reddit, Stack Overflow, YouTube, Bilibili** trước khi tự code.
 - **400k Context Hygiene & Checkpoints:** Tự nén/nhắc `/compact` ở ngưỡng `400k` tokens, loại bỏ `node_modules`/`.venv` khỏi tìm kiếm định kỳ, ghi checkpoint theo chặng (`PROGRESS.md`).
 - **Selective Skill Loading:** Chỉ nạp đúng những gì project hiện tại cần; không copy ồ ạt toàn bộ skill.
+- **Zero-Overflow Token Budget & Auto-Routing:** Rút gọn global skills còn lõi `14–15` skill (Antigravity / Codex / `~/.agents/skills`), gom phần chuyên ngành thành `5` on-demand track packs (`disabled: true` / `skills-vault/`) và tách MCP `rea` (`263` tools) ra khỏi cấu hình nạp mặc định; global rules tự đọc `SKILL.md` và ưu tiên gọi CLI trong `~/.local/bin` theo đúng task mà không cần bật tay.
 - **Kỷ luật thực thi:** Kết hợp [`karpathy-skills`](./skills/karpathy-skills/skills/karpathy-guidelines/SKILL.md) (surgical edits, tối giản, verify) và [`fable-5-skills`](./skills/fable-5-skills/SKILL.md) (`act-when-ready`, `no-gold-plating`, `grounded-progress`, `scope-guard`).
 
-Đồng bộ toàn bộ rules & template sạch secret lên máy mới bằng 1 lệnh:
+Đồng bộ toàn bộ rules, dọn token budget global và kiểm tra template lên máy mới:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply
-powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply -IncludeTemplates -DryRun
+powershell -ExecutionPolicy Bypass -File .\scripts\optimize-agent-budget.ps1 -DryRun
+powershell -ExecutionPolicy Bypass -File .\scripts\optimize-agent-budget.ps1
 ```
 
 ---
@@ -148,9 +150,10 @@ Mcsock-AI-repo/
 ├── mcp-servers/                # [L2 Shelf] 4 MCP servers (figma-context-mcp, context7, chrome-devtools, rea)
 ├── tools/                      # [L2 Shelf] 9 Tools & CLI frameworks (graphify, design-md, ponytail, cli-anything...)
 └── scripts/
-    ├── sync-upstream.ps1       # Đồng bộ 34 upstream repos (tự tỉa cache/media nặng qua sparse-checkout)
+    ├── sync-upstream.ps1        # Đồng bộ 34 upstream repos (tự tỉa cache/media nặng qua sparse-checkout)
     ├── sync-personal-config.ps1 # Export/Apply global rules & template cấu hình
-    └── check-icm.ps1           # Kiểm tra toàn bộ liên kết ICM (bắt buộc 0 broken)
+    ├── optimize-agent-budget.ps1 # Đóng gói skill dư thành 5 on-demand packs & tách MCP rea
+    └── check-icm.ps1            # Kiểm tra toàn bộ liên kết ICM (bắt buộc 0 broken)
 ```
 
 ---
