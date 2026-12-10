@@ -20,21 +20,6 @@
       "marketplace": "antigravity-plugins-official",
       "version": "1.0.7"
     },
-    "gcalendar": {
-      "id": "antigravity-plugins-official/plugin/gcalendar",
-      "marketplace": "antigravity-plugins-official",
-      "version": "0.0.9"
-    },
-    "gdocs": {
-      "id": "antigravity-plugins-official/plugin/gdocs",
-      "marketplace": "antigravity-plugins-official",
-      "version": "0.0.10"
-    },
-    "gdrive": {
-      "id": "antigravity-plugins-official/plugin/gdrive",
-      "marketplace": "antigravity-plugins-official",
-      "version": "0.0.12"
-    },
     "gemini-api": {
       "id": "antigravity-plugins-official/plugin/gemini-api",
       "marketplace": "antigravity-plugins-official",
@@ -59,16 +44,6 @@
       "id": "antigravity-plugins-official/plugin/google-developer-knowledge",
       "marketplace": "antigravity-plugins-official",
       "version": "1.0.5"
-    },
-    "gsheets": {
-      "id": "antigravity-plugins-official/plugin/gsheets",
-      "marketplace": "antigravity-plugins-official",
-      "version": "0.0.9"
-    },
-    "gslides": {
-      "id": "antigravity-plugins-official/plugin/gslides",
-      "marketplace": "antigravity-plugins-official",
-      "version": "0.0.9"
     },
     "modern-web-guidance-plugin": {
       "id": "antigravity-plugins-official/plugin/modern-web-guidance-plugin",

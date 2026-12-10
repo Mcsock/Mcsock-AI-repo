@@ -8,7 +8,7 @@ model_reasoning_summary = "detailed"
 
 [desktop]
 followUpQueueMode = "steer"
-conversationDetailMode = "STEPS_PROSE"
+conversationDetailMode = "STEPS_COMMANDS"
 sansFontSize = 14
 codeFontSize = 13
 ambient-suggestions-enabled = true
@@ -26,6 +26,7 @@ enabled = true
 url = "https://mcp.context7.com/mcp"
 
 [mcp_servers.rea]
+enabled = false
 command = '<USERPROFILE>\.local\share\codex-tools\rea\node_modules\node\bin\node.exe'
 args = ['<USERPROFILE>\.local\share\codex-tools\rea\node_modules\rea-agents\scripts\rea.mjs', "mcp"]
 startup_timeout_sec = 30.0

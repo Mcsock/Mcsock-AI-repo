@@ -12,6 +12,15 @@ Execute non-trivial engineering and workspace tasks in strict order: **1. ICM Ar
 - Separate **Design** (`ui-ux-pro-max`, `design-md`, `impeccable`, `hallmark`, `shadcn-ui`, `astryx`, `tailwindcss`, `magicui`, `figma-context-mcp`, `motion`, `gsap-skills`, `remotion-skills`, `manim`, `three.js`, `excalidraw`, `rembg`) from **Backend/Systems** (`spec-kit`, `tdd`, `graphify`, `auto-ontology`, `ponytail`, `cli-anything`, `rea`, `universal-modder`).
 - Start `.agents/skills/` or `.claude/skills/` provisioning with a lean discipline core (`karpathy-guidelines` + needed `fable-5` skills) and add track skills strictly on demand.
 
+### On-Demand Packs & CLI Auto-Routing
+- **Auto-Load Vault Skills:** Read non-core `SKILL.md` directly from `~/.codex/skills-vault/<pack>/<skill>/SKILL.md` (+ `~/Downloads/code/Mcsock-AI-repo/design/` for Design):
+  - `pack-design`: `ui-ux-pro-max`, `ui-styling`, `design`, `design-system`, `brand`, `banner-design`, `fal-assets`.
+  - `pack-game-re`: `mod-any-game`, `port-a-mod`, `mashup-mods`, `publish-mod`, `game-*`, `asset-pipeline`, `blitz3d-decomp`, `showcase-video`, `share-field-notes`, `reverse-engineering*`, `rea-*`.
+  - `pack-replica`: `replica-*` (`recon`, `architect`, `design`, `build`, `backend`, `test`, `diff`, `entrepreneur`, `brand`, `launch`, `deploy`).
+  - `pack-web-desktop-tools`: Chrome audits (`a11y`, `cookie`, `lcp`, `inspect`, `memory-leak`, `troubleshooting`, `chrome-devtools-cli`), `agent-desktop*`/`jev-desktop`, `android-cli`, `cli-anything`, `agent-reach`, `context7-cli`, `find-docs`, `nvidia-ontology-*`.
+  - `pack-dev-extra`: `tdd`, `to-spec`/`tickets`/`implement*`, `codebase-design`, `domain-modeling`, `grill*`, `pr`, `prototype`, `research`, `ponytail-*`, `subagent-orchestration`, `skill-*`, `wizard`, `markdown-memory`, `regrounding-summary`.
+- **CLIs First:** Prefer `~/.local/bin` (`rea.cmd`, `adb.cmd`, `apktool.cmd`, `rizin.cmd`, `objdump.cmd`, `graphify.cmd`, `um.exe`, `specify.exe`, `skillspector.exe`, `agent-reach.exe`, `cli-hub.exe`) before disabled MCPs; `[mcp_servers.rea]` defaults to `enabled = false` in `~/.codex/config.toml` (use `rea.cmd` first; ask user to set `enabled = true` only if MCP mode is strictly needed).
+
 ## 3. Pre-Code Research & User Knowledge Intake
 - Applies to every new project, feature, automation, integration, or non-trivial problem (skip only for trivial self-contained edits or already-settled follow-ups).
 - Ask the user concisely what domain mechanics, exact thresholds/triggers, tier hierarchies, preferred workflow order, and known quirks they already know first; wait for confirmation and lock those facts into the design.

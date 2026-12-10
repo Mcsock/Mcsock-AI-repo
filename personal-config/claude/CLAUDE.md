@@ -12,6 +12,10 @@ Execute non-trivial engineering and workspace tasks in strict order: **1. ICM Ar
 - Separate **Design** (`ui-ux-pro-max`, `design-md`, `impeccable`, `hallmark`, `shadcn-ui`, `astryx`, `tailwindcss`, `magicui`, `figma-context-mcp`, `motion`, `gsap-skills`, `remotion-skills`, `manim`, `three.js`, `excalidraw`, `rembg`) from **Backend/Systems** (`spec-kit`, `tdd`, `graphify`, `auto-ontology`, `ponytail`, `cli-anything`, `rea`, `universal-modder`).
 - Start `.claude/skills/` or `.agents/skills/` provisioning with a lean discipline core (`karpathy-guidelines` + needed `fable-5` skills) and add track skills strictly on demand.
 
+### On-Demand Packs & CLI Auto-Routing
+- **Auto-Load Track Skills Directly:** Read `~/.claude/skills/<skill>/SKILL.md` (and `~/Downloads/code/Mcsock-AI-repo/design/` for Design tasks) strictly on demand once the task track is identified instead of preloading unrelated bundles.
+- **CLI-First Execution:** Prefer `~/.local/bin` CLIs (`rea.cmd`, `adb.cmd`, `apktool.cmd`, `rizin.cmd`, `objdump.cmd`, `graphify.cmd`, `um.exe`, `specify.exe`, `skillspector.exe`, `agent-reach.exe`, `cli-hub.exe`) before requesting heavy optional MCPs.
+
 ## 3. Pre-Code Research & User Knowledge Intake
 - Applies to every new project, feature, automation, integration, or non-trivial problem (skip only for trivial self-contained edits or already-settled follow-ups).
 - Ask the user concisely what domain mechanics, exact thresholds/triggers, tier hierarchies, preferred workflow order, and known quirks they already know first; wait for confirmation and lock those facts into the design.
