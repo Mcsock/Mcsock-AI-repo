@@ -20,7 +20,7 @@ RULES = {
        for name in ('icm-workspace-routing.md', 'pre-code-research-and-intake.md', 'coding-and-context.md')}
 }
 ORDER = 'ICM when applicable -> Global Rules -> Task Router -> Verification'
-CLI = 'rea.cmd adb.cmd apktool.cmd rizin.cmd objdump.cmd graphify.cmd um.exe specify.exe skillspector.exe agent-reach.exe cli-hub.exe'.split()
+CLI = 'uv.exe uvx.exe uvw.exe auto-ontology-mcp.exe rea.cmd adb.cmd apktool.cmd rizin.cmd objdump.cmd graphify.cmd um.exe specify.exe skillspector.exe agent-reach.exe cli-hub.exe'.split()
 STATE = '.local/state/mcsock-agent'
 SKIP = {'.git', '.venv', 'node_modules', '__pycache__'}
 
@@ -296,6 +296,9 @@ def checks(home, online):
         print('[PASS]' if compact == 400000 else '[WARN]', 'Auto compact', compact)
         servers = values.get('mcp_servers', {})
         missing = {'context7', 'chrome-devtools', 'agent-desktop'} - {k for k, v in servers.items() if v.get('enabled', True)}
+        desktop = servers.get('agent-desktop', {}).get('env', {}).get('AGENT_DESKTOP_HOME')
+        if not desktop:
+            print('[WARN] Agent Desktop has no explicit state directory. Test the active MCP permissions.')
         disabled = servers.get('rea', {}).get('enabled') is False
         print('[PASS]' if not missing and disabled else '[WARN]', 'MCP config, REA disabled:', disabled, 'missing:', sorted(missing))
     else:

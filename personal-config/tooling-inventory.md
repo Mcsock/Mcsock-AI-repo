@@ -29,7 +29,7 @@ Core baseline configured across Codex ([codex/config.template.toml](codex/config
 | `context7` | Backend + UI Libs | Official library documentation lookup | HTTPS endpoint in Codex; `npx @upstash/context7-mcp` in Antigravity |
 | `rea` *(on-demand RE)* | Backend / RE | Reverse Engineering (`ghidra`, `jadx`, `apktool`, `adb`, `wabt`, `rizin`, `objdump`) | Moved from Antigravity global `mcp_config.json` into disabled plugin `pack-game-re/mcp_config.json`; `enabled = false` by default in Codex `config.toml`; CLI `rea.cmd` stays available in `<USERPROFILE>\.local\bin` |
 | `chrome-devtools` | Design + Web QA | Browser DOM, network, console, performance & a11y debugging | `--isolated --no-usage-statistics --no-performance-crux` |
-| `agent-desktop` | Desktop Auto | Windows desktop UI automation & accessibility tree | Global npm package `@vercel/agent-desktop` |
+| `agent-desktop` | Desktop Auto | Windows desktop UI automation & accessibility tree | Global npm package `agent-desktop` |
 | `figma-context-mcp` *(optional per project)* | Design Track | Extract live Figma layout, tokens & component trees | Vendored in `mcp-servers/figma-context-mcp`; enable per Figma project with `FIGMA_API_KEY` |
 
 ## 4. Antigravity Plugins & Preferences

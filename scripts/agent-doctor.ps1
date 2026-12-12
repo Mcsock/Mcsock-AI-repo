@@ -4,6 +4,7 @@ param(
     [Parameter(ParameterSetName='DryRun', Mandatory)][switch]$DryRun,
     [Parameter(ParameterSetName='Sync', Mandatory)][switch]$Sync,
     [Parameter(ParameterSetName='Rollback', Mandatory)][switch]$Rollback,
+    [Parameter(ParameterSetName='Probe', Mandatory)][switch]$Probe,
     [Parameter(ParameterSetName='Benchmark', Mandatory)][switch]$Benchmark,
     [string]$HomeDir = [Environment]::GetFolderPath('UserProfile'),
     [switch]$Online
@@ -11,6 +12,13 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $python = (Get-Command python.exe -ErrorAction Stop).Source
+if ($Probe) {
+    if ($PSBoundParameters.ContainsKey('HomeDir')) { throw 'Probe uses only the installed user profile.' }
+    $probeArgs = @('-I','-B','-X','utf8',(Join-Path $PSScriptRoot 'probe_tools.py'))
+    if ($Online) { $probeArgs += '--online' }
+    & $python @probeArgs
+    exit $LASTEXITCODE
+}
 if ($Benchmark) {
     & $python -I -B -X utf8 (Join-Path $PSScriptRoot 'test_agent_doctor.py')
     exit $LASTEXITCODE

@@ -17,6 +17,9 @@
       ]
     },
     "agent-desktop": {
+      "env": {
+        "AGENT_DESKTOP_HOME": "<USERPROFILE>\\AppData\\Local\\AgentDesktop\\state-1.4"
+      },
       "command": "<USERPROFILE>\\AppData\\Roaming\\npm\\node_modules\\agent-desktop\\bin\\agent-desktop-win32-x64.exe",
       "args": [
         "mcp"

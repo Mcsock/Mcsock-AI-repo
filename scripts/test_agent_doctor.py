@@ -9,6 +9,9 @@ from unittest.mock import patch
 SPEC = importlib.util.spec_from_file_location('doctor', Path(__file__).with_name('agent_doctor.py'))
 doctor = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(doctor)
+PROBE_SPEC = importlib.util.spec_from_file_location('probes', Path(__file__).with_name('probe_tools.py'))
+probes = importlib.util.module_from_spec(PROBE_SPEC)
+PROBE_SPEC.loader.exec_module(probes)
 
 
 class DoctorTests(unittest.TestCase):
@@ -128,6 +131,75 @@ class DoctorTests(unittest.TestCase):
             path.write_bytes(b'unexpected')
             with self.assertRaisesRegex(ValueError, 'Unexpected REA'):
                 doctor.release_docs(self.home)
+
+    def test_windows_template_restore_preserves_existing_configs(self):
+        home = self.home / 'Windows User'
+        home.mkdir()
+        script = doctor.ROOT / 'scripts/sync-personal-config.ps1'
+        cmd = ['pwsh', '-NoProfile', '-File', str(script), '-Mode', 'Apply',
+               '-HomeDir', str(home), '-IncludeTemplates']
+        subprocess.run(cmd, capture_output=True, check=True, timeout=40)
+        codex = home / '.codex/config.toml'
+        gemini = home / '.gemini/config/mcp_config.json'
+        config = doctor.tomllib.loads(codex.read_text(encoding='utf-8'))
+        servers = config['mcp_servers']
+        self.assertFalse(servers['rea']['enabled'])
+        self.assertTrue(servers['chrome-devtools']['args'][0].startswith(home.as_posix() + '/'))
+        folder = str(home / 'AppData/Local/AgentDesktop/state-1.4')
+        self.assertEqual(servers['agent-desktop']['env']['AGENT_DESKTOP_HOME'], folder)
+        agy = doctor.json.loads(gemini.read_text(encoding='utf-8'))
+        self.assertEqual(agy['mcpServers']['agent-desktop']['env']['AGENT_DESKTOP_HOME'], folder)
+        originals = {path: path.read_bytes() for path in (codex, gemini)}
+        for path in originals:
+            path.write_bytes(b'local content')
+        subprocess.run(cmd, capture_output=True, check=True, timeout=40)
+        for path, original in originals.items():
+            self.assertEqual(path.read_bytes(), b'local content')
+            self.assertEqual(path.with_name(path.name + '.from-repo').read_bytes(), original)
+
+    def test_probe_coverage_and_failure_reporting(self):
+        names = [*probes.BASIC, *probes.EXERCISES]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(set(doctor.CLI), set(names) - probes.NPM_NAMES)
+        for name in probes.MANIFESTS:
+            self.assertTrue(probes.expected(name))
+        with patch.object(probes, 'LOCAL', self.home):
+            self.assertEqual(probes.probe('adb.cmd')[0], 'FAIL')
+            (self.home / 'adb.cmd').touch()
+            with patch.object(probes, 'execute', return_value=''):
+                self.assertEqual(probes.probe('adb.cmd')[0], 'FAIL')
+            with patch.object(probes, 'execute', side_effect=subprocess.TimeoutExpired('adb', 1)):
+                self.assertEqual(probes.probe('adb.cmd'), ('FAIL', 'adb.cmd', 'timeout'))
+            with patch.object(probes, 'execute', return_value='Android Debug Bridge version 1.0'):
+                self.assertEqual(probes.probe('adb.cmd')[0], 'PASS')
+
+    def test_probe_detects_private_state_permission_denial(self):
+        folder = self.home / 'private'
+        config = {'mcp_servers': {'agent-desktop': {'env': {'AGENT_DESKTOP_HOME': str(folder)}}}}
+        response = {'ok': True, 'data': {'state_root': str(folder), 'state_root_privacy': {'ok': False}}}
+        with patch.object(probes.tomllib, 'loads', return_value=config):
+            (self.home / '.codex/config.toml').touch()
+            with self.assertRaisesRegex(ValueError, 'privacy'):
+                probes.desktop_state(self.home, response)
+
+    def test_channel_status_by_action(self):
+        failed = dict(channel='web', action='read', passed=False, error={'code': 'PLATFORM_BLOCKED'})
+        ok = dict(failed, passed=True, error=None)
+        for rows, expected in [([ok], 'PASS'), ([failed], 'FAIL'), ([failed, ok], 'WARN'),
+                               ([ok, failed], 'WARN'), ([ok, dict(failed, action='search')], 'FAIL')]:
+            with patch.object(probes, 'reach_json', return_value={'results': rows}):
+                self.assertEqual(probes.channel_probe('web')[0], expected)
+
+    def test_missing_video_does_not_imply_channel_is_down(self):
+        row = dict(channel='bilibili', action='read', passed=False, error={'code': 'NOT_FOUND'})
+        results = [row, dict(row, error={'code': 'UPSTREAM_BROKEN'}), dict(row, action='subtitle')]
+        replies = [{'results': results}, {'items': [{'url': '/video/BV0000000000'}]},
+                   {'ok': True}, {'ok': False, 'error': {'code': 'NEED_LOGIN'}}]
+        with patch.object(probes, 'reach_json', side_effect=replies):
+            status, _, detail = probes.channel_probe('bilibili')
+        self.assertEqual(status, 'WARN')
+        self.assertIn('NEED_LOGIN', detail)
+        self.assertIn('original fixture unavailable', detail)
 
     def test_wrapper_isolated_home(self):
         wrapper = Path(__file__).with_name('agent-doctor.ps1')

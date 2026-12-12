@@ -11,6 +11,16 @@ Run from the repo root on Windows with PowerShell 7, Git and Python 3.12 or late
 | `./scripts/agent-doctor.ps1 -Rollback` | Restore the most recent pending backup in this profile. Each successful invocation consumes one backup. |
 | `./scripts/agent-doctor.ps1 -Benchmark` | Run offline regression tests, including seven routing examples and an isolated sync cycle. Reports elapsed time for the tests. |
 
+## Runtime checks
+
+Use `./scripts/agent-doctor.ps1 -Probe` from the installed Windows profile. It runs 22 checks using [the local probe definitions](../scripts/probe_tools.py). Use `-Check` for a file and configuration audit without launching the installed tools.
+
+- The basic commands check startup, output and the version where a matching manifest exists. The other checks use temporary inputs to exercise Graphify symbol lookup, Spec Kit readiness, SkillSpector scanning without an LLM, Agent Reach channel discovery, Auto Ontology tool registration in memory, Agent Desktop directory permissions, Design.md lint and CSS export, and offline UI UX Pro Max installation.
+- A successful probe covers only its stated operation. It does not prove a connected Android device, an authenticated Figma session, a live Auto Ontology deployment or the state of an already running MCP process. Some CLIs make their own update checks.
+- Add `-Online` to run the public Agent Reach checks for GitHub, web, YouTube, Bilibili and V2EX. These can contact third-party services and update Agent Reach's own status. A failed sample video is retried with a current public result. A missing login, a fallback backend or a version difference is reported as a warning. A blocked service, timeout, invalid result or failed probe gives a nonzero exit code.
+- Compare installed versions before updating. Keep newer local versions when intentional. Run the target version on fixtures first, then repeat the probe after installing. The doctor does not install upgrades.
+- For template recovery, use a disposable profile first. `./scripts/sync-personal-config.ps1 -Mode Apply -IncludeTemplates -HomeDir <test-folder>` expands Windows path separators according to the template and preserves existing config files by writing adjacent `.from-repo` files. Apply still replaces rule files, so use a fresh folder.
+
 ## Routine update
 
 1. Review the checkout and [registry](../personal-config/skills.json). After pulling, run the check. The [upstream importer](../scripts/sync-upstream.ps1) also runs it after a successful update. Review added, removed and renamed files before committing. The inventory uses tracked paths and reads their working tree contents.

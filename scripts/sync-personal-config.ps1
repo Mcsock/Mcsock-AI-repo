@@ -3,14 +3,14 @@ param(
     [ValidateSet('Export', 'Apply')]
     [string]$Mode = 'Export',
     [switch]$DryRun,
-    [switch]$IncludeTemplates
+    [switch]$IncludeTemplates,
+    [string]$HomeDir = [System.Environment]::GetFolderPath('UserProfile')
 )
 
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $personalRoot = Join-Path $repoRoot 'personal-config'
-$homeDir = [System.Environment]::GetFolderPath('UserProfile')
 if (-not $homeDir) {
     $homeDir = $env:USERPROFILE
 }
@@ -358,7 +358,7 @@ else {
         }
         if (Test-Path -LiteralPath $repoCodexCfgFile) {
             $rawToml = [System.IO.File]::ReadAllText($repoCodexCfgFile, $utf8NoBom)
-            $expandedToml = $rawToml.Replace('<USERPROFILE>', $homeDir)
+            $expandedToml = $rawToml.Replace('<USERPROFILE>/', $homeDir.Replace('\', '/') + '/').Replace('<USERPROFILE>', $homeDir)
             $targetToml = if (Test-Path -LiteralPath $codexCfgFile) { "$codexCfgFile.from-repo" } else { $codexCfgFile }
             Write-Utf8File -Path $targetToml -Content $expandedToml
         }

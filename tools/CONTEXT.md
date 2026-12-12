@@ -26,7 +26,7 @@ Do NOT load: `design-md` during headless backend tasks, or `auto-ontology` / `cl
 | `skillspector` | [skill-inspector](skillspector/skills/skill-inspector/SKILL.md) | **Security** | `uv run skillspector scan <path>` for untrusted skills/MCPs |
 | `cli-anything` | [cli-anything](cli-anything/codex-skill/SKILL.md) | **Backend / CLI** | Build tested JSON/REPL CLI harnesses ([HARNESS.md](cli-anything/cli-anything-plugin/HARNESS.md)) |
 | `agent-desktop` | [agent-desktop](agent-desktop/skills/agent-desktop/SKILL.md) | **Desktop Auto** | `agent-desktop snapshot -i` (Windows GUI + Accessibility tree) |
-| `agent-reach` | [agent_reach](agent-reach/agent_reach/skill/SKILL.md) | **Research** | `agent-reach doctor` (Web, GitHub, Reddit, X, YouTube extraction) |
+| `agent-reach` | [agent_reach](agent-reach/agent_reach/skill/SKILL.md) | **Research** | `agent-reach channels` and `agent-reach doctor` (Web, GitHub, Reddit, X, YouTube extraction) |
 
 ## Naming & Sync Rule
 Keep subfolder names identical to [sync-upstream.ps1](../scripts/sync-upstream.ps1).
