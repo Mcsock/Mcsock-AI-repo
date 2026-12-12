@@ -20,12 +20,10 @@ Select one row per step from the task goal and stack. Prefer the smallest useful
 | Quick fix | karpathy-guidelines, no-gold-plating, focused search | Reproduce and rerun the smallest check |
 | Design | ui-ux-pro-max, one design guide, browser tools | Inspect the affected states and viewport sizes |
 | Backend | tdd, Context7 for unfamiliar APIs, graphify for large dependency questions | Run targeted tests and review the diff |
-| System & performance | diagnosing-bugs, grounded-progress, platform profiler | Compare repeated runs with a fixed workload |
+| Code performance | diagnosing-bugs, profiler for the project stack | Reproduce the slowdown and test the affected code path |
 | Game & RE | game-recon for asset work, format-specific tools | Check a copy and verify the original stays intact |
 | Research | research, first-party sources, relevant community evidence | Separate verified facts from hypotheses |
 | Desktop automation | agent-desktop-windows or chrome-devtools for browser tasks | Observe current state and confirm the result |
-
-For frame pacing, start with PresentMon. Hold scene, settings and duration fixed. Separate cold and warm runs. Avoid polling, screenshots and shell work during capture. Use a separate WPR trace for unexplained spikes. Report the 1% low formula, frame count, dropped events and measurement overhead. For local AI, compare the same model, prompt, context and backend.
 
 Reference budgets per step range from 500–1,500 tokens for a question to 2,000–4,000 for a small edit and up to 8,000 for complex work. These are targets. Split broad investigations by phase.
 

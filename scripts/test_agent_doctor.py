@@ -89,7 +89,7 @@ class DoctorTests(unittest.TestCase):
     def test_profiles_and_budget(self):
         matrix = (doctor.ROOT / '_shared/routing-matrix.md').read_text(encoding='utf-8')
         for profile, skill in [('Quick fix', 'karpathy-guidelines'), ('Design', 'ui-ux-pro-max'),
-                               ('Backend', 'tdd'), ('System & performance', 'diagnosing-bugs'),
+                               ('Backend', 'tdd'), ('Code performance', 'diagnosing-bugs'),
                                ('Game & RE', 'game-recon'), ('Research', 'research'),
                                ('Desktop automation', 'agent-desktop-windows')]:
             rows = [row for row in matrix.splitlines() if row.startswith('| ' + profile + ' |')]
@@ -99,8 +99,11 @@ class DoctorTests(unittest.TestCase):
             doc = (doctor.ROOT / name).read_bytes()
             self.assertLess(len(doc), 8000)
             self.assertIn(doctor.ORDER.encode(), doc)
-        self.assertIn('PresentMon', matrix)
-        self.assertIn('Avoid polling', matrix)
+        table = matrix[matrix.index('| Goal'):].split('\n\n', 1)[0]
+        for name in list(doctor.RULES)[:3]:
+            text = (doctor.ROOT / name).read_text(encoding='utf-8')
+            self.assertIn(table, text)
+            self.assertTrue(text.split(table, 1)[1].lstrip().startswith('Reference budgets'))
 
     def test_registry_and_installed_copy_filter(self):
         catalog = list(doctor.catalog())
@@ -110,6 +113,21 @@ class DoctorTests(unittest.TestCase):
         pairs = dict(doctor.sources(self.home))
         self.assertEqual(pairs['tools/graphify/skills/graphify/SKILL.md'], ['.codex/skills/graphify/SKILL.md'])
         self.assertNotIn('.claude/CLAUDE.md', sum(pairs.values(), []))
+
+    def test_release_docs_are_pinned_and_scoped(self):
+        root = self.home / '.local/share/codex-tools/rea/node_modules/rea-agents'
+        key = 'skills/reverse-engineer-anything/SKILL.md'
+        path = root / key
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'release')
+        version = doctor.json.loads((doctor.ROOT / 'mcp-servers/rea/package.json').read_text(encoding='utf-8'))['version']
+        (root / 'package.json').write_text(doctor.json.dumps({'version': version}), encoding='utf-8')
+        pin = {'version': version, 'files': {'SKILL.md': doctor.digest(b'release')}}
+        with patch.object(doctor, 'registry', return_value={'reaClaudeRelease': pin}):
+            self.assertEqual(doctor.release_docs(self.home), {'.claude/' + key: b'release'})
+            path.write_bytes(b'unexpected')
+            with self.assertRaisesRegex(ValueError, 'Unexpected REA'):
+                doctor.release_docs(self.home)
 
     def test_wrapper_isolated_home(self):
         wrapper = Path(__file__).with_name('agent-doctor.ps1')

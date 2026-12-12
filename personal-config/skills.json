@@ -162,5 +162,14 @@
       "package": "rea-agents 6.10.1",
       "sha256": "e68e645a6ce67f5d3379655d4afb2a283058929e0df3855e1a9a0f9948241890"
     }
+  },
+  "reaClaudeRelease": {
+    "version": "7.0.0",
+    "files": {
+      "references/connection-and-recovery.md": "3c5e392e8dc1d306622b170219af54fd006f0041083babc011343dd53173c919",
+      "references/desktop-build.md": "7e0b1ab7ff7372d39681bc88e924b4afbabd95091d13aba72928f55668a82b17",
+      "references/native-and-artifacts.md": "06c308eb93f1fd152515aa78b6f6d5e659e3361e16e089dbad131dc0c8eab0aa",
+      "SKILL.md": "94e66a27516f1633a7d99cb961471e536c2cae2cf81b8ad8a9346946bc7ddee0"
+    }
   }
 }

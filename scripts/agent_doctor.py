@@ -146,16 +146,38 @@ def history(keys):
     return known
 
 
+def release_docs(home):
+    package = '.local/share/codex-tools/rea/node_modules/rea-agents'
+    manifest = at(home, package + '/package.json')
+    if not manifest.is_file():
+        return {}
+    pin = registry()['reaClaudeRelease']
+    for path in (manifest, ROOT / 'mcp-servers/rea/package.json'):
+        if json.loads(path.read_text(encoding='utf-8-sig'))['version'] != pin['version']:
+            return {}
+    docs = {}
+    for rel, expected in pin['files'].items():
+        key = 'skills/reverse-engineer-anything/' + rel
+        data = at(home, package + '/' + key).read_bytes()
+        if digest(data) != expected:
+            raise ValueError('Unexpected REA package content: ' + rel)
+        docs['.claude/' + key] = data
+    print('[INFO] Claude REA release docs verified:', len(docs))
+    return docs
+
+
 def plan(home, pairs):
     checked = 0
     changes = {}
     wanted = set()
+    releases = release_docs(home)
     for key, destinations in pairs:
-        data = at(ROOT, key).read_bytes()
+        source = at(ROOT, key).read_bytes()
         for dst in destinations:
+            data = releases.get(dst, source)
             old = read(at(home, dst))
             checked += 1
-            if old is not None and normalized(old) == normalized(data):
+            if old == data or dst not in releases and old is not None and normalized(old) == normalized(data):
                 continue
             if dst in changes:
                 raise ValueError(f'Duplicate target {dst}')
@@ -248,7 +270,7 @@ def deploy(home, state, changes):
 def checks(home, online):
     matrix = (ROOT / '_shared/routing-matrix.md').read_text(encoding='utf-8')
     section = matrix.split('## Task Router\n', 1)[1].split('\n## ', 1)[0]
-    table = section[section.index('| Goal'):section.index('\n\nFor frame')]
+    table = section[section.index('| Goal'):].split('\n\n', 1)[0]
     if len(table.splitlines()) != 9:
         raise ValueError('Expected seven task profiles')
     for name in ['AGENTS.md', '_shared/routing-matrix.md', *list(RULES)[:3]]:
