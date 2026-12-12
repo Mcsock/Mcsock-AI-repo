@@ -7,6 +7,16 @@
 
 ---
 
+
+## Đồng bộ agent trên máy
+
+Chọn một trong [7 nhóm công việc](./_shared/routing-matrix.md) rồi kiểm chứng kết quả. Xem [hướng dẫn Agent Doctor](./_shared/agent-doctor.md) để kiểm tra phiên bản, xem trước thay đổi, đồng bộ và hoàn tác.
+
+```powershell
+.\scripts\agent-doctor.ps1 -Check
+.\scripts\agent-doctor.ps1 -DryRun
+```
+
 ## 🧭 Mục lục
 
 1. [Thứ tự sử dụng ưu tiên (ICM -> Rules -> Design | Backend)](#-thứ-tự-sử-dụng-ưu-tiên-icm---rules---design--backend)
@@ -33,17 +43,18 @@ Trước khi nạp bất kỳ skill/tool chuyên sâu nào, luôn định hình 
 ### Bước 2: Global Rules & Kỷ luật Agent (`personal-config/` + `karpathy` + `fable-5`)
 Khóa cứng kỷ luật trước khi viết dòng code đầu tiên (xem chi tiết [`personal-config/CONTEXT.md`](./personal-config/CONTEXT.md)):
 - **No Comments / Docstrings:** Không viết comment giải thích hay docstring thừa trong source code (trừ directive/shebang bắt buộc để chạy).
-- **Pre-Code Intake + Prior-Art Search:** Luôn hỏi kiến thức domain từ người dùng (ngưỡng ẩn, thứ tự ưu tiên, quirk) và tìm kiếm prior art trên **GitHub, Reddit, Stack Overflow, YouTube, Bilibili** trước khi tự code.
+- **Pre-Code Intake + Prior-Art Search** — Chỉ hỏi khi thiếu thông tin ảnh hưởng kết quả. Ưu tiên tài liệu gốc và tìm nguồn cộng đồng theo nhu cầu.
 - **400k Context Hygiene & Checkpoints:** Tự nén/nhắc `/compact` ở ngưỡng `400k` tokens, loại bỏ `node_modules`/`.venv` khỏi tìm kiếm định kỳ, ghi checkpoint theo chặng (`PROGRESS.md`).
 - **Selective Skill Loading:** Chỉ nạp đúng những gì project hiện tại cần; không copy ồ ạt toàn bộ skill.
 - **Zero-Overflow Token Budget & Auto-Routing:** Rút gọn global skills còn lõi `14–15` skill (Antigravity / Codex / `~/.agents/skills`), gom phần chuyên ngành thành `5` on-demand track packs (`disabled: true` / `skills-vault/`) và tách MCP `rea` (`263` tools) ra khỏi cấu hình nạp mặc định; global rules tự đọc `SKILL.md` và ưu tiên gọi CLI trong `~/.local/bin` theo đúng task mà không cần bật tay.
 - **Kỷ luật thực thi:** Kết hợp [`karpathy-skills`](./skills/karpathy-skills/skills/karpathy-guidelines/SKILL.md) (surgical edits, tối giản, verify) và [`fable-5-skills`](./skills/fable-5-skills/SKILL.md) (`act-when-ready`, `no-gold-plating`, `grounded-progress`, `scope-guard`).
 
-Đồng bộ toàn bộ rules, dọn token budget global và kiểm tra template lên máy mới:
+Đồng bộ các quy tắc và skill đã cài. Xem kết quả chạy thử trước khi áp dụng.
+
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\sync-personal-config.ps1 -Mode Apply
-powershell -ExecutionPolicy Bypass -File .\scripts\optimize-agent-budget.ps1 -DryRun
-powershell -ExecutionPolicy Bypass -File .\scripts\optimize-agent-budget.ps1
+.\scripts\agent-doctor.ps1 -DryRun
+.\scripts\agent-doctor.ps1 -Sync
+.\scripts\agent-doctor.ps1 -Check
 ```
 
 ---

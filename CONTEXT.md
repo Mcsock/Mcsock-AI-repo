@@ -25,8 +25,8 @@ Do NOT load: multiple shelves simultaneously or raw vendored trees under `skills
 
 ## Process
 1. Apply **ICM Architect** scoping when designing/restructuring multi-step workspaces or knowledge maps; keep single-file tasks minimal.
-2. Enforce **Global Rules** (`personal-config/` + `karpathy-guidelines` + `fable-5`): ask domain knowledge, search prior art, emit zero code comments, respect `400k` context limits.
-3. Enter **only one active track** per subtask (`_shared/design-guide.md` or `_shared/backend-guide.md`) and read only the targeted entrypoint (`< 8,000` tokens/step).
+2. Enforce **Global Rules** (`personal-config/` + `karpathy-guidelines` + `fable-5`): resolve open questions, check relevant sources, emit zero code comments, respect `400k` context limits.
+3. Choose [one profile](_shared/routing-matrix.md) per subtask (`_shared/design-guide.md` or `_shared/backend-guide.md`) as needed. Verify the result and read only the targeted entrypoint (`< 8,000` tokens/step).
 
 ## Check
 Run `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1` (wraps [_tools/links.py](_tools/links.py) plus AGENTS/contract/token gates). Must exit `0` with `0 broken` links.

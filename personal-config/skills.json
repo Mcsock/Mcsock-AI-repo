@@ -1,0 +1,166 @@
+{
+  "core": {
+    "act-when-ready": "skills/fable-5-skills/skills/act-when-ready",
+    "agent-desktop-windows": "tools/agent-desktop/skills/agent-desktop-windows",
+    "autonomous-continuation": "skills/fable-5-skills/skills/autonomous-continuation",
+    "chrome-devtools": "mcp-servers/chrome-devtools/skills/chrome-devtools",
+    "code-review": "skills/mattpocock-skills/skills/engineering/code-review",
+    "context7-mcp": "mcp-servers/context7/plugins/antigravity/context7/skills/context7-mcp",
+    "diagnosing-bugs": "skills/mattpocock-skills/skills/engineering/diagnosing-bugs",
+    "graphify": "tools/graphify/skills/graphify",
+    "grounded-progress": "skills/fable-5-skills/skills/grounded-progress",
+    "icm-architect": "skills/icm-architect",
+    "karpathy-guidelines": "skills/karpathy-skills/skills/karpathy-guidelines",
+    "no-gold-plating": "skills/fable-5-skills/skills/no-gold-plating",
+    "scope-guard": "skills/fable-5-skills/skills/scope-guard",
+    "writing-for-agents": "skills/mattpocock-skills/skills/productivity/writing-for-agents"
+  },
+  "packs": {
+    "pack-design": {
+      "displayName": "Design & Media Pack",
+      "description": "On-demand UI/UX, design systems, branding, banners, slides, and fal.ai asset generation skills.",
+      "skills": {
+        "banner-design": "skills/ui-ux-pro-max/.claude/skills/banner-design",
+        "brand": "skills/ui-ux-pro-max/.claude/skills/brand",
+        "design": "skills/ui-ux-pro-max/.claude/skills/design",
+        "design-system": "skills/ui-ux-pro-max/.claude/skills/design-system",
+        "fal-assets": "skills/universal-modder/.agents/skills/fal-assets",
+        "slides": "skills/ui-ux-pro-max/.claude/skills/slides",
+        "ui-styling": "skills/ui-ux-pro-max/.claude/skills/ui-styling",
+        "ui-ux-pro-max": "skills/ui-ux-pro-max/.claude/skills/ui-ux-pro-max"
+      }
+    },
+    "pack-game-re": {
+      "displayName": "Game Modding & RE Pack",
+      "description": "On-demand game modding, binary reverse engineering, Blitz3D, asset pipeline skills, and the REA MCP server.",
+      "skills": {
+        "mod-any-game": "skills/universal-modder/.agents/skills/mod-any-game",
+        "port-a-mod": "skills/universal-modder/.agents/skills/port-a-mod",
+        "mashup-mods": "skills/universal-modder/.agents/skills/mashup-mods",
+        "publish-mod": "skills/universal-modder/.agents/skills/publish-mod",
+        "game-automation": "skills/universal-modder/.agents/skills/game-automation",
+        "game-recon": "skills/universal-modder/.agents/skills/game-recon",
+        "game-research-websearch": "skills/universal-modder/.agents/skills/game-research-websearch",
+        "blitz3d-decomp": "skills/universal-modder/.agents/skills/blitz3d-decomp",
+        "asset-pipeline": "skills/universal-modder/.agents/skills/asset-pipeline",
+        "showcase-video": "skills/universal-modder/.agents/skills/showcase-video",
+        "share-field-notes": "skills/universal-modder/.agents/skills/share-field-notes",
+        "reverse-engineering": "skills/universal-modder/.agents/skills/reverse-engineering",
+        "reverse-engineer-anything": "mcp-servers/rea/.agents/skills/reverse-engineer-anything",
+        "rea-analysis-optimization": "mcp-servers/rea/.agents/skills/rea-analysis-optimization",
+        "rea-changelog-update": "mcp-servers/rea/.agents/skills/rea-changelog-update",
+        "rea-ci-tests-audit": "mcp-servers/rea/.agents/skills/rea-ci-tests-audit",
+        "rea-tool-design": "mcp-servers/rea/.agents/skills/rea-tool-design"
+      }
+    },
+    "pack-replica": {
+      "displayName": "Replica Clone-App Pack",
+      "description": "On-demand Replica workflow skills for app recon, architecture, design tokens, rebuild, QA, rebranding, and launch.",
+      "skills": {
+        "replica-architect": "skills/replica-skills/replica-architect",
+        "replica-backend": "skills/replica-skills/replica-backend",
+        "replica-brand": "skills/replica-skills/replica-brand",
+        "replica-build": "skills/replica-skills/replica-build",
+        "replica-deploy": "skills/replica-skills/replica-deploy",
+        "replica-design": "skills/replica-skills/replica-design",
+        "replica-diff": "skills/replica-skills/replica-diff",
+        "replica-entrepreneur": "skills/replica-skills/replica-entrepreneur",
+        "replica-launch": "skills/replica-skills/replica-launch",
+        "replica-recon": "skills/replica-skills/replica-recon",
+        "replica-test": "skills/replica-skills/replica-test"
+      }
+    },
+    "pack-web-desktop-tools": {
+      "displayName": "Web, Desktop & Ontology Tools Pack",
+      "description": "On-demand Chrome DevTools specialized audits, agent-desktop FFI/Jev, Android CLI, CLI-Anything, Context7 CLI, and NVIDIA Auto Ontology skills.",
+      "skills": {
+        "a11y-debugging": "mcp-servers/chrome-devtools/skills/a11y-debugging",
+        "agent-desktop": "tools/agent-desktop/skills/agent-desktop",
+        "agent-desktop-ffi": "tools/agent-desktop/skills/agent-desktop-ffi",
+        "agent-reach": "tools/agent-reach/agent_reach/skill",
+        "android-cli": null,
+        "chrome-devtools-cli": "mcp-servers/chrome-devtools/skills/chrome-devtools-cli",
+        "cli-anything": null,
+        "context7-cli": "mcp-servers/context7/skills/context7-cli",
+        "cookie-debugging": "mcp-servers/chrome-devtools/skills/cookie-debugging",
+        "debug-optimize-lcp": "mcp-servers/chrome-devtools/skills/debug-optimize-lcp",
+        "find-docs": "mcp-servers/context7/skills/find-docs",
+        "inspect-in-devtools": "mcp-servers/chrome-devtools/skills/inspect-in-devtools",
+        "jev-desktop": null,
+        "memory-leak-debugging": "mcp-servers/chrome-devtools/skills/memory-leak-debugging",
+        "troubleshooting": "mcp-servers/chrome-devtools/skills/troubleshooting",
+        "nvidia-ontology-management": "tools/auto-ontology/skills/nvidia-ontology-management",
+        "nvidia-ontology-query": "tools/auto-ontology/skills/nvidia-ontology-query",
+        "nvidia-ontology-setup": "tools/auto-ontology/skills/nvidia-ontology-setup"
+      }
+    },
+    "pack-dev-extra": {
+      "displayName": "Extended Dev & Writing Pack",
+      "description": "On-demand extended software engineering, TDD, spec/ticket planning, Matt Pocock workflows, Ponytail sub-commands, and writing skills.",
+      "skills": {
+        "ask-matt": "skills/mattpocock-skills/skills/engineering/ask-matt",
+        "chief-of-staff": "skills/mattpocock-skills/skills/in-progress/chief-of-staff",
+        "claude-handoff": "skills/mattpocock-skills/skills/in-progress/claude-handoff",
+        "codebase-design": "skills/mattpocock-skills/skills/engineering/codebase-design",
+        "domain-modeling": "skills/mattpocock-skills/skills/engineering/domain-modeling",
+        "effort-calibrator": "skills/fable-5-skills/skills/effort-calibrator",
+        "git-guardrails-claude-code": "skills/mattpocock-skills/skills/misc/git-guardrails-claude-code",
+        "grill-me": "skills/mattpocock-skills/skills/productivity/grill-me",
+        "grill-with-docs": "skills/mattpocock-skills/skills/engineering/grill-with-docs",
+        "grilling": "skills/mattpocock-skills/skills/productivity/grilling",
+        "handoff": "skills/mattpocock-skills/skills/productivity/handoff",
+        "implement": "skills/mattpocock-skills/skills/engineering/implement",
+        "implement-spec": "skills/mattpocock-skills/skills/engineering/implement-spec",
+        "improve-codebase-architecture": "skills/mattpocock-skills/skills/engineering/improve-codebase-architecture",
+        "loop-me": "skills/mattpocock-skills/skills/in-progress/loop-me",
+        "markdown-memory": "skills/fable-5-skills/skills/markdown-memory",
+        "migrate-to-shoehorn": "skills/mattpocock-skills/skills/misc/migrate-to-shoehorn",
+        "ponytail-audit": "tools/ponytail/skills/ponytail-audit",
+        "ponytail-debt": "tools/ponytail/skills/ponytail-debt",
+        "ponytail-gain": "tools/ponytail/skills/ponytail-gain",
+        "ponytail-help": "tools/ponytail/skills/ponytail-help",
+        "ponytail-review": "tools/ponytail/skills/ponytail-review",
+        "pr": "skills/mattpocock-skills/skills/engineering/pr",
+        "prototype": "skills/mattpocock-skills/skills/engineering/prototype",
+        "regrounding-summary": "skills/fable-5-skills/skills/regrounding-summary",
+        "research": "skills/mattpocock-skills/skills/engineering/research",
+        "retro": "skills/mattpocock-skills/skills/engineering/retro",
+        "scaffold-exercises": "skills/mattpocock-skills/skills/misc/scaffold-exercises",
+        "setup-matt-pocock-skills": "skills/mattpocock-skills/skills/engineering/setup-matt-pocock-skills",
+        "setup-pre-commit": "skills/mattpocock-skills/skills/misc/setup-pre-commit",
+        "setup-ts-deep-modules": "skills/mattpocock-skills/skills/in-progress/setup-ts-deep-modules",
+        "skill-autopilot": "tools/skill-autopilot/skill-autopilot",
+        "skill-inspector": "tools/skillspector/skills/skill-inspector",
+        "skill-refactorer": "skills/fable-5-skills/skills/skill-refactorer",
+        "software-factory": "skills/mattpocock-skills/skills/in-progress/software-factory",
+        "subagent-orchestration": "skills/fable-5-skills/skills/subagent-orchestration",
+        "tdd": "skills/mattpocock-skills/skills/engineering/tdd",
+        "teach": "skills/mattpocock-skills/skills/productivity/teach",
+        "to-questionnaire": "skills/mattpocock-skills/skills/productivity/to-questionnaire",
+        "to-spec": "skills/mattpocock-skills/skills/engineering/to-spec",
+        "to-tickets": "skills/mattpocock-skills/skills/engineering/to-tickets",
+        "triage": "skills/mattpocock-skills/skills/engineering/triage",
+        "wait-what": "skills/mattpocock-skills/skills/productivity/wait-what",
+        "wayfinder": "skills/mattpocock-skills/skills/engineering/wayfinder",
+        "wizard": "skills/mattpocock-skills/skills/engineering/wizard",
+        "writing-beats": "skills/mattpocock-skills/skills/in-progress/writing-beats",
+        "writing-fragments": "skills/mattpocock-skills/skills/in-progress/writing-fragments",
+        "writing-shape": "skills/mattpocock-skills/skills/in-progress/writing-shape"
+      }
+    }
+  },
+  "previousPackages": {
+    "tools/graphify/skills/graphify/SKILL.md": {
+      "package": "graphifyy 0.9.118",
+      "sha256": "bbddbc077b4374a2d6b5181e0d9d0e7cac576df46dff328d7934a1c2f077bc4d"
+    },
+    "mcp-servers/rea/.agents/skills/reverse-engineer-anything/SKILL.md": {
+      "package": "rea-agents 6.10.1",
+      "sha256": "679b545b31730bfc0f91ebdcb4c5d519c8368ec366eb27b852b65e17635124e6"
+    },
+    "mcp-servers/rea/.agents/skills/reverse-engineer-anything/references/native-and-artifacts.md": {
+      "package": "rea-agents 6.10.1",
+      "sha256": "e68e645a6ce67f5d3379655d4afb2a283058929e0df3855e1a9a0f9948241890"
+    }
+  }
+}

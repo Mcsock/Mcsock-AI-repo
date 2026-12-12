@@ -149,3 +149,12 @@ finally {
 
 Write-Host "Synced $updated/$($selectedRepos.Count) upstream repositories." -ForegroundColor Cyan
 if ($failures.Count) { throw ($failures -join [Environment]::NewLine) }
+
+if ($updated -gt 0) {
+    & (Join-Path $PSScriptRoot 'agent-doctor.ps1') -Check
+    if ($LASTEXITCODE -eq 2) {
+        Write-Warning 'Installed copies differ. Review tracked changes and run agent-doctor.ps1 -DryRun before -Sync.'
+    } elseif ($LASTEXITCODE -ne 0) {
+        throw 'Post-update Agent Doctor check failed.'
+    }
+}

@@ -20,8 +20,8 @@ Do NOT load: vendored `skills/*`, `design/*`, or `tools/*` source trees while sy
 | Priority | Rule Pillar | Antigravity | Codex | Claude Code |
 |---|---|---|---|---|
 | **1** | **ICM Architect (`icm-architect`)** | [icm-workspace-routing.md](antigravity/rules/icm-workspace-routing.md) | Section 1 ([codex/AGENTS.md](codex/AGENTS.md)) | Section 1 ([claude/CLAUDE.md](claude/CLAUDE.md)) |
-| **2** | **Selective Track Loading (Design vs Backend)** | [icm-workspace-routing.md](antigravity/rules/icm-workspace-routing.md) | Section 2 | Section 2 |
-| **3** | **Pre-Code Intake & Prior-Art Search** | [pre-code-research-and-intake.md](antigravity/rules/pre-code-research-and-intake.md) | Section 3 | Section 3 |
+| **2** | **Global Rules and targeted intake** | [pre-code-research-and-intake.md](antigravity/rules/pre-code-research-and-intake.md) | Section 2 | Section 2 |
+| **3** | **Task Router** | [icm-workspace-routing.md](antigravity/rules/icm-workspace-routing.md) | Section 3 | Section 3 |
 | **4** | **No Comments / Docstrings in Code** | [coding-and-context.md](antigravity/rules/coding-and-context.md) | Section 4 | Section 4 |
 | **5** | **400k Context Hygiene & Compacting** | [coding-and-context.md](antigravity/rules/coding-and-context.md) (`400k` `/compact` prompt) | Section 5 (`400000` in [config.template.toml](codex/config.template.toml)) | Section 5 |
 | **6** | **Major-Step Checkpoints** | Artifacts / Steps | Section 6 (`PROGRESS.md`) | Section 6 (`PROGRESS.md`) |
@@ -37,8 +37,9 @@ Do NOT load: vendored `skills/*`, `design/*`, or `tools/*` source trees while sy
 | [optimize-agent-budget.ps1](../scripts/optimize-agent-budget.ps1) | Global token-budget & on-demand pack organizer | Antigravity, Codex & `~/.agents/skills` |
 
 ## Sync & Check
+- Use [Agent Doctor](../scripts/agent-doctor.ps1) for protected deployment. See the [runbook](../_shared/agent-doctor.md).
 - Export local rules & sanitized templates into repo: `powershell -ExecutionPolicy Bypass -File scripts/sync-personal-config.ps1 -Mode Export`
-- Restore rules onto machine (`-IncludeTemplates` emits `*.from-repo` safely): `powershell -ExecutionPolicy Bypass -File scripts/sync-personal-config.ps1 -Mode Apply`
+- Legacy direct copy without drift checks (`-IncludeTemplates` emits `*.from-repo` safely): `powershell -ExecutionPolicy Bypass -File scripts/sync-personal-config.ps1 -Mode Apply`
 - Slim global skills into 5 disabled auto-routed track packs & isolate `rea` MCP (Antigravity, Codex, `~/.agents`): `powershell -ExecutionPolicy Bypass -File scripts/optimize-agent-budget.ps1 -DryRun` (omit `-DryRun` to apply)
 
 ## Check

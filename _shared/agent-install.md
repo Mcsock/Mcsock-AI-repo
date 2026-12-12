@@ -24,6 +24,8 @@ Copy-Item -Recurse -Force "<MCSOCK_REPO>\skills\icm-architect" ".agents/skills/"
 Copy `_tools/links.py` into the workspace `_tools/` folder ([links.py](../_tools/links.py)) and author `AGENTS.md` + `CONTEXT.md` per [icm-architect](../skills/icm-architect/SKILL.md).
 
 ## 2. Apply Personal Global Rules (`personal-config/`)
+Prefer [Agent Doctor](agent-doctor.md) for backed-up updates and conflict detection. The legacy commands below copy rules directly and can overwrite edits.
+
 Sync `No Comments`, `Pre-Code Intake + Prior-Art Search`, `400k Context Hygiene`, and `ICM -> Rules -> Track` across Antigravity, Codex, and Claude Code:
 
 ```powershell

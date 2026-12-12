@@ -1,16 +1,33 @@
 # Global Rules
 
-Execute non-trivial engineering and workspace tasks in strict order: **1. ICM Architect -> 2. Selective Track Loading (Design vs Backend) -> 3. Global Rules**.
+ICM when applicable -> Global Rules -> Task Router -> Verification
 
 ## 1. Workspace Architecture (ICM) — Priority 1
 - When designing a multi-step workflow workspace, knowledge bundle, context map, system map, or auditing/restructuring a folder, docs tree, or vault into an agent-ready tree, read `~/.codex/skills/icm-architect/SKILL.md` first.
 - Keep ICM scoped to multi-step/knowledge workspaces; preserve standard framework source trees and keep single-file tasks lean.
 - Validate ICM workspaces with `~/.codex/skills/icm-architect/scripts/` (`links.py`, `index.py`, `quotes.py`, `viz.py`) and verify zero broken links.
 
-## 2. Selective Skill & Track Loading (Design vs Backend)
-- Inspect the target project's stack, goals, and current stage before activating skills or MCP servers; load only what the active step needs and target under ~8,000 tokens per step.
-- Separate **Design** (`ui-ux-pro-max`, `design-md`, `impeccable`, `hallmark`, `shadcn-ui`, `astryx`, `tailwindcss`, `magicui`, `figma-context-mcp`, `motion`, `gsap-skills`, `remotion-skills`, `manim`, `three.js`, `excalidraw`, `rembg`) from **Backend/Systems** (`spec-kit`, `tdd`, `graphify`, `auto-ontology`, `ponytail`, `cli-anything`, `rea`, `universal-modder`).
-- Start `.agents/skills/` or `.claude/skills/` provisioning with a lean discipline core (`karpathy-guidelines` + needed `fable-5` skills) and add track skills strictly on demand.
+## 2. Global Rules
+
+Reuse confirmed requirements. Ask only for missing information that changes the result or needs permission. For new or uncertain work, check the relevant prior art before coding. Prefer official docs and source, then use issue trackers, forums or videos when they address a specific gap. Summarize important findings and edge cases. Keep changes scoped to the request. For code, start with karpathy-guidelines and add only relevant discipline skills.
+
+## 3. Task Router
+
+Select one row per step from the task goal and stack. Prefer the smallest useful set, usually 1–3 skills. Load only needed references. Check installed CLI capabilities before relying on a new flag. Use a plugin that covers the task, then an available CLI before enabling an optional MCP server.
+
+| Goal | Start here | Verify |
+|---|---|---|
+| Quick fix | karpathy-guidelines, no-gold-plating, focused search | Reproduce and rerun the smallest check |
+| Design | ui-ux-pro-max, one design guide, browser tools | Inspect the affected states and viewport sizes |
+| Backend | tdd, Context7 for unfamiliar APIs, graphify for large dependency questions | Run targeted tests and review the diff |
+| System & performance | diagnosing-bugs, grounded-progress, platform profiler | Compare repeated runs with a fixed workload |
+| Game & RE | game-recon for asset work, format-specific tools | Check a copy and verify the original stays intact |
+| Research | research, first-party sources, relevant community evidence | Separate verified facts from hypotheses |
+| Desktop automation | agent-desktop-windows or chrome-devtools for browser tasks | Observe current state and confirm the result |
+
+For frame pacing, start with PresentMon. Hold scene, settings and duration fixed. Separate cold and warm runs. Avoid polling, screenshots and shell work during capture. Use a separate WPR trace for unexplained spikes. Report the 1% low formula, frame count, dropped events and measurement overhead. For local AI, compare the same model, prompt, context and backend.
+
+Reference budgets per step range from 500–1,500 tokens for a question to 2,000–4,000 for a small edit and up to 8,000 for complex work. These are targets. Split broad investigations by phase.
 
 ### On-Demand Packs & CLI Auto-Routing
 - **Auto-Load Vault Skills:** Read non-core `SKILL.md` directly from `~/.codex/skills-vault/<pack>/<skill>/SKILL.md` (+ `~/Downloads/code/Mcsock-AI-repo/design/` for Design):
@@ -21,11 +38,6 @@ Execute non-trivial engineering and workspace tasks in strict order: **1. ICM Ar
   - `pack-dev-extra`: `tdd`, `to-spec`/`tickets`/`implement*`, `codebase-design`, `domain-modeling`, `grill*`, `pr`, `prototype`, `research`, `ponytail-*`, `subagent-orchestration`, `skill-*`, `wizard`, `markdown-memory`, `regrounding-summary`.
 - **CLIs First:** Prefer `~/.local/bin` (`rea.cmd`, `adb.cmd`, `apktool.cmd`, `rizin.cmd`, `objdump.cmd`, `graphify.cmd`, `um.exe`, `specify.exe`, `skillspector.exe`, `agent-reach.exe`, `cli-hub.exe`) before disabled MCPs; `[mcp_servers.rea]` defaults to `enabled = false` in `~/.codex/config.toml` (use `rea.cmd` first; ask user to set `enabled = true` only if MCP mode is strictly needed).
 
-## 3. Pre-Code Research & User Knowledge Intake
-- Applies to every new project, feature, automation, integration, or non-trivial problem (skip only for trivial self-contained edits or already-settled follow-ups).
-- Ask the user concisely what domain mechanics, exact thresholds/triggers, tier hierarchies, preferred workflow order, and known quirks they already know first; wait for confirmation and lock those facts into the design.
-- Search prior art across **GitHub, Reddit, Stack Overflow, YouTube, Bilibili**, and official docs before writing implementation code from scratch; summarize reusable approaches and edge cases first.
-
 ## 4. No Comments in Code
 - Emit zero comments or docstrings (`//`, `#`, `--`, `/* ... */`, HTML/XML comments, docstrings/JSDoc) when writing or editing source code; express intent directly through clear identifiers and clean structure.
 - Keep a comment-like directive only when runtime/compiler execution strictly requires it (for example a shebang `#!/usr/bin/env ...` or explicit pragma requested by the user).
@@ -35,6 +47,7 @@ Execute non-trivial engineering and workspace tasks in strict order: **1. ICM Ar
 - Exclude `.venv` and `node_modules` from routine recursive searches; inspect dependency files only for concrete diagnosis using bounded ranges.
 - Keep tool output compact via targeted `rg` searches, selected fields, and path references instead of full logs.
 
-## 6. Major-Step Checkpoints (`PROGRESS.md`)
+## 6. Verification & Checkpoints (PROGRESS.md)
+- Check the result against the request. Record what passed, what remains uncertain and the next action. Avoid running unrelated tools while measuring performance.
 - Record a concise checkpoint in the task's `PROGRESS.md` (reuse an existing file rather than creating new reports per command) after major steps, before compaction, or at handoff.
 - Include completed changes, observed verification results with exact paths/PIDs, open uncertainties separating verified facts from plans, and next actions while keeping credentials and tokens excluded.

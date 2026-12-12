@@ -86,77 +86,18 @@ function Remove-SkillDir {
 
 $dropNonWindows = @('agent-desktop-linux', 'agent-desktop-macos')
 
-$packOrder = @(
-    'pack-design',
-    'pack-game-re',
-    'pack-replica',
-    'pack-web-desktop-tools',
-    'pack-dev-extra'
-)
-
-$packDefs = @{
-    'pack-design' = @{
-        displayName = 'Design & Media Pack'
-        description = 'On-demand UI/UX, design systems, branding, banners, slides, and fal.ai asset generation skills.'
-        skills = @(
-            'banner-design', 'brand', 'design', 'design-system',
-            'fal-assets', 'slides', 'ui-styling', 'ui-ux-pro-max'
-        )
+$catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\personal-config\skills.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$packOrder = @($catalog.packs.PSObject.Properties.Name)
+$packDefs = @{}
+foreach ($packName in $packOrder) {
+    $pack = $catalog.packs.$packName
+    if ($packName -notmatch '^pack-[a-z0-9-]+$' -or @($pack.skills.PSObject.Properties.Name -notmatch '^[a-z0-9-]+$').Count) {
+        throw "Invalid pack or skill name in skills.json"
     }
-    'pack-game-re' = @{
-        displayName = 'Game Modding & RE Pack'
-        description = 'On-demand game modding, binary reverse engineering, Blitz3D, asset pipeline skills, and the REA MCP server.'
-        skills = @(
-            'mod-any-game', 'port-a-mod', 'mashup-mods', 'publish-mod',
-            'game-automation', 'game-recon', 'game-research-websearch',
-            'blitz3d-decomp', 'asset-pipeline', 'showcase-video',
-            'share-field-notes', 'reverse-engineering', 'reverse-engineer-anything',
-            'rea-analysis-optimization', 'rea-changelog-update',
-            'rea-ci-tests-audit', 'rea-tool-design'
-        )
-    }
-    'pack-replica' = @{
-        displayName = 'Replica Clone-App Pack'
-        description = 'On-demand Replica workflow skills for app recon, architecture, design tokens, rebuild, QA, rebranding, and launch.'
-        skills = @(
-            'replica-architect', 'replica-backend', 'replica-brand',
-            'replica-build', 'replica-deploy', 'replica-design',
-            'replica-diff', 'replica-entrepreneur', 'replica-launch',
-            'replica-recon', 'replica-test'
-        )
-    }
-    'pack-web-desktop-tools' = @{
-        displayName = 'Web, Desktop & Ontology Tools Pack'
-        description = 'On-demand Chrome DevTools specialized audits, agent-desktop FFI/Jev, Android CLI, CLI-Anything, Context7 CLI, and NVIDIA Auto Ontology skills.'
-        skills = @(
-            'a11y-debugging', 'agent-desktop', 'agent-desktop-ffi',
-            'agent-reach', 'android-cli', 'chrome-devtools-cli',
-            'cli-anything', 'context7-cli', 'cookie-debugging',
-            'debug-optimize-lcp', 'find-docs', 'inspect-in-devtools',
-            'jev-desktop', 'memory-leak-debugging', 'troubleshooting',
-            'nvidia-ontology-management', 'nvidia-ontology-query',
-            'nvidia-ontology-setup'
-        )
-    }
-    'pack-dev-extra' = @{
-        displayName = 'Extended Dev & Writing Pack'
-        description = 'On-demand extended software engineering, TDD, spec/ticket planning, Matt Pocock workflows, Ponytail sub-commands, and writing skills.'
-        skills = @(
-            'ask-matt', 'chief-of-staff', 'claude-handoff', 'codebase-design',
-            'domain-modeling', 'effort-calibrator', 'git-guardrails-claude-code',
-            'grill-me', 'grill-with-docs', 'grilling', 'handoff',
-            'implement', 'implement-spec', 'improve-codebase-architecture',
-            'loop-me', 'markdown-memory', 'migrate-to-shoehorn',
-            'ponytail-audit', 'ponytail-debt', 'ponytail-gain',
-            'ponytail-help', 'ponytail-review', 'pr', 'prototype',
-            'regrounding-summary', 'research', 'retro', 'scaffold-exercises',
-            'setup-matt-pocock-skills', 'setup-pre-commit', 'setup-ts-deep-modules',
-            'skill-autopilot', 'skill-inspector', 'skill-refactorer',
-            'software-factory', 'subagent-orchestration', 'tdd', 'teach',
-            'to-questionnaire', 'to-spec', 'to-tickets', 'triage',
-            'wait-what', 'wayfinder', 'wizard', 'writing-beats',
-            'writing-fragments', 'writing-shape'
-        )
+    $packDefs[$packName] = @{
+        displayName = $pack.displayName
+        description = $pack.description
+        skills = @($pack.skills.PSObject.Properties.Name)
     }
 }
 
