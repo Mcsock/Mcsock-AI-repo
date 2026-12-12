@@ -1,4 +1,5 @@
 import concurrent.futures
+from http.client import HTTPException
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import urllib.parse
+import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = Path.home()
@@ -33,13 +36,21 @@ EXERCISES = ('graphify.cmd', 'specify.exe', 'skillspector.exe', 'agent-reach.exe
              'auto-ontology-mcp.exe', 'agent-desktop.cmd', 'design.md.cmd', 'uipro.cmd')
 NPM_NAMES = {'agent-desktop.cmd', 'chrome-devtools-mcp.cmd', 'chrome-devtools.cmd',
              'ctx7.cmd', 'design.md.cmd', 'designmd.cmd', 'uipro.cmd'}
+NPM_PACKAGES = {
+    'chrome-devtools-mcp.cmd': 'chrome-devtools-mcp',
+    'ctx7.cmd': 'ctx7',
+    'designmd.cmd': '@google/design.md',
+    'uipro.cmd': 'ui-ux-pro-max-cli',
+    'agent-desktop.cmd': 'agent-desktop',
+    'rea.cmd': 'rea-agents'
+}
 MANIFESTS = {
     'cli-hub.exe': 'tools/cli-anything/cli-hub/setup.py',
     'agent-reach.exe': 'tools/agent-reach/pyproject.toml',
     'chrome-devtools-mcp.cmd': 'mcp-servers/chrome-devtools/package.json',
     'ctx7.cmd': 'mcp-servers/context7/packages/cli/package.json',
     'designmd.cmd': 'tools/design-md/packages/cli/package.json',
-    'uipro.cmd': 'skills/ui-ux-pro-max/cli/package.json',
+    'uipro.cmd': 'skills/ui-ux-pro-max/skill.json',
     'agent-desktop.cmd': 'tools/agent-desktop/Cargo.toml',
     'rea.cmd': 'mcp-servers/rea/package.json',
     'graphify.cmd': 'tools/graphify/pyproject.toml',
@@ -148,7 +159,31 @@ def exercise(name, exe, tmp):
     return call('--version')
 
 
-def probe(name):
+def npm_latest(package):
+    url = 'https://registry.npmjs.org/' + urllib.parse.quote(package, safe='@') + '/latest'
+    with urllib.request.urlopen(url, timeout=8) as response:
+        data = json.loads(response.read(512 * 1024))
+    require(isinstance(data, dict) and data.get('name') == package, 'unexpected npm package')
+    version = data.get('version')
+    require(isinstance(version, str) and re.fullmatch(r'\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?', version),
+            'invalid npm version')
+    return version
+
+
+def version_result(name, version, online):
+    target = expected(name)
+    detail = f'installed {version}, repo {target} ({MANIFESTS[name]})'
+    if online and name in NPM_PACKAGES:
+        package = NPM_PACKAGES[name]
+        try:
+            target = npm_latest(package)
+        except (OSError, HTTPException, ValueError) as error:
+            return 'WARN', name, f'{detail}, npm {package}@latest unavailable ({type(error).__name__})'
+        detail += f', npm {package}@latest {target}'
+    return ('PASS' if version == target else 'WARN'), name, detail
+
+
+def probe(name, online=False):
     exe = (NPM if name in NPM_NAMES else LOCAL) / name
     if not exe.is_file():
         return 'FAIL', name, 'not installed'
@@ -156,13 +191,9 @@ def probe(name):
         with tempfile.TemporaryDirectory(prefix='mcsock-probe-') as directory:
             output = exercise(name, exe, Path(directory))
         if name in MANIFESTS:
-            target = expected(name)
-            match = re.search(r'\b(?:v)?(\d+\.\d+\.\d+(?:\.dev\d+)?)\b', output)
+            match = re.search(r'\b(?:v)?(\d+\.\d+\.\d+(?:\.dev\d+)?(?:-[\w.-]+)?(?:\+[\w.-]+)?)\b', output)
             require(match, 'no version returned')
-            version = match.group(1)
-            if version != target:
-                return 'WARN', name, f'installed {version}, repo {target}'
-            return 'PASS', name, version
+            return version_result(name, match.group(1), online)
         return 'PASS', name, ''
     except subprocess.TimeoutExpired:
         return 'FAIL', name, 'timeout'
@@ -219,9 +250,11 @@ def channel_probe(channel):
 def main():
     if sys.platform != 'win32':
         raise SystemExit('The installed-tool probes require Windows.')
+    online = '--online' in sys.argv[1:]
+    registry = online or '--registry' in sys.argv[1:]
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        results = list(pool.map(probe, [*BASIC, *EXERCISES]))
-    if '--online' in sys.argv[1:]:
+        results = list(pool.map(lambda name: probe(name, registry), [*BASIC, *EXERCISES]))
+    if online:
         for channel in ('github', 'web', 'youtube', 'bilibili', 'v2ex'):
             results.append(channel_probe(channel))
     for status, name, detail in results:

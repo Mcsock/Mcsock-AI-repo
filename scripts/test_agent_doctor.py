@@ -173,6 +173,63 @@ class DoctorTests(unittest.TestCase):
             with patch.object(probes, 'execute', return_value='Android Debug Bridge version 1.0'):
                 self.assertEqual(probes.probe('adb.cmd')[0], 'PASS')
 
+    def test_uipro_offline_uses_skill_manifest(self):
+        folder = self.home / 'skills/ui-ux-pro-max'
+        (folder / 'cli').mkdir(parents=True)
+        (folder / 'skill.json').write_text('{"version":"2.15.0"}', encoding='utf-8')
+        (folder / 'cli/package.json').write_text('{"version":"2.5.0"}', encoding='utf-8')
+        (self.home / 'uipro.cmd').touch()
+        with patch.object(probes, 'ROOT', self.home), patch.object(probes, 'NPM', self.home), \
+                patch.object(probes, 'exercise', return_value='2.15.0'), patch('urllib.request.urlopen') as fetch:
+            status, _, detail = probes.probe('uipro.cmd')
+            self.assertEqual(status, 'PASS')
+            self.assertIn('skill.json', detail)
+            fetch.assert_not_called()
+
+    def test_npm_lookup_uses_scoped_name_and_validates_response(self):
+        with patch('urllib.request.urlopen') as fetch:
+            response = fetch.return_value.__enter__.return_value
+            response.read.return_value = b'{"name":"@google/design.md","version":"0.5.0"}'
+            self.assertEqual(probes.npm_latest('@google/design.md'), '0.5.0')
+            self.assertEqual(fetch.call_args.args[0], 'https://registry.npmjs.org/@google%2Fdesign.md/latest')
+            self.assertGreater(fetch.call_args.kwargs['timeout'], 0)
+            for payload in (b'{}', b'[]', b'{"name":"other","version":"0.5.0"}',
+                            b'{"name":"@google/design.md","version":"bad"}', b'not json'):
+                response.read.return_value = payload
+                with self.assertRaises(ValueError):
+                    probes.npm_latest('@google/design.md')
+
+    def test_npm_online_distinguishes_repo_and_published_versions(self):
+        with patch.object(probes, 'expected', return_value='7.0.0'), \
+                patch.object(probes, 'npm_latest', return_value='7.1.0') as lookup:
+            status, _, detail = probes.version_result('rea.cmd', '7.0.0', True)
+            lookup.assert_called_once_with('rea-agents')
+            self.assertEqual(status, 'WARN')
+            self.assertIn('7.1.0', detail)
+            self.assertIn('7.0.0', detail)
+            self.assertEqual(probes.version_result('rea.cmd', '7.1.0', True)[0], 'PASS')
+            self.assertEqual(probes.version_result('rea.cmd', '7.2.0', True)[0], 'WARN')
+
+    def test_registry_unavailable_warns_and_reports_fallback(self):
+        with patch.object(probes, 'expected', return_value='2.15.0'):
+            for error in (TimeoutError(), ValueError(), OSError()):
+                with patch.object(probes, 'npm_latest', side_effect=error):
+                    status, _, detail = probes.version_result('uipro.cmd', '2.14.0', True)
+                    self.assertEqual(status, 'WARN')
+                    for part in ('unavailable', 'skill.json', '2.14.0', '2.15.0'):
+                        self.assertIn(part, detail)
+
+    def test_source_installs_never_query_npm(self):
+        with patch.object(probes, 'npm_latest') as lookup:
+            for name in ('agent-reach.exe', 'specify.exe', 'skillspector.exe', 'graphify.cmd',
+                         'auto-ontology-mcp.exe', 'cli-hub.exe', 'um.exe'):
+                actual = probes.expected(name)
+                status, _, detail = probes.version_result(name, actual, True)
+                self.assertEqual(status, 'PASS')
+                self.assertIn(probes.MANIFESTS[name], detail)
+                self.assertEqual(probes.version_result(name, '0.0.0', True)[0], 'WARN')
+            lookup.assert_not_called()
+
     def test_probe_detects_private_state_permission_denial(self):
         folder = self.home / 'private'
         config = {'mcp_servers': {'agent-desktop': {'env': {'AGENT_DESKTOP_HOME': str(folder)}}}}

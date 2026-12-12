@@ -7,6 +7,7 @@ param(
     [Parameter(ParameterSetName='Probe', Mandatory)][switch]$Probe,
     [Parameter(ParameterSetName='Benchmark', Mandatory)][switch]$Benchmark,
     [string]$HomeDir = [Environment]::GetFolderPath('UserProfile'),
+    [Parameter(ParameterSetName='Probe')][switch]$Registry,
     [switch]$Online
 )
 
@@ -16,6 +17,7 @@ if ($Probe) {
     if ($PSBoundParameters.ContainsKey('HomeDir')) { throw 'Probe uses only the installed user profile.' }
     $probeArgs = @('-I','-B','-X','utf8',(Join-Path $PSScriptRoot 'probe_tools.py'))
     if ($Online) { $probeArgs += '--online' }
+    elseif ($Registry) { $probeArgs += '--registry' }
     & $python @probeArgs
     exit $LASTEXITCODE
 }
