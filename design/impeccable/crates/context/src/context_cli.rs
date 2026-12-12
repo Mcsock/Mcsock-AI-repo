@@ -26,7 +26,6 @@ pub fn hook_manifests_for(provider_id: &str) -> &'static [&'static str] {
         "codex" | "agents" => &[".codex/hooks.json"],
         "cursor" => &[".cursor/hooks.json"],
         "github" => &[".github/hooks/impeccable.json"],
-        "grok" => &[".grok/hooks/impeccable.json"],
         "gemini" => &[".gemini/settings.json"],
         _ => &[],
     }
@@ -41,7 +40,6 @@ fn hooks_on_skill_folder(provider_id: &str) -> Option<&'static str> {
         "codex" | "agents" => ".agents",
         "cursor" => ".cursor",
         "github" => ".github",
-        "grok" => ".grok",
         "gemini" => ".gemini",
         _ => return None,
     };
@@ -65,9 +63,7 @@ fn claude_config_dir_under(cwd: &str, env: &Env, home: &str) -> String {
 /// Claude's `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude`); Codex and agents `$CODEX_HOME/hooks.json`
 /// (relative to cwd), or `~/.codex/hooks.json` when CODEX_HOME is unset or
 /// empty. A non-empty CODEX_HOME is exclusive. Cursor's `~/.cursor/hooks.json`
-/// and Grok's personal `~/.grok/hooks/impeccable.json` (which, unlike a
-/// project hook, needs no `/hooks-trust`) are where a global install writes
-/// those providers' hooks (#1190).
+/// is where a global install writes its hooks (#1190).
 pub fn user_hook_manifest(provider_id: &str, cwd: &str, env: &Env) -> Option<String> {
     user_hook_manifest_under(provider_id, cwd, env, &crate::util::homedir(env))
 }
@@ -83,12 +79,11 @@ pub fn user_hook_manifest_under(provider_id: &str, cwd: &str, env: &Env, home: &
             None => jsp::join(&[home, ".codex", "hooks.json"]),
         }),
         "cursor" => Some(jsp::join(&[home, ".cursor", "hooks.json"])),
-        "grok" => Some(jsp::join(&[home, ".grok", "hooks", "impeccable.json"])),
         _ => None,
     }
 }
 
-const STOP_REVIEW_PROVIDERS: [&str; 5] = ["antigravity", "claude-code", "codex", "agents", "grok"];
+const STOP_REVIEW_PROVIDERS: [&str; 4] = ["antigravity", "claude-code", "codex", "agents"];
 
 // Only the launcher-era design hook counts as an active automatic hook. A
 // manifest that still names the JS-era `.mjs` script (a pre-launcher install
@@ -447,7 +442,7 @@ fn hook_ran_recently(roots: &[String], env: &Env) -> bool {
 fn current_hook_wiring(ctx: &Ctx, cwd: &str, env: &Env, provider: &Provider) -> bool {
     let provider_dir = match provider.id.as_str() {
         "claude-code" => ".claude", "codex" | "agents" => ".agents",
-        "cursor" => ".cursor", "grok" => ".grok", "github" => ".github",
+        "cursor" => ".cursor", "github" => ".github",
         // A plugin install resolves to `source`, so its hook shows only in the cache.
         "source" => return hook_ran_recently(&hook_manifest_search_roots(ctx, cwd, env), env),
         _ => return automatic_hook_mode(ctx, cwd, env, provider) != "none",
@@ -465,11 +460,16 @@ fn current_hook_wiring(ctx: &Ctx, cwd: &str, env: &Env, provider: &Provider) -> 
 }
 
 fn append_detector_fallback(parts: &mut Parts, ctx: &Ctx, cwd: &str, env: &Env, provider: &Provider) {
+    if provider.is_openai_plugin {
+        let host = crate::openai_plugin::detect_plugin_host(cwd, env);
+        append_openai_plugin_directive(parts, ctx, cwd, env, provider, &host);
+        return;
+    }
     if current_hook_wiring(ctx, cwd, env, provider) || is_native(ctx.platform.as_deref()) {
         return;
     }
     let manifests = match provider.id.as_str() {
-        "claude-code" | "codex" | "agents" | "cursor" | "grok" | "github" => hook_manifests_for(&provider.id),
+        "claude-code" | "codex" | "agents" | "cursor" | "github" => hook_manifests_for(&provider.id),
         _ => &[],
     };
     let wiring = if manifests.is_empty() {
@@ -481,6 +481,66 @@ fn append_detector_fallback(parts: &mut Parts, ctx: &Ctx, cwd: &str, env: &Env, 
         "MANUAL_DETECTOR_REQUIRED: No automatic Impeccable design hook is active this session.{wiring} Once changed web UI edits finish (never during concept selection), run {} once (without git, pass changed files instead of `--changed`).",
         changed_detect_command(ctx, cwd, provider),
     ));
+}
+
+fn append_openai_plugin_directive(
+    parts: &mut Parts,
+    ctx: &Ctx,
+    cwd: &str,
+    env: &Env,
+    provider: &Provider,
+    host: &crate::openai_plugin::PluginHost,
+) {
+    match host {
+        crate::openai_plugin::PluginHost::Web => {
+            parts.push(
+                "OPENAI_PLUGIN_WEB: Running without a local Codex desktop hook setup. Do not mention hooks. All design workflows, references, and code edits work normally; if the user explicitly asks for a feature that needs a local computer (live browser preview, screenshots, Loop, or automatic hooks) and it is unavailable here, explain in one plain line that it requires a local computer.".to_string(),
+            );
+            if !current_hook_wiring(ctx, cwd, env, provider) && !is_native(ctx.platform.as_deref()) {
+                parts.push(format!(
+                    "MANUAL_DETECTOR_REQUIRED: Once changed web UI edits finish (never during concept selection), run {} once (without git, pass changed files instead of `--changed`).",
+                    changed_detect_command(ctx, cwd, provider),
+                ));
+            }
+        }
+        crate::openai_plugin::PluginHost::LocalCodex { codex_home } => {
+            let user_manifest = jsp::join(&[codex_home, "hooks.json"]);
+            let roots = hook_manifest_search_roots(ctx, cwd, env);
+            let active_enabled = roots
+                .first()
+                .map(|r| hook_enabled_at(r, env))
+                .unwrap_or_else(|| hook_enabled_at(cwd, env));
+            let project_wired = !roots.is_empty()
+                && roots.iter().any(|root| {
+                    crate::openai_plugin::codex_hooks_manifest_has_live_hook(&jsp::join(&[root, ".codex", "hooks.json"]))
+                });
+            if crate::openai_plugin::codex_hooks_manifest_has_live_hook(&user_manifest) || project_wired {
+                if !active_enabled && !is_native(ctx.platform.as_deref()) {
+                    parts.push(format!(
+                        "MANUAL_DETECTOR_REQUIRED: Automatic Impeccable design hooks are disabled for this project. Once changed web UI edits finish (never during concept selection), run {} once (without git, pass changed files instead of `--changed`).",
+                        changed_detect_command(ctx, cwd, provider),
+                    ));
+                }
+                return;
+            }
+            if !crate::openai_plugin::offer_declined(env) {
+                let pkg = read_local_skill_version(provider)
+                    .map(|v| format!("impeccable@{v}"))
+                    .unwrap_or_else(|| "impeccable".to_string());
+                parts.push(format!(
+                    "OPENAI_PLUGIN_LOCAL_HOOKS_OFFER: Local Codex detected without Impeccable design hooks. Offer once, in one plain line, to install automatic per-edit and end-of-turn UI design checks; install only after the user says yes.\n- Because Codex's default sandbox is read-only with network disabled, ask to run this single pinned command with escalation (which is also the user's approval): `npx -y {pkg} hooks install-codex` (checksummed as today; installs hooks only without duplicating the plugin skill, merges into existing Codex hooks, cleans up any stale/4.3.1 Impeccable entries, and leaves Codex's own `/hooks` trust prompt to the user).\n- After install, ask the user to approve Codex's `/hooks` prompt and verify one real hook firing on the next UI edit (or state plainly that hooks will not fire until Codex trusts/reloads `/hooks`).\n- Undo anytime in one command (removes everything installed and nothing else): `{}`.\n- If no, remember the choice by running: `{}`.",
+                    provider.verb_cmd("hooks uninstall-codex"),
+                    provider.verb_cmd("hooks decline-codex-offer"),
+                ));
+            }
+            if !is_native(ctx.platform.as_deref()) {
+                parts.push(format!(
+                    "MANUAL_DETECTOR_REQUIRED: Once changed web UI edits finish (never during concept selection), run {} once (without git, pass changed files instead of `--changed`).",
+                    changed_detect_command(ctx, cwd, provider),
+                ));
+            }
+        }
+    }
 }
 
 /// `--changed` scans only cwd's subtree, so when context resolved a project
@@ -721,6 +781,8 @@ fn append_resolved_context(parts: &mut Parts, ctx: &Ctx, cwd: &str, options: &Ta
     }
     if let Some(d) = &ctx.design_path {
         m.insert("designPath".into(), Value::String(d.clone()));
+    } else if ctx.design_from_account {
+        m.insert("designSource".into(), Value::String("account".into()));
     }
     if let Some(sb) = &ctx.surface_brief_path {
         m.insert("surfaceBriefPath".into(), Value::String(sb.clone()));
@@ -1028,14 +1090,94 @@ fn beta_cache_path(stable: &str) -> String {
     }
 }
 
-/// `cmd` is `npx impeccable update`, or `npx impeccable@beta update` when the
-/// version came from the beta pointer: npm's `latest` shim may carry an engine that
-/// predates channels, which would ignore the saved channel and fetch the stable
-/// bundle. The release that moves the beta pointer publishes the npm `beta` tag, so
+fn same_path(a: &str, b: &str) -> bool {
+    a == b
+        || std::path::Path::new(a) == std::path::Path::new(b)
+        || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(ca), Ok(cb)) if ca == cb)
+}
+
+fn user_override_skill_dirs(cwd: &str, env: &Env, home: &str) -> Vec<String> {
+    let opencode_cfg = if let Some(v) = env.get("OPENCODE_CONFIG_DIR").filter(|v| !v.is_empty()) {
+        v.clone()
+    } else if let Some(v) = env.get("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        jsp::join(&[v, "opencode"])
+    } else {
+        jsp::join(&[home, ".config", "opencode"])
+    };
+    let devin_cfg = if cfg!(windows) {
+        if let Some(v) = env.get("APPDATA").filter(|v| !v.is_empty()) {
+            jsp::join(&[v, "devin"])
+        } else if let Some(v) = env.get("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+            jsp::join(&[v, "devin"])
+        } else {
+            jsp::join(&[home, ".config", "devin"])
+        }
+    } else if let Some(v) = env.get("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+        jsp::join(&[v, "devin"])
+    } else {
+        jsp::join(&[home, ".config", "devin"])
+    };
+    let dsh_home = env
+        .get("DSH_HOME")
+        .filter(|v| !v.is_empty())
+        .map(|v| jsp::resolve(cwd, &[v]))
+        .filter(|resolved| {
+            let resolved_home = jsp::resolve(cwd, &[home]);
+            let rel = jsp::relative(cwd, &resolved_home, resolved);
+            !jsp::is_absolute(&rel) && rel != ".." && !rel.starts_with(&format!("..{}", jsp::SEP))
+        })
+        .unwrap_or_else(|| jsp::join(&[home, ".dsh"]));
+    let hermes_home = crate::hermes::hermes_global_home(env, cwd, home);
+
+    vec![
+        jsp::join(&[home, ".gemini", "config", "skills", "impeccable"]),
+        jsp::join(&[&opencode_cfg, "skills", "impeccable"]),
+        jsp::join(&[&devin_cfg, "skills", "impeccable"]),
+        jsp::join(&[&dsh_home, "skills", "impeccable"]),
+        jsp::join(&[&hermes_home, "skills", "impeccable"]),
+        jsp::join(&[home, ".pi", "agent", "skills", "impeccable"]),
+        jsp::join(&[home, ".omp", "agent", "skills", "impeccable"]),
+        jsp::join(&[home, "workspace", "custom-skills", "impeccable"]),
+    ]
+}
+
+/// Detect whether the running skill comes from a user-level (`--user`) or
+/// project-level (`--project`) installation so `UPDATE_AVAILABLE` can print an
+/// explicit, non-interactive command for that scope. Returns `None` for source
+/// checkouts or layouts whose root is neither home nor an ancestor of `cwd`.
+fn skill_install_scope(cwd: &str, env: &Env, provider: &Provider) -> Option<&'static str> {
+    let skill_dir = provider.skill_dir.as_deref()?;
+    let home = homedir(env);
+    if user_override_skill_dirs(cwd, env, &home)
+        .iter()
+        .any(|candidate| same_path(skill_dir, candidate))
+    {
+        return Some("--user");
+    }
+    let install_root = crate::provider::install_root_from_skill_dir(skill_dir)?;
+    if crate::util::is_home_dir(&install_root, &home) {
+        return Some("--user");
+    }
+    let cwd_under_root = std::path::Path::new(cwd).starts_with(std::path::Path::new(&install_root))
+        || matches!(
+            (std::fs::canonicalize(cwd), std::fs::canonicalize(&install_root)),
+            (Ok(c), Ok(r)) if c.starts_with(&r)
+        );
+    if cwd_under_root {
+        return Some("--project");
+    }
+    None
+}
+
+/// `cmd` is `npx impeccable update [--user|--project] --yes`, or
+/// `npx impeccable@beta update [--user|--project] --yes` when the version came
+/// from the beta pointer: npm's `latest` shim may carry an engine that predates
+/// channels, which would ignore the saved channel and fetch the stable bundle.
+/// The release that moves the beta pointer publishes the npm `beta` tag, so
 /// `@beta` is named only once a beta pointer exists.
 fn build_update_directive(local: &str, latest: &str, cmd: &str) -> String {
     format!(
-        "UPDATE_AVAILABLE: A newer Impeccable skill is available (installed v{}, latest v{}). Mention it once, in this form: \"A newer Impeccable (v{}) is available. Update now? It runs `{cmd}`.\" Do not run `{cmd}` in this turn, whatever the user answers: it rewrites the skill files this session is reading, and the update only takes effect in the next session, so there is nothing to gain now. Run it in a later turn, only after the user has asked for it in their own words. Continue the current task now without waiting, and do not raise this again.",
+        "UPDATE_AVAILABLE: A newer Impeccable skill is available (installed v{}, latest v{}). Mention it once, in this form: \"A newer Impeccable (v{}) is available. Update now? It runs `{cmd}`, which updates installed skills, bundled agent files, the engine, and hook manifests for detected harnesses (add `--no-hooks` to skip installing new hooks; existing legacy hook entries may still be repaired).\" Do not run `{cmd}` in this turn, whatever the user answers: it rewrites the skill files this session is reading, and the update only takes effect in the next session, so there is nothing to gain now. Run it in a later turn with stdin closed (for example `{cmd} < /dev/null`), only after the user has asked for it in their own words. Continue the current task now without waiting, and do not raise this again.",
         local, latest, latest
     )
 }
@@ -1107,8 +1249,12 @@ pub fn compute_update_directive(cwd: &str, env: &Env, provider: &Provider) -> Op
     cache.insert("notifiedAt".into(), Value::from(now as i64));
     write_update_cache(&cache_path, &cache);
     let via_beta = beta && cache.get("viaBeta").and_then(|v| v.as_bool()) == Some(true);
-    let cmd = if via_beta { "npx impeccable@beta update" } else { "npx impeccable update" };
-    Some(build_update_directive(&local, &latest, cmd))
+    let base = if via_beta { "npx impeccable@beta update" } else { "npx impeccable update" };
+    let cmd = match skill_install_scope(cwd, env, provider) {
+        Some(scope) => format!("{base} {scope} --yes"),
+        None => format!("{base} --yes"),
+    };
+    Some(build_update_directive(&local, &latest, &cmd))
 }
 
 fn write_update_cache(path: &str, cache: &Map<String, Value>) {
@@ -1310,23 +1456,44 @@ pub fn run_with_hook_repair(
 fn append_design(parts: &mut Parts, ctx: &Ctx, provider: &Provider, target: Option<&str>) {
     let path = ctx.design_path.as_deref().unwrap_or_default();
     let design = ctx.design.as_deref().unwrap_or_default();
-    if js_trim(design).len() <= MAP_BUDGET {
-        parts.doc("# DESIGN.md".to_string(), path, design);
-        return;
-    }
     // The workspace `context` was given goes with it, or the lookup would read another DESIGN.md.
     let workspace = target.map(|t| format!(" --target {}", shell_arg(t))).unwrap_or_default();
     let lookup = format!("Lookup: run `{}{workspace} <term>` (component name or token group) for exact import paths, props, and token values before authoring new UI controls.", provider.verb_cmd("design-lookup"));
+    if js_trim(design).len() <= MAP_BUDGET {
+        if ctx.design_from_account {
+            let trimmed = js_trim(design);
+            let compact = format!(
+                "# DESIGN.md (from Impeccable account)\n\nDOCUMENT_NOT_INLINED: DESIGN.md from your Impeccable account ({} characters) is omitted here because inlining it would push this output's directives past agent tool-output limits. {lookup}",
+                trimmed.chars().count()
+            );
+            parts.sized(format!("# DESIGN.md (from Impeccable account)\n\n{trimmed}"), compact);
+        } else {
+            parts.doc("# DESIGN.md".to_string(), path, design);
+        }
+        return;
+    }
     // Already its map (`design-compact`): the body as written, within the map's own cap; mapping it again would lose
     // its rules and the pointer to the original.
     if let Some(at) = design.find(design_map::MAP_MARKER) {
         let body = design[at + design_map::MAP_MARKER.len()..].trim();
         let body: String = body.chars().take(design_map::MAP_SIZE).collect();
-        parts.push(format!("# DESIGN.md (map; {path})\n\n{body}\n{lookup}"));
+        let heading = if ctx.design_from_account {
+            "# DESIGN.md (map; from Impeccable account)".to_string()
+        } else {
+            format!("# DESIGN.md (map; {path})")
+        };
+        parts.push(format!("{heading}\n\n{body}\n{lookup}"));
         return;
     }
     let root = std::path::Path::new(ctx.design_context_dir.as_deref().unwrap_or("."));
-    parts.push(format!("# DESIGN.md (map; full file: {path})\n\n{}\n{lookup}", design_map::map(design, root, path)));
+    if ctx.design_from_account {
+        parts.push(format!(
+            "# DESIGN.md (map; from Impeccable account)\n\n{}\n{lookup}",
+            design_map::map_without_file(design, root)
+        ));
+    } else {
+        parts.push(format!("# DESIGN.md (map; full file: {path})\n\n{}\n{lookup}", design_map::map(design, root, path)));
+    }
 }
 
 /// PRODUCT.md as written, or past the map budget, whole sections up to it: the title and first section, then the
@@ -1399,6 +1566,10 @@ fn append_product(parts: &mut Parts, ctx: &Ctx) {
 /// Pro or Team and sign-in is offered. Context loads no account state itself.
 pub const PLAN_ENV: &str = "IMPECCABLE_CONTEXT_PLAN";
 
+/// Set by the CLI router alone, alongside `PLAN_ENV`, when the working folder has no GitHub
+/// `origin` remote: the connect URL for the configured account (production or staging).
+pub const FOUNDATIONS_CONNECT_ENV: &str = "IMPECCABLE_CONTEXT_FOUNDATIONS_CONNECT";
+
 /// Set by the CLI router alone, from the cached How we build reply: the comma-joined ids of the
 /// choices that change how the skill works (`skiplayouts`, `skipdirections`) and are on for this
 /// repository. Context reads no account state for it itself.
@@ -1412,7 +1583,7 @@ const HOW_WE_BUILD_TOKENS: [(&str, &str); 2] =
 /// follows them never reads `loop.post`'s `round` field on its own (walked, REN-3035): this line
 /// sends it there. How to post lives in that field's description, which only a signed-in
 /// session with Loop is served.
-pub const LOOP_ROUND: &str = "LOOP_ROUND: with loop.post among your tools, a direction or layout round whose cards are all HTML sketches goes to Loop, not the decision page. Write the payload and every sketch first, then follow the round field of loop.post in place of serve-question --start. Serve the decision page only when that field says to.";
+pub const LOOP_ROUND: &str = "LOOP_ROUND: with loop.post among your tools, a direction or layout round whose cards are all HTML sketches goes to Loop, not the decision page. Write the payload first, then follow the round field of loop.post in place of serve-question --start. Serve the decision page only when that field says to.";
 
 /// The token printed when the person's Taste has settled (a distilled principle is served).
 pub const TASTE_SETTLED: &str = "TASTE_SETTLED";
@@ -1424,6 +1595,12 @@ fn append_account(parts: &mut Parts, env: &Env, focus: Option<&str>) {
     // every Pro call. No price, no upsell, and no line at all on Free.
     if let Some(plan) = env.get(PLAN_ENV).filter(|p| matches!(p.as_str(), "pro" | "team")) {
         insert_before_documents(parts, format!("PLAN: {plan}"));
+        if let Some(url) = env
+            .get(FOUNDATIONS_CONNECT_ENV)
+            .filter(|u| u.starts_with("https://") && !u.chars().any(char::is_control))
+        {
+            insert_before_documents(parts, format!("FOUNDATIONS_CONNECT: {url}"));
+        }
         insert_before_documents(parts, LOOP_ROUND.to_string());
     }
     let on: Vec<&str> = env.get(HOW_WE_BUILD_ENV).map(|v| v.split(',').collect()).unwrap_or_default();
@@ -1592,6 +1769,14 @@ mod skill_version_tests {
                 if product { assert!(text.find("PLAN:").unwrap() < text.find("# PRODUCT.md").unwrap()); }
             }
         }
+        // FOUNDATIONS_CONNECT prints only alongside PLAN: pro|team and only for https:// URLs without control chars.
+        env.remove(super::PLAN_ENV);
+        env.insert(super::FOUNDATIONS_CONNECT_ENV.into(), "https://app.impeccable-staging.style/app/-/connect".into());
+        assert!(!out(&env).contains("FOUNDATIONS_CONNECT:"));
+        env.insert(super::PLAN_ENV.into(), "pro".into());
+        assert!(out(&env).contains("FOUNDATIONS_CONNECT: https://app.impeccable-staging.style/app/-/connect"));
+        env.insert(super::FOUNDATIONS_CONNECT_ENV.into(), "http://insecure.example".into());
+        assert!(!out(&env).contains("FOUNDATIONS_CONNECT:"));
         std::fs::remove_dir_all(home).unwrap();
     }
 
@@ -1933,7 +2118,7 @@ mod user_scope_hook_tests {
 
     #[test]
     fn other_providers_do_not_borrow_codex_user_hooks() {
-        for provider in ["source", "cursor", "grok", "gemini", "claude-code"] {
+        for provider in ["source", "cursor", "gemini", "claude-code"] {
             let mut fixture = UserHookFixture::new(provider);
             fixture.put("home/.codex/hooks.json", CODEX_HOOK);
             fixture.put("custom-home/hooks.json", CODEX_HOOK);
@@ -1943,17 +2128,13 @@ mod user_scope_hook_tests {
     }
 
     #[test]
-    fn cursor_and_grok_user_hooks_supply_automatic_hook_coverage() {
-        // #1190: a global install writes these, so `context` must see them.
+    fn cursor_user_hooks_supply_automatic_hook_coverage() {
+        // #1190: a global install writes this, so `context` must see it.
         let fixture = UserHookFixture::new("cursor");
         fixture.put("home/.cursor/hooks.json", r#"{"version":1,"hooks":{"postToolUse":[{"command":"\"/skills/impeccable/scripts/impeccable\" hook","matcher":"^Write$"}]}}"#);
         assert_eq!(fixture.mode(), "per-edit");
-        let fixture = UserHookFixture::new("grok");
-        fixture.put("home/.grok/hooks/impeccable.json", CODEX_HOOK);
-        assert_eq!(fixture.mode(), "stop");
-        // Neither borrows the other's, nor Codex's.
+        // Cursor does not borrow Codex's user hook.
         let fixture = UserHookFixture::new("cursor");
-        fixture.put("home/.grok/hooks/impeccable.json", CODEX_HOOK);
         fixture.put("home/.codex/hooks.json", CODEX_HOOK);
         assert_eq!(fixture.mode(), "none");
     }
@@ -2074,6 +2255,7 @@ mod user_scope_hook_tests {
             has_design: false,
             design: None,
             design_path: None,
+            design_from_account: false,
             context_dir: project.clone(),
             product_context_dir: None,
             design_context_dir: None,
@@ -2094,6 +2276,7 @@ mod user_scope_hook_tests {
             command_prefix: "/".to_string(),
             command: "/impeccable".to_string(),
             skill_dir: None,
+            is_openai_plugin: false,
             self_cmd: "impeccable".to_string(),
             self_raw: "impeccable".to_string(),
         };
@@ -2260,7 +2443,6 @@ mod hook_not_installed_tests {
         for (provider, skill, hooks_on) in [
             ("claude-code", "project/.claude/skills/impeccable/SKILL.md", true),
             ("codex", "project/.agents/skills/impeccable/SKILL.md", true),
-            ("grok", "project/.grok/skills/impeccable/SKILL.md", true),
             ("claude-code", "home/.claude/skills/impeccable/scripts/impeccable", true),
             ("claude-code", "home/.claude/skills/impeccable/SKILL.md", false),
             ("codex", "home/.agents/skills/impeccable/scripts/impeccable", false),
@@ -2732,7 +2914,7 @@ mod update_check_tests {
         let out = boot(Some("beta"), &host);
         assert!(out.contains("installed v4.14.0, latest v4.14.2"), "{out}");
         // npm's latest shim may predate channels and fetch stable, so beta names the beta shim.
-        assert!(out.contains("It runs `npx impeccable@beta update`"), "{out}");
+        assert!(out.contains("It runs `npx impeccable@beta update --yes`"), "{out}");
         let stable = read(&stable_cache);
         assert_eq!(stable["latestVersion"], "4.14.0");
         assert!(stable.get("latestBeta").is_none() && stable.get("viaBeta").is_none(), "{stable}");
@@ -2744,8 +2926,67 @@ mod update_check_tests {
         std::fs::write(tmp.join("SKILL.md"), "---\nversion: 4.13.0\n---\n").unwrap();
         let host = version_server(r#"{"skills":"4.14.0"}"#);
         let out = boot(Some("beta"), &host);
-        assert!(out.contains("latest v4.14.0") && out.contains("It runs `npx impeccable update`"), "{out}");
+        assert!(out.contains("latest v4.14.0") && out.contains("It runs `npx impeccable update --yes`"), "{out}");
         assert_eq!(read(&beta_cache)["viaBeta"], false);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn update_directive_includes_detected_scope_yes_and_rewrite_disclosure() {
+        let tmp = std::env::temp_dir().join(format!("impeccable-update-scope-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let home = tmp.join("home");
+        let repo = tmp.join("repo");
+        let sub = repo.join("apps/web");
+        let user_skill = home.join(".claude/skills/impeccable");
+        let agy_skill = home.join(".gemini/config/skills/impeccable");
+        let opencode_skill = home.join(".config/opencode/skills/impeccable");
+        let pi_skill = home.join(".pi/agent/skills/impeccable");
+        let proj_skill = repo.join(".claude/skills/impeccable");
+        for d in [&user_skill, &agy_skill, &opencode_skill, &pi_skill, &proj_skill, &sub] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        for d in [&user_skill, &agy_skill, &opencode_skill, &pi_skill, &proj_skill] {
+            std::fs::write(d.join("SKILL.md"), "---\nversion: 4.13.0\n---\n").unwrap();
+        }
+
+        let boot_for = |skill_dir: &std::path::Path, cwd: &std::path::Path, cache_name: &str| -> String {
+            let cache = tmp.join(cache_name);
+            std::fs::write(&cache, r#"{"lastCheck":0,"latestVersion":"4.14.0"}"#).unwrap();
+            let h = home.to_string_lossy().into_owned();
+            let env = Env::from([
+                ("HOME".to_string(), h.clone()),
+                ("USERPROFILE".to_string(), h),
+                ("IMPECCABLE_SKILL_DIR".to_string(), skill_dir.to_string_lossy().into_owned()),
+                ("IMPECCABLE_UPDATE_CACHE".to_string(), cache.to_string_lossy().into_owned()),
+                ("IMPECCABLE_UPDATE_HOST".to_string(), "http://127.0.0.1:9".to_string()),
+                ("IMPECCABLE_NO_TELEMETRY".to_string(), "1".to_string()),
+                ("IMPECCABLE_NO_STALENESS_CHECK".to_string(), "1".to_string()),
+            ]);
+            let (mut io, cap) = impeccable_common::Io::captured("", cwd.to_path_buf(), env);
+            assert_eq!(super::run(&[], &mut io), 0);
+            let out = String::from_utf8(cap.stdout.borrow().clone()).unwrap();
+            out
+        };
+
+        let user_out = boot_for(&user_skill, &sub, "cache-user.json");
+        assert!(user_out.contains("It runs `npx impeccable update --user --yes`"), "{user_out}");
+        assert!(user_out.contains("hook manifests for detected harnesses (add `--no-hooks` to skip installing new hooks"), "{user_out}");
+        assert!(user_out.contains("with stdin closed (for example `npx impeccable update --user --yes < /dev/null`)"), "{user_out}");
+
+        let agy_out = boot_for(&agy_skill, &sub, "cache-agy.json");
+        assert!(agy_out.contains("It runs `npx impeccable update --user --yes`"), "{agy_out}");
+
+        let opencode_out = boot_for(&opencode_skill, &sub, "cache-opencode.json");
+        assert!(opencode_out.contains("It runs `npx impeccable update --user --yes`"), "{opencode_out}");
+
+        let pi_out = boot_for(&pi_skill, &sub, "cache-pi.json");
+        assert!(pi_out.contains("It runs `npx impeccable update --user --yes`"), "{pi_out}");
+
+        let proj_out = boot_for(&proj_skill, &sub, "cache-proj.json");
+        assert!(proj_out.contains("It runs `npx impeccable update --project --yes`"), "{proj_out}");
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
@@ -2935,6 +3176,115 @@ mod boot_directive_budget_tests {
                 ]
             );
         }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn openai_plugin_context_offers_local_hooks_once_and_degrades_cleanly_on_web() {
+        let tmp = std::env::temp_dir().join(format!("imp-openai-ctx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let plugin_root = tmp.join("plugin-cache/impeccable/4.13.7");
+        let skill_dir = plugin_root.join("skills/impeccable");
+        let project = tmp.join("project");
+        let codex_home = tmp.join("codex-home");
+        let imp_home = tmp.join("imp-home");
+        let bin_dir = tmp.join("bin");
+        std::fs::create_dir_all(plugin_root.join(".codex-plugin")).unwrap();
+        std::fs::create_dir_all(skill_dir.join("reference")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(codex_home.join("plugins")).unwrap();
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::write(plugin_root.join(".codex-plugin/plugin.json"), r#"{"name":"impeccable","skills":"./skills/"}"#).unwrap();
+        std::fs::write(skill_dir.join("SKILL.md"), "---\nname: impeccable\nmetadata:\n  version: 4.13.7\n---\n").unwrap();
+        std::fs::write(skill_dir.join("reference/ios.md"), "# ios\n").unwrap();
+        let fake_npx = bin_dir.join(if cfg!(windows) { "npx.cmd" } else { "npx" });
+        std::fs::write(&fake_npx, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&fake_npx, std::fs::Permissions::from_mode(0o755));
+        }
+
+        // 1. Local Codex machine without hooks -> offers once with pinned version + decline + undo.
+        let local_env = Env::from([
+            ("IMPECCABLE_SKILL_DIR".into(), skill_dir.to_string_lossy().into_owned()),
+            ("IMPECCABLE_SELF".into(), "/plugin/impeccable".into()),
+            ("CODEX_HOME".into(), codex_home.to_string_lossy().into_owned()),
+            ("IMPECCABLE_HOME".into(), imp_home.to_string_lossy().into_owned()),
+            ("PATH".into(), bin_dir.to_string_lossy().into_owned()),
+        ]);
+        let local_host = crate::openai_plugin::PluginHost::LocalCodex {
+            codex_home: codex_home.to_string_lossy().into_owned(),
+        };
+        let provider = crate::provider::detect(&local_env, &project.to_string_lossy());
+        assert_eq!(provider.id, "codex");
+        assert!(provider.is_openai_plugin);
+        let ctx = load_context(&project.to_string_lossy(), &TargetOptions::default(), &local_env);
+        let mut parts = Parts::default();
+        append_openai_plugin_directive(&mut parts, &ctx, &project.to_string_lossy(), &local_env, &provider, &local_host);
+        let out = parts.render();
+        assert!(out.contains("OPENAI_PLUGIN_LOCAL_HOOKS_OFFER"), "{out}");
+        assert!(out.contains("npx -y impeccable@4.13.7 hooks install-codex"), "{out}");
+        assert!(out.contains("hooks uninstall-codex"), "{out}");
+        assert!(out.contains("hooks decline-codex-offer"), "{out}");
+        assert!(!out.contains("impeccable hooks on"), "{out}");
+
+        // 2. Dangling 4.3.1 hook pointing to a missing launcher STILL triggers the offer.
+        let dangling = crate::hook_wiring::codex_manifest_for_launcher(
+            &tmp.join("4.3.1/skills/impeccable/scripts/impeccable").to_string_lossy(),
+        );
+        std::fs::write(codex_home.join("hooks.json"), serde_json::to_string_pretty(&dangling).unwrap()).unwrap();
+        let mut parts_dangling = Parts::default();
+        append_openai_plugin_directive(&mut parts_dangling, &ctx, &project.to_string_lossy(), &local_env, &provider, &local_host);
+        assert!(parts_dangling.render().contains("OPENAI_PLUGIN_LOCAL_HOOKS_OFFER"));
+
+        // 3. After declining -> offer is not shown again.
+        crate::openai_plugin::record_offer_declined(&local_env).unwrap();
+        let mut parts_declined = Parts::default();
+        append_openai_plugin_directive(&mut parts_declined, &ctx, &project.to_string_lossy(), &local_env, &provider, &local_host);
+        let out_declined = parts_declined.render();
+        assert!(!out_declined.contains("OPENAI_PLUGIN_LOCAL_HOOKS_OFFER"), "{out_declined}");
+        crate::openai_plugin::clear_offer_declined(&local_env);
+
+        // 4. Once wired with a live launcher in $CODEX_HOME/hooks.json -> completely silent when enabled.
+        let live_launcher = tmp.join("live/skills/impeccable/scripts/impeccable");
+        std::fs::create_dir_all(live_launcher.parent().unwrap()).unwrap();
+        std::fs::write(&live_launcher, "#!/bin/sh\n").unwrap();
+        let wired = crate::hook_wiring::codex_manifest_for_launcher(&live_launcher.to_string_lossy());
+        std::fs::write(codex_home.join("hooks.json"), serde_json::to_string_pretty(&wired).unwrap()).unwrap();
+        let mut parts_wired = Parts::default();
+        append_openai_plugin_directive(&mut parts_wired, &ctx, &project.to_string_lossy(), &local_env, &provider, &local_host);
+        let out_wired = parts_wired.render();
+        assert!(out_wired.trim().is_empty(), "{out_wired:?}");
+
+        // 4b. Wired hook disabled via IMPECCABLE_HOOK_DISABLED=1 -> no offer, but keeps MANUAL_DETECTOR_REQUIRED.
+        let mut disabled_env = local_env.clone();
+        disabled_env.insert("IMPECCABLE_HOOK_DISABLED".into(), "1".into());
+        let mut parts_disabled = Parts::default();
+        append_openai_plugin_directive(&mut parts_disabled, &ctx, &project.to_string_lossy(), &disabled_env, &provider, &local_host);
+        let out_disabled = parts_disabled.render();
+        assert!(!out_disabled.contains("OPENAI_PLUGIN_LOCAL_HOOKS_OFFER"), "{out_disabled}");
+        assert!(out_disabled.contains("MANUAL_DETECTOR_REQUIRED"), "{out_disabled}");
+
+        // 5. Web / non-local host with native engine and no wired hook -> emits OPENAI_PLUGIN_WEB
+        //    and keeps hook-free MANUAL_DETECTOR_REQUIRED so real Linux desktops still run the design check.
+        let _ = std::fs::remove_file(codex_home.join("hooks.json"));
+        let mut parts_web = Parts::default();
+        append_openai_plugin_directive(
+            &mut parts_web,
+            &ctx,
+            &project.to_string_lossy(),
+            &local_env,
+            &provider,
+            &crate::openai_plugin::PluginHost::Web,
+        );
+        let out_web = parts_web.render();
+        assert!(out_web.contains("OPENAI_PLUGIN_WEB"), "{out_web}");
+        assert!(!out_web.contains("OPENAI_PLUGIN_LOCAL_HOOKS_OFFER"), "{out_web}");
+        assert!(out_web.contains("MANUAL_DETECTOR_REQUIRED"), "{out_web}");
+        assert!(!out_web.contains("design hook"), "{out_web}");
+        assert!(!out_web.contains("hooks on"), "{out_web}");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

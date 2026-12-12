@@ -80,8 +80,27 @@ fn off_macos_points_at_the_mcp_server_only_while_sign_in_is_offered() {
         assert_eq!(out["ok"], false, "{verb:?}");
         out["error"].as_str().unwrap().to_string()
     };
-    for verb in [vec!["connect", "--json"], vec!["connect", "--agent", "codex", "--json"], vec!["status", "--json"]] {
+    for verb in [vec!["connect", "--json"], vec!["connect", "--agent", "codex", "--json"], vec!["connect", "--upgrade", "--json"], vec!["connect", "--check", "--json"], vec!["status", "--json"]] {
         assert!(json_error(&io, &home, &verb).contains("loop connect --mcp-only"), "{verb:?}");
+    }
+    // `loop connect --upgrade|--check --json` carries the plain CLI release `cliVersion` when
+    // set by the npm shim (never the engine crate version) and `null` on a bare binary.
+    for flag in ["--upgrade", "--check"] {
+        let mut env = io.env.clone();
+        env.insert("IMPECCABLE_CLI_VERSION".into(), "4.13.7".into());
+        let (mut up_io, up_cap) = Io::captured("", home.clone(), env);
+        assert_eq!(run_on(&["connect".into(), flag.into(), "--json".into()], &mut up_io, "linux"), 1);
+        drop(up_io);
+        let up_out: serde_json::Value = serde_json::from_slice(&up_cap.stdout.borrow()).unwrap();
+        assert_eq!(up_out["ok"], false);
+        assert_eq!(up_out["cliVersion"], "4.13.7");
+
+        let (mut bare_io, bare_cap) = Io::captured("", home.clone(), io.env.clone());
+        assert_eq!(run_on(&["connect".into(), flag.into(), "--json".into()], &mut bare_io, "linux"), 1);
+        drop(bare_io);
+        let bare_out: serde_json::Value = serde_json::from_slice(&bare_cap.stdout.borrow()).unwrap();
+        assert_eq!(bare_out["ok"], false);
+        assert!(bare_out["cliVersion"].is_null(), "{bare_out}");
     }
     let _ = fs::remove_dir_all(&home);
     // Before sign-in opens, the --json form names the command too, and nothing about the account.
@@ -488,7 +507,7 @@ mod mac {
         assert!(process.try_wait().unwrap().is_none(), "the Loop that didn't quit is left running");
         process.kill().unwrap();
         process.wait().unwrap();
-        assert_eq!(error, "Impeccable Loop didn't quit. Quit it yourself, then run impeccable loop update again.");
+        assert_eq!(error, "Impeccable Loop didn't quit. Quit it yourself, then run npx impeccable loop update again.");
         assert_eq!(plist(&apps.join(APP), "CFBundleShortVersionString").unwrap(), "1.0.0");
     }
 
@@ -543,13 +562,13 @@ fn after_install_never_connects_unasked_when_no_person_is_there() {
     assert_eq!(after_install(&mut io, false, crate::loop_connect::Taste::Ask), 0);
     assert_eq!(
         String::from_utf8_lossy(&cap.stdout.borrow()),
-        "Next: impeccable loop connect, so your agents bring their questions to Loop.\n"
+        "Next: npx impeccable loop connect, so your agents bring their questions to Loop.\n"
     );
     assert!(!home.join(".claude").exists() && !home.join(".codex").exists());
     // --connect tries at once, and a failure names how to finish (no Loop app in this home).
     assert_eq!(after_install(&mut io, true, crate::loop_connect::Taste::Ask), 1);
     let err = String::from_utf8_lossy(&cap.stderr.borrow()).into_owned();
-    assert!(err.ends_with("Loop is installed. Run impeccable loop connect again once that is sorted.\n"), "{err}");
+    assert!(err.ends_with("Loop is installed. Run npx impeccable loop connect again once that is sorted.\n"), "{err}");
 }
 
 #[cfg(target_os = "macos")]

@@ -79,12 +79,17 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
     let rest = &args[1..];
     // Only this router names the plan for `context`: a value from outside never reaches it.
     io.env.remove(impeccable_account::plan_hint::ENV);
+    io.env.remove(impeccable_context::context_cli::FOUNDATIONS_CONNECT_ENV);
     // The same for its How we build choices.
     io.env.remove(impeccable_context::context_cli::HOW_WE_BUILD_ENV);
+    // And for an account-served DESIGN.md fallback (both path and repo binding).
+    io.env.remove(impeccable_context::context::ACCOUNT_DESIGN_FILE_ENV);
+    io.env.remove(impeccable_context::context::ACCOUNT_DESIGN_REPO_ROOT_ENV);
     // Chrome starts the binary as the Impeccable extension's native-messaging host, its origin first (REN-2053).
     if impeccable_mcp::browser::is_extension_origin(verb) {
         return impeccable_mcp::native_host(args, io);
     }
+    crate::engine_cleanup::consolidate_once(io, verb, rest);
     if verb == "context" {
         if let Err(message) = impeccable_context::taste::explicit_focus(rest) {
             io.err(&format!("{message}\n"));
@@ -94,18 +99,7 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
     // A small allowlist excludes every hook and internal verb. All I/O beyond
     // the cheap daily gate belongs to a detached process.
     let mut boot_origin = None;
-    if matches!(
-        verb,
-        "context"
-            | "detect"
-            | "doctor"
-            | "whoami"
-            | "agents"
-            | "skills"
-            | "install"
-            | "update"
-            | "check"
-    ) {
+    if schedules_background(verb, rest) {
         crate::setup_report::schedule(io);
         let focus = if verb == "context" {
             impeccable_context::taste::request_focus(rest, io)
@@ -171,6 +165,7 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
                 if !impeccable_account::sign_in_offered(io) {
                     let code = impeccable_skills::run(&install, io);
                     if code == 0 {
+                        crate::hook_trust::after_install(&[], io, false);
                         register_browser_host(&[], io);
                     }
                     return code;
@@ -179,6 +174,7 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
                 let code = on_stderr(io, |io| {
                     let code = impeccable_skills::run(&install, io);
                     if code == 0 {
+                        crate::hook_trust::after_install(&[], io, true);
                         register_browser_host(&[], io);
                     }
                     code
@@ -196,11 +192,8 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
                 crate::loop_install::after_login(io);
                 // Read after the steps above, so the lines include what they just connected (REN-3177, Paul:
                 // "the formatting and line breaks in the cli are all over the place").
-                impeccable_account::setup_status::after_login_here(io, tools_added);
-                sign_in_summary(io);
-                // Every upload kind starts off (REN-2530): the person learns where to choose.
-                let line = impeccable_account::uploads::after_login(io);
-                io.err(&line);
+                let setup = impeccable_account::setup_status::after_login_here(io, tools_added);
+                sign_in_summary(io, setup.as_ref());
             }
             code
         }
@@ -208,8 +201,9 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
         "setup-report" => crate::setup_report::run(io),
         "logout" => {
             let code = impeccable_account::run_logout(rest, io);
-            // How we build needs a sign-in: Codex's session hook goes with it (REN-3028).
+            // How we build needs a sign-in: session hooks go with it (Claude keeps its hook while Loop is connected).
             if code == 0 && rest.is_empty() {
+                crate::claude_session::remove_unused(io);
                 crate::codex_session::remove(io);
             }
             code
@@ -218,7 +212,8 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
         "whoami" => impeccable_account::run_whoami(rest, io),
         "status" => {
             // What the Impeccable block holds in each agent's rule file (REN-2056), read here.
-            impeccable_account::setup_status::run_with(rest, io, &|io| {
+            let local_mcp = crate::loop_connect::any_mcp_registered(io);
+            impeccable_account::setup_status::run_with(rest, io, local_mcp, &|io| {
                 format!("Impeccable lines in your agents' rule files:\n{}", crate::agent_block::listing(io))
             })
         }
@@ -240,6 +235,7 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
         "critiques" => impeccable_account::critiques::run(rest, io),
         "journeys" => impeccable_account::journeys::run(rest, io),
         "design-refresh" => impeccable_account::design_sync::run_refresh(rest, io),
+        "design-file-refresh" => impeccable_account::design_file::run_refresh(rest, io),
         // Background Pro renewal (pro dispatch spawns it). Not in --help.
         "pro-refresh" => impeccable_account::pro::run_refresh(rest, io),
         "sign-in-offer-refresh" => impeccable_account::run_sign_in_offer_refresh(rest, io),
@@ -251,12 +247,15 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
                 register_browser_host(&rest[1..], io);
             }
             if code == 0 && matches!(rest.first().map(String::as_str), Some("install" | "update")) {
+                crate::hook_trust::after_install(&rest[1..], io, false);
+                crate::engine_cleanup::consolidate_force(io, &rest[1..]);
                 crate::install_sign_in::telemetry_notice(&rest[1..], io);
             }
             code
         }
         "loop" => crate::loop_install::run(rest, io),
         "designer" => crate::designer::run(rest, io),
+        "designer-hook" => crate::designer_hook::run(io),
         "switches" => crate::agent_block::run(rest, io),
         // Hidden: the harness catalog Pristine mirrors (REN-3043).
         "harnesses" => crate::harness_catalog::run(rest, io),
@@ -275,7 +274,9 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
             let code = impeccable_skills::run(args, io);
             // Install ends with the usage-data question at most: no account, no plan (REN-3177).
             if code == 0 {
+                crate::hook_trust::after_install(rest, io, false);
                 register_browser_host(rest, io);
+                crate::engine_cleanup::consolidate_force(io, rest);
                 crate::install_sign_in::after_install(rest, io);
             }
             code
@@ -283,6 +284,8 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
         "update" => {
             let code = impeccable_skills::run(args, io);
             if code == 0 {
+                crate::hook_trust::after_install(rest, io, false);
+                crate::engine_cleanup::consolidate_force(io, rest);
                 crate::install_sign_in::telemetry_notice(rest, io);
             }
             code
@@ -295,6 +298,12 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
         "context" => {
             if let Some(plan) = impeccable_account::plan_hint::at_boot(io) {
                 io.env.insert(impeccable_account::plan_hint::ENV.into(), plan.into());
+                if let Some(url) = foundations_connect_url(io) {
+                    io.env.insert(
+                        impeccable_context::context_cli::FOUNDATIONS_CONNECT_ENV.into(),
+                        url,
+                    );
+                }
             }
             // `HOW_WE_BUILD:` lines for the choices that change how the skill works, from the
             // cached How we build reply alone (never the network).
@@ -308,6 +317,43 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
                 }
                 if let Some(on) = impeccable_account::switches::boot_choices(io, key.as_deref()) {
                     io.env.insert(impeccable_context::context_cli::HOW_WE_BUILD_ENV.into(), on);
+                }
+            }
+            // Account-served DESIGN.md fallback: only for signed-in users with `design:read`
+            // and only when the resolved target repository has no local DESIGN.md.
+            if impeccable_account::design_file::signed_in_for_read(io) {
+                let cwd = io.cwd.to_string_lossy();
+                let resolved =
+                    impeccable_context::context::resolve_target_context(rest, &cwd, &io.env, true);
+                if resolved.design_path.is_none() {
+                    let target_origin =
+                        impeccable_account::repo::Origin::read(&resolved.repo_root);
+                    if let Some(key) = impeccable_account::design_file::boot_key_at(
+                        io,
+                        &target_origin,
+                        &resolved.repo_root,
+                    ) {
+                        if impeccable_account::design_file::claim_refresh(io, &key) {
+                            impeccable_common::proc::spawn_refresh_args(
+                                io,
+                                &io.cwd,
+                                "design-file-refresh",
+                                &["--key", &key],
+                            );
+                        }
+                        if let Some(path) =
+                            impeccable_account::design_file::boot_cached_path(io, &key)
+                        {
+                            io.env.insert(
+                                impeccable_context::context::ACCOUNT_DESIGN_FILE_ENV.into(),
+                                path.to_string_lossy().into_owned(),
+                            );
+                            io.env.insert(
+                                impeccable_context::context::ACCOUNT_DESIGN_REPO_ROOT_ENV.into(),
+                                resolved.repo_root,
+                            );
+                        }
+                    }
                 }
             }
             impeccable_hook::run_context(rest, io)
@@ -344,7 +390,36 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
         "signals" | "context-signals" => impeccable_context::run_signals(rest, io),
         "doctor" => impeccable_context::run_doctor(rest, io),
         "design-compact" => impeccable_context::run_design_compact(rest, io),
-        "design-lookup" => impeccable_context::run_design_lookup(rest, io),
+        "design-lookup" => {
+            if impeccable_account::design_file::signed_in_for_read(io) {
+                let cwd = io.cwd.to_string_lossy();
+                let resolved =
+                    impeccable_context::context::resolve_target_context(rest, &cwd, &io.env, false);
+                if resolved.design_path.is_none() {
+                    let target_origin =
+                        impeccable_account::repo::Origin::read(&resolved.repo_root);
+                    if let Some(key) = impeccable_account::design_file::boot_key_at(
+                        io,
+                        &target_origin,
+                        &resolved.repo_root,
+                    ) {
+                        if let Some(path) =
+                            impeccable_account::design_file::boot_cached_path(io, &key)
+                        {
+                            io.env.insert(
+                                impeccable_context::context::ACCOUNT_DESIGN_FILE_ENV.into(),
+                                path.to_string_lossy().into_owned(),
+                            );
+                            io.env.insert(
+                                impeccable_context::context::ACCOUNT_DESIGN_REPO_ROOT_ENV.into(),
+                                resolved.repo_root,
+                            );
+                        }
+                    }
+                }
+            }
+            impeccable_context::run_design_lookup(rest, io)
+        }
         "font-fetch" => impeccable_context::run_font_fetch(rest, io),
         "concept-seed" => impeccable_context::run_concept_seed(rest, io),
         "telemetry" => impeccable_context::run_telemetry(rest, io),
@@ -381,7 +456,7 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
                     .map(|f| (f.selector, f.snippet))
                     .collect()
             };
-            match crate::capture_service::RemoteEntryRenderer::from_env(&io.env) {
+            let code = match crate::capture_service::RemoteEntryRenderer::from_env(&io.env) {
                 Ok(Some(renderer)) => impeccable_comp_verbs::build_phase::run_with_renderer(
                     rest,
                     io,
@@ -404,7 +479,13 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
                     io.err(&format!("Native capture service: {e}\n"));
                     1
                 }
+            };
+            if code == 0 && is_build_finish_ship(rest) {
+                if let Some(hint) = foundations_connect_hint(io) {
+                    io.out(&hint);
+                }
             }
+            code
         }
         "hook" => impeccable_hook::run_hook_with_session_lines(io, engines.html, pack.rule_pack, &mut |io, harness| {
             crate::agent_lines::for_session(io, harness);
@@ -412,7 +493,10 @@ fn run_inner(args: &[String], io: &mut Io, pack: InstalledPack) -> i32 {
         "hook-before-edit" => {
             impeccable_hook::run_hook_before_edit_with_pack(rest, io, engines.html, pack.rule_pack)
         }
-        "hooks" | "hook-admin" => impeccable_hook::run_hook_admin(rest, io),
+        "hooks" | "hook-admin" => match rest.split_first() {
+            Some((sub, more)) if sub == "trust" => crate::hook_trust::run_hooks_trust(more, io),
+            _ => impeccable_hook::run_hook_admin(rest, io),
+        },
         // A successful variant accept records the prototyping session (REN-1917), after its result is out.
         v if v.starts_with("live") => impeccable_live::run_with_accepted(v, rest, io, &mut |io, a| {
             let json = rest.iter().any(|a| matches!(a.as_str(), "--json" | "-json"));
@@ -500,18 +584,26 @@ fn detect(
 }
 
 /// A person at a terminal ends a sign-in on one tidy summary of where things stand; anything else ends as before.
-pub(crate) fn sign_in_summary(io: &mut Io) {
+pub(crate) fn sign_in_summary(io: &mut Io, setup: Option<&serde_json::Value>) {
     let Some(steps) = impeccable_common::steps::Steps::new(io) else {
         return;
     };
+    let rows = sign_in_summary_rows(io, setup);
+    steps.summary(io, "You're signed in", &rows);
+}
+
+fn sign_in_summary_rows(io: &Io, setup: Option<&serde_json::Value>) -> Vec<(&'static str, String)> {
     let mut rows = vec![];
     if let Ok(account) = impeccable_account::config::Account::from_env(&io.env) {
-        rows.push(("Account", account.display_name()));
+        rows.push((
+            "Account",
+            impeccable_account::setup_status::account_label(&account, setup),
+        ));
     }
     if let Some(said) = crate::loop_install::last_loop() {
         rows.push(("Loop", said));
     }
-    steps.summary(io, "You're signed in", &rows);
+    rows
 }
 
 /// Lets Chrome start the browser relay (REN-2053): the launcher and each present browser's host manifest. Install
@@ -591,6 +683,7 @@ const KNOWN_VERBS: &[&str] = &[
     "setup",
     "setup-report",
     "design-refresh",
+    "design-file-refresh",
     "critiques",
     "critiques-refresh",
     "critique-frames",
@@ -602,6 +695,7 @@ const KNOWN_VERBS: &[&str] = &[
     "agents",
     "loop",
     "designer",
+    "designer-hook",
     "switches",
     "harnesses",
     "agent-lines",
@@ -842,6 +936,131 @@ mod receipt_tests {
         assert_eq!(fake.hits("/cli/v1/critiques"), before + 2);
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn build_finish_foundations_hint_shows_only_for_pro_without_github_remote() {
+        let root = std::env::temp_dir().join(format!("impeccable-foundations-hint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let plain = root.join("plain");
+        let gh_repo = root.join("gh-repo");
+        let home = root.join("impeccable-home");
+        std::fs::create_dir_all(&plain).unwrap();
+        std::fs::create_dir_all(&gh_repo).unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                std::process::Command::new("git")
+                    .args(args)
+                    .current_dir(&gh_repo)
+                    .status()
+                    .unwrap()
+                    .success(),
+                "{args:?}"
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["remote", "add", "origin", "https://github.com/acme/demo.git"]);
+
+        let base_env = |issuer: Option<&str>| {
+            let mut env = std::collections::HashMap::from([
+                ("IMPECCABLE_HOME".into(), home.to_string_lossy().into_owned()),
+            ]);
+            if let Some(url) = issuer {
+                env.insert("IMPECCABLE_ACCOUNT_URL".into(), url.into());
+            }
+            env
+        };
+
+        // Signed out: never shows Foundations hint.
+        let (io_out, _) = Io::captured("", plain.clone(), base_env(None));
+        assert_eq!(foundations_connect_hint(&io_out), None);
+
+        // Seed a signed-in Pro account with sign-in offered for production and staging.
+        let seed_pro = |env: &std::collections::HashMap<String, String>| {
+            let account = impeccable_account::config::Account::from_env(env).unwrap();
+            let dir = account.dir();
+            impeccable_account::store::private_dir(&dir).unwrap();
+            let future = impeccable_account::session::now() + 3_600;
+            impeccable_account::store::write_private(&dir.join("plan"), format!("pro {future}\n").as_bytes()).unwrap();
+            let state = serde_json::json!({
+                "schema": 1,
+                "issuer": account.issuer,
+                "backend": "file",
+                "generation": 1,
+                "signed_in": true,
+                "token_endpoint": format!("{}/oauth/token", account.issuer),
+                "login": 1,
+            });
+            impeccable_account::store::write_private(&dir.join("state.json"), state.to_string().as_bytes()).unwrap();
+            impeccable_account::store::write_private(&dir.join("sign-in-open"), format!("1 {future}\n").as_bytes()).unwrap();
+        };
+
+        let prod_env = base_env(None);
+        seed_pro(&prod_env);
+        let (io_plain, _) = Io::captured("", plain.clone(), prod_env.clone());
+        let line = foundations_connect_hint(&io_plain).expect("plain folder with Pro gets hint");
+        assert!(line.contains("Foundations") && line.contains("https://app.impeccable.style/app/-/connect"), "{line}");
+
+        // GitHub-connected repo stays silent.
+        let (io_gh, _) = Io::captured("", gh_repo.clone(), prod_env);
+        assert_eq!(foundations_connect_hint(&io_gh), None);
+
+        // Staging account points to the staging connect URL.
+        let staging_env = base_env(Some("https://api.impeccable-staging.style"));
+        seed_pro(&staging_env);
+        let (io_staging, _) = Io::captured("", plain.clone(), staging_env);
+        let staging_line = foundations_connect_hint(&io_staging).expect("staging plain folder gets hint");
+        assert!(staging_line.contains("https://app.impeccable-staging.style/app/-/connect"), "{staging_line}");
+
+        // Only `finish --disposition ship` (non-JSON) triggers the hint.
+        assert!(is_build_finish_ship(&["finish".into(), "--disposition".into(), "ship".into()]));
+        assert!(is_build_finish_ship(&["finish".into(), "--disposition=ship".into()]));
+        assert!(!is_build_finish_ship(&["finish".into(), "--disposition".into(), "fix".into()]));
+        assert!(!is_build_finish_ship(&["status".into()]));
+        assert!(!is_build_finish_ship(&["finish".into(), "--disposition".into(), "ship".into(), "--json".into()]));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sign_in_summary_account_row_shows_signed_in_person_name() {
+        let env = std::collections::HashMap::from([("IMPECCABLE_HOME".into(), "/tmp/impeccable-test".into())]);
+        let (io, _) = Io::captured("", std::path::PathBuf::from("."), env);
+        let setup = serde_json::json!({
+            "version": 1,
+            "person": { "name": "Jane Doe", "login": "janedoe" },
+            "places": []
+        });
+        let rows = sign_in_summary_rows(&io, Some(&setup));
+        assert_eq!(rows[0], ("Account", "Jane Doe (@janedoe)".to_string()));
+        let fallback = sign_in_summary_rows(&io, None);
+        assert_eq!(fallback[0], ("Account", "Impeccable".to_string()));
+    }
+}
+
+fn is_build_finish_ship(rest: &[String]) -> bool {
+    rest.first().map(String::as_str) == Some("finish")
+        && !rest.iter().any(|a| a == "--json")
+        && (rest.windows(2).any(|w| w[0] == "--disposition" && w[1] == "ship")
+            || rest.iter().any(|a| a == "--disposition=ship"))
+}
+
+fn foundations_connect_url(io: &Io) -> Option<String> {
+    impeccable_account::plan_hint::at_boot(io)?;
+    if impeccable_account::repo::github_repository(&io.cwd.to_string_lossy()).is_some() {
+        return None;
+    }
+    let home = impeccable_account::config::Account::from_env(&io.env)
+        .ok()
+        .and_then(|a| a.home_url())
+        .unwrap_or("https://app.impeccable.style/app");
+    Some(format!("{home}/-/connect"))
+}
+
+fn foundations_connect_hint(io: &Io) -> Option<String> {
+    let url = foundations_connect_url(io)?;
+    Some(format!(
+        "Foundations checks your code for the basics every good app needs. To start yours, push this folder to GitHub and connect it at {url}.\n"
+    ))
 }
 
 /// `impeccable --help` lists only free commands (REN-3177): Pro's are explained by `impeccable pro`,
@@ -860,4 +1079,40 @@ fn help_for(open: bool) -> String {
         .filter(|l| l.strip_prefix("  ").and_then(|r| r.split_whitespace().next()) != Some("pro"))
         .map(|l| format!("{l}\n"))
         .collect()
+}
+
+/// Whether `verb` + `rest` may schedule detached background workers
+/// (`setup-report`, `taste-refresh`). Explicitly excludes `agents running`,
+/// which Loop polls every 30 seconds.
+pub(crate) fn schedules_background(verb: &str, rest: &[String]) -> bool {
+    if verb == "agents" && rest.first().map(String::as_str) == Some("running") {
+        return false;
+    }
+    matches!(
+        verb,
+        "context"
+            | "detect"
+            | "doctor"
+            | "whoami"
+            | "agents"
+            | "skills"
+            | "install"
+            | "update"
+            | "check"
+    )
+}
+
+#[cfg(test)]
+mod router_schedule_tests {
+    use super::schedules_background;
+
+    #[test]
+    fn agents_running_never_schedules_background_workers() {
+        assert!(!schedules_background("agents", &["running".into(), "--json".into()]));
+        assert!(!schedules_background("agents", &["running".into()]));
+        assert!(schedules_background("agents", &["list".into()]));
+        assert!(schedules_background("context", &[]));
+        assert!(!schedules_background("loop", &["status".into()]));
+        assert!(!schedules_background("mcp", &[]));
+    }
 }

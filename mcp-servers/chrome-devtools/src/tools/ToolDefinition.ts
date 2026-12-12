@@ -6,6 +6,21 @@
 
 import {categoryToFlagName} from '../config/category-options.js';
 import type {ParsedArguments} from '../config/mcp-options.js';
+import type {DevToolsCommentBridge} from '../devtools/DevToolsCommentBridge.js';
+import type {
+  CssFormatterOptions,
+  ElementCssStyles,
+} from '../formatters/CssFormatter.js';
+import type {
+  ContextFilterOptions,
+  HeapSnapshotFormatOptions,
+} from '../formatters/HeapSnapshotFormatter.js';
+import type {McpWorker} from '../McpWorker.js';
+import type {
+  NetworkOverride,
+  NetworkMockFilter,
+  NetworkMockInput,
+} from '../NetworkOverrideManager.js';
 import type {
   HeapSnapshotAggregateData,
   HeapSnapshotDiff,
@@ -14,20 +29,11 @@ import type {
   HeapEdgesQueryOptions,
   HeapQueryOptions,
 } from '../processors/HeapSnapshotManager.js';
-import type {McpPage} from '../McpPage.js';
-import type {Logpoint, LogpointOptions} from '../utils/logpoint.js';
-import type {DevToolsCommentBridge} from '../devtools/DevToolsCommentBridge.js';
-import type {CssFormatterOptions} from '../formatters/CssFormatter.js';
 import type {
-  NetworkOverride,
-  NetworkMockFilter,
-  NetworkMockInput,
-} from '../NetworkOverrideManager.js';
-import type {
-  ContextFilterOptions,
-  HeapSnapshotFormatOptions,
-} from '../formatters/HeapSnapshotFormatter.js';
-import {zod, type Flags, type RunnerResult} from '../third_party/index.js';
+  CustomTrackQueryOptions,
+  InsightName,
+  TraceResult,
+} from '../processors/PerformanceTrace.js';
 import type {
   Dialog,
   ElementHandle,
@@ -36,7 +42,6 @@ import type {
   InstallPWAOptions,
   LaunchPWAOptions,
   PWAState,
-  ScreenRecorder,
   ScreenRecording,
   UninstallPWAOptions,
   Viewport,
@@ -45,7 +50,7 @@ import type {
   Page,
   WebMCPTool,
 } from '../third_party/browser.js';
-import type {InsightName, TraceResult} from '../processors/PerformanceTrace.js';
+import {zod, type Flags, type RunnerResult} from '../third_party/index.js';
 import type {
   TextSnapshotNode,
   GeolocationOptions,
@@ -55,7 +60,7 @@ import type {
   PrefersContrast,
   PrefersReducedMotion,
 } from '../types.js';
-import type {McpWorker} from '../McpWorker.js';
+import type {Logpoint, LogpointOptions} from '../utils/logpoint.js';
 import type {
   WaitForEventsResult,
   DialogAction,
@@ -345,6 +350,10 @@ export interface Response {
     insightSetId: string,
     insightName: InsightName,
   ): void;
+  attachTraceCustomTrack(
+    trace: TraceResult,
+    options: CustomTrackQueryOptions,
+  ): void;
   setListExtensions(): void;
   attachLighthouseResult(result: LighthouseData): void;
   setListThirdPartyDeveloperTools(): void;
@@ -369,7 +378,7 @@ export type SupportedExtensions =
  * Only add methods used by tools/*.
  */
 export interface ScreenRecorderData {
-  recorder: ScreenRecorder | ScreenRecording;
+  recorder: ScreenRecording;
   filePath: string;
 }
 
@@ -411,7 +420,7 @@ export type Context = Readonly<{
   triggerExtensionAction(id: string): Promise<void>;
   listExtensions(): Promise<Map<string, Extension>>;
   getExtension(id: string): Promise<Extension | undefined>;
-  getSelectedMcpPage(): McpPage;
+  getSelectedMcpPage(): ContextPage;
   getWorkers(): McpWorker[];
   getWorkerById(id: string): McpWorker | undefined;
 }>;
@@ -491,14 +500,6 @@ export type BrowserlessContext = Readonly<{
   ): Promise<DevTools.HeapSnapshotModel.HeapSnapshotModel.ItemsRange>;
 }>;
 
-export type MatchedStyles = DevTools.CSSMatchedStyles.CSSMatchedStyles;
-export type ComputedStyles = ReadonlyMap<string, string>;
-
-export interface ElementCssStyles {
-  matchedStyles: MatchedStyles;
-  computedStyles?: ComputedStyles | null;
-}
-
 export type WebAuthnProtocol = 'ctap2' | 'u2f';
 export type WebAuthnTransport = 'internal' | 'usb' | 'nfc' | 'ble' | 'hybrid';
 
@@ -577,6 +578,7 @@ export type ContextPage = Readonly<{
     toolName: string,
     params: Record<string, unknown>,
     response: Response,
+    options?: {signal?: AbortSignal},
   ): Promise<void>;
   getDevToolsData(): Promise<DevToolsData>;
   restoreEmulation(): Promise<void>;
@@ -727,32 +729,6 @@ export const pageIdSchema: {
   pageId: zod.number().describe('Targets a specific page by ID.'),
 };
 
-export function zodTransform<Input, Output>(
-  transform: (arg: Input) => Output,
-): (arg: Input, ctx: zod.RefinementCtx) => Output {
-  return (arg: Input, ctx: zod.RefinementCtx): Output => {
-    try {
-      return transform(arg);
-    } catch (error) {
-      if (error instanceof zod.ZodError) {
-        for (const issue of error.issues) {
-          ctx.addIssue({
-            code: 'custom',
-            message: issue.message,
-            path: issue.path,
-          });
-        }
-      } else {
-        ctx.addIssue({
-          code: 'custom',
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
-      return zod.NEVER;
-    }
-  };
-}
-
 export const timeoutSchema: {
   timeout: zod.ZodOptional<zod.ZodType<number | undefined>>;
 } = {
@@ -778,7 +754,7 @@ const decimalStringSchema = zod
   .regex(/^[+-]?\d+(\.\d+)?$/, 'Expected a number')
   .pipe(zod.coerce.number());
 
-/* eslint-disable @local/enforce-zod-schema */
+/* eslint-disable @devtools/enforce-zod-schema */
 const geolocationSchema = zod.object({
   latitude: decimalStringSchema.pipe(zod.number().min(-90).max(90)),
   longitude: decimalStringSchema.pipe(zod.number().min(-180).max(180)),
@@ -803,7 +779,7 @@ const viewportSchema = zod.object({
   isLandscape: zod.boolean().optional(),
   hasTouch: zod.boolean().optional(),
 });
-/* eslint-enable @local/enforce-zod-schema */
+/* eslint-enable @devtools/enforce-zod-schema */
 
 export function viewportTransform(arg: string | undefined):
   | {

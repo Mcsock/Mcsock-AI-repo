@@ -6,7 +6,6 @@
 
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
-
 import sinon from 'sinon';
 
 import {UncaughtError} from '../src/collectors/PageCollector.js';
@@ -14,15 +13,16 @@ import type {ReadonlyServerConfig} from '../src/config/ServerConfig.js';
 import type {TargetUniverse} from '../src/devtools/DevtoolsUtils.js';
 import {LogpointManager} from '../src/LogpointManager.js';
 import {McpPage, replaceHtmlElementsWithUids} from '../src/McpPage.js';
-import type {JSONSchema7Definition} from '../src/third_party/index.js';
+import {TextSnapshot} from '../src/TextSnapshot.js';
 import {
+  CdpScreenRecording,
   DevTools,
   Frame,
   Locator,
-  ScreenRecorder,
 } from '../src/third_party/browser.js';
-import {TextSnapshot} from '../src/TextSnapshot.js';
+import type {JSONSchema7Definition} from '../src/third_party/index.js';
 import type {TextSnapshotNode} from '../src/types.js';
+
 import {
   createMockCDPSession,
   createMockDialog,
@@ -559,7 +559,7 @@ describe('McpPage', () => {
         config: createMockServerConfig(),
         locatorClass: Locator,
       });
-      const recorder = sinon.createStubInstance(ScreenRecorder);
+      const recorder = sinon.createStubInstance(CdpScreenRecording);
       recorder.stop.resolves();
       mcpPage.setScreenRecorder({recorder, filePath: '/tmp/video.mp4'});
 
@@ -1395,7 +1395,10 @@ describe('McpPage', () => {
 
         await page.evaluate(() => {
           setTimeout(() => {
-            document.getElementById('saved')!.style.display = 'block';
+            const el = document.getElementById('saved');
+            if (el) {
+              el.style.display = 'block';
+            }
           }, 250);
         });
         const element = await mcpPage.waitForTextOnPage(
@@ -2300,14 +2303,20 @@ describe('McpPage', () => {
       });
       pptrPage.webmcp.tools.returns([mockTool]);
       const response = createMockMcpResponse();
+      const controller = new AbortController();
 
       await mcpPage.executeThirdPartyDeveloperTool(
         'webmcp_tool',
         {x: 21},
         response,
+        {signal: controller.signal},
       );
 
-      sinon.assert.calledOnceWithExactly(mockTool.execute, {x: 21});
+      sinon.assert.calledOnceWithExactly(
+        mockTool.execute,
+        {x: 21},
+        {signal: controller.signal},
+      );
       sinon.assert.calledOnceWithExactly(
         response.appendResponseLine,
         JSON.stringify({result: 42}, null, 2),
@@ -2335,7 +2344,11 @@ describe('McpPage', () => {
         response,
       );
 
-      sinon.assert.calledOnceWithExactly(mockTool.execute, {});
+      sinon.assert.calledOnceWithExactly(
+        mockTool.execute,
+        {},
+        {signal: undefined},
+      );
       sinon.assert.calledOnceWithExactly(
         response.appendResponseLine,
         'Tool returned no result.',

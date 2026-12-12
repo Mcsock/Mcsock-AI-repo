@@ -324,9 +324,10 @@ import {
 } from "../viewport";
 import { ElementCanvasButtons } from "../components/ElementCanvasButtons";
 import { LaserTrails } from "../laserTrails";
+import { RemoteCursors } from "../remoteCursors";
 import { withBatchedUpdates, withBatchedUpdatesThrottled } from "../reactUtils";
 import { isOverScrollBars } from "../scene/scrollbars";
-import { LassoTrail } from "../lasso";
+import { CollabLassoTrails, LassoTrail } from "../lasso";
 import { EraserTrail } from "../eraser";
 import { getShortcutKey } from "../shortcut";
 
@@ -432,6 +433,8 @@ import type {
   SidebarTabName,
   KeyboardModifiersObject,
   CollaboratorPointer,
+  CollaboratorPointerUpdate,
+  SocketId,
   ToolType,
   OnUserFollowedPayload,
   UnsubscribeCallback,
@@ -633,8 +636,24 @@ class App extends React.Component<AppProps, AppState> {
 
   drawShape = new AppDrawShape(this);
   laserTrails = new LaserTrails(this);
+  collabLassoTrails = new CollabLassoTrails(this);
+  remoteCursors = new RemoteCursors((socketId, points) => {
+    this.laserTrails.addCollabPoints(socketId, points);
+    this.collabLassoTrails.addCollabPoints(socketId, points);
+  });
   eraserTrail = new EraserTrail(this);
   lassoTrail = new LassoTrail(this);
+  /**
+   * Where the box selection being dragged started: collaborators draw it from
+   * there to the pointer.
+   */
+  private selectionBoxOrigin: { x: number; y: number } | null = null;
+  /** what `savePointer` was last given: to tell it again once it says more */
+  private lastSavedPointer: {
+    x: number;
+    y: number;
+    button: "up" | "down";
+  } | null = null;
   cursorHints = new CursorHints(this);
 
   onChangeEmitter = new Emitter<
@@ -724,6 +743,7 @@ class App extends React.Component<AppProps, AppState> {
       setActiveTool: this.setActiveTool,
       setCursor: this.cursor.set,
       resetCursor: this.cursor.reset,
+      updateCollaboratorPointer: this.updateCollaboratorPointer,
       getEditorInterface: () => this.editorInterface,
       updateFrameRendering: this.updateFrameRendering,
       toggleSidebar: this.toggleSidebar,
@@ -2423,6 +2443,7 @@ class App extends React.Component<AppProps, AppState> {
                             trails={[
                               this.laserTrails,
                               this.lassoTrail,
+                              this.collabLassoTrails,
                               this.eraserTrail,
                               this.drawShape.trail,
                             ]}
@@ -3883,6 +3904,7 @@ class App extends React.Component<AppProps, AppState> {
     this.removeEventListeners();
     this.library.destroy();
     this.laserTrails.stop();
+    this.remoteCursors.destroy();
     this.drawShape.stop();
     this.toolDrag.cancel();
     this.eraserTrail.stop();
@@ -4885,7 +4907,12 @@ class App extends React.Component<AppProps, AppState> {
        */
       captureUpdate?: SceneData["captureUpdate"];
     }) => {
-      const { elements, appState, collaborators, captureUpdate } = sceneData;
+      const { elements, appState, captureUpdate } = sceneData;
+      // collaborators are part of the app state, and some hosts pass them
+      // as such
+      const collaborators =
+        sceneData.collaborators ??
+        (appState as Partial<AppState> | null | undefined)?.collaborators;
 
       if (captureUpdate) {
         const nextElements = elements ? elements : undefined;
@@ -4917,11 +4944,26 @@ class App extends React.Component<AppProps, AppState> {
       );
 
       if (collaborators) {
-        this.laserTrails.updateCollabTrails(collaborators);
+        this.remoteCursors.syncCollaborators(collaborators);
+        this.laserTrails.syncCollaborators(collaborators);
+        this.collabLassoTrails.syncCollaborators(collaborators);
         this.setState({ collaborators });
       }
     },
   );
+
+  /**
+   * see {@link ExcalidrawImperativeAPI.updateCollaboratorPointer} for details
+   */
+  public updateCollaboratorPointer = (
+    socketId: SocketId,
+    update: CollaboratorPointerUpdate,
+  ) => {
+    if (this.unmounted) {
+      return;
+    }
+    this.remoteCursors.update(socketId, update);
+  };
 
   /**
    * see {@link ExcalidrawImperativeAPI.setElementRenderOverrides} for details
@@ -5939,20 +5981,31 @@ class App extends React.Component<AppProps, AppState> {
       }
       const elementWithHighestZIndex =
         allHitElements[allHitElements.length - 1];
+      const elementsMap = this.scene.getNonDeletedElementsMap();
+      const point = pointFrom<GlobalPoint>(x, y);
+      // when overlapping, we would like to be more precise
+      // this also avoids the need to update past tests
+      const threshold =
+        this.getElementHitThreshold(elementWithHighestZIndex) / 2;
 
       // If we're hitting element with highest z-index only on its bounding box
       // while also hitting other element figure, the latter should be considered.
-      return hitElementItself({
-        point: pointFrom(x, y),
-        element: elementWithHighestZIndex,
-        // when overlapping, we would like to be more precise
-        // this also avoids the need to update past tests
-        threshold: this.getElementHitThreshold(elementWithHighestZIndex) / 2,
-        elementsMap: this.scene.getNonDeletedElementsMap(),
-        frameNameBound: isFrameLikeElement(elementWithHighestZIndex)
-          ? this.frameNameBoundsCache.get(elementWithHighestZIndex)
-          : null,
-      })
+      // Bound text (e.g. an arrow label) counts as hitting the element itself.
+      return hitElementBoundText(
+        point,
+        elementWithHighestZIndex,
+        elementsMap,
+        threshold,
+      ) ||
+        hitElementItself({
+          point,
+          element: elementWithHighestZIndex,
+          threshold,
+          elementsMap,
+          frameNameBound: isFrameLikeElement(elementWithHighestZIndex)
+            ? this.frameNameBoundsCache.get(elementWithHighestZIndex)
+            : null,
+        })
         ? elementWithHighestZIndex
         : allHitElements[allHitElements.length - 2];
     }
@@ -6086,6 +6139,7 @@ class App extends React.Component<AppProps, AppState> {
       pointFrom(x, y),
       element,
       this.scene.getNonDeletedElementsMap(),
+      this.getElementHitThreshold(element),
     );
     if (hitBoundTextOfElement) {
       return true;
@@ -9229,9 +9283,21 @@ class App extends React.Component<AppProps, AppState> {
             { type: "lasso", fromSelection: true },
             { keepSelection: event.shiftKey },
           );
-          this.lassoTrail.startPath(
-            pointerDownState.origin.x,
-            pointerDownState.origin.y,
+          // the box goes: collaborators are told of the lasso alone
+          this.selectionBoxOrigin = null;
+          // a lasso started as the button went down (Ctrl+Alt on an element)
+          // goes on from there
+          if (!this.lassoTrail.hasCurrentTrail) {
+            this.lassoTrail.startPath(
+              pointerDownState.origin.x,
+              pointerDownState.origin.y,
+              event.shiftKey,
+            );
+          }
+          // reaching the pointer now, as collaborators draw it
+          this.lassoTrail.addPointToPath(
+            pointerCoords.x,
+            pointerCoords.y,
             event.shiftKey,
           );
           this.setAppState({
@@ -9248,6 +9314,8 @@ class App extends React.Component<AppProps, AppState> {
           pointerDownState.lastCoords.y = pointerCoords.y;
           this.maybeDragNewGenericElement(pointerDownState, event);
           this.lassoTrail.endPath();
+          // the lasso went after the move told it: collaborators drop it now
+          this.rebroadcastPointer();
         } else {
           this.lassoTrail.addPointToPath(
             pointerCoords.x,
@@ -10596,14 +10664,7 @@ class App extends React.Component<AppProps, AppState> {
         files,
       );
 
-      if (updatedFiles.size) {
-        for (const element of uncachedImageElements) {
-          if (updatedFiles.has(element.fileId)) {
-            ShapeCache.delete(element);
-          }
-        }
-      }
-
+      // the renderer draws the placeholders of these again with their image
       if (updatedFiles.size) {
         this.scene.triggerUpdate();
       }
@@ -10982,6 +11043,15 @@ class App extends React.Component<AppProps, AppState> {
         renderEnvironment: this.renderEnvironment,
         informMutation: false,
       });
+      if (
+        this.selectionBoxOrigin !== pointerDownState.origin &&
+        (selectionElement.width || selectionElement.height)
+      ) {
+        // the box shows from now on: collaborators are told at once, not
+        // with the next move
+        this.selectionBoxOrigin = pointerDownState.origin;
+        this.rebroadcastPointer();
+      }
       return;
     }
 
@@ -11096,9 +11166,11 @@ class App extends React.Component<AppProps, AppState> {
     ) {
       return;
     }
-    if (!x || !y) {
+    // 0 is a coordinate too: the pointer let go on the viewport's edge
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
       return;
     }
+    this.lastSavedPointer = { x, y, button };
     const { x: sceneX, y: sceneY } = viewportCoordsToSceneCoords(
       { clientX: x, clientY: y },
       this.state,
@@ -11114,11 +11186,38 @@ class App extends React.Component<AppProps, AppState> {
       tool: this.state.activeTool.type === "laser" ? "laser" : "pointer",
     };
 
+    const lassoOrigin = this.lassoTrail.origin;
+    if (button === "down" && this.lassoTrail.hasCurrentTrail && lassoOrigin) {
+      pointer.lassoOrigin = { ...lassoOrigin };
+    }
+
+    const box = this.state.selectionElement;
+    if (
+      button === "down" &&
+      box &&
+      (box.width || box.height) &&
+      this.selectionBoxOrigin
+    ) {
+      pointer.selectionBoxOrigin = { ...this.selectionBoxOrigin };
+    }
+
     this.props.onPointerUpdate?.({
       pointer,
       button,
       pointersMap: gesture.pointers,
     });
+  };
+
+  /**
+   * Tells the pointer again, as last saved: a selection it draws started
+   * after the move saved it (the pointer is saved first), and collaborators
+   * would otherwise wait for the next move to see it.
+   */
+  public rebroadcastPointer = () => {
+    if (this.lastSavedPointer) {
+      const { x, y, button } = this.lastSavedPointer;
+      this.savePointer(x, y, button);
+    }
   };
 
   public resetShouldCacheIgnoreZoomDebounced = debounce(() => {

@@ -5,12 +5,12 @@
  */
 
 import {zod, ajv, type JSONSchema7} from '../third_party/index.js';
+import {zodTransform} from '../utils/zod.js';
 
 import {ToolCategory} from './categories.js';
 import {
   definePageTool,
   jsonObjectTransform,
-  zodTransform,
   type PageToolFactory,
 } from './ToolDefinition.js';
 
@@ -121,6 +121,7 @@ export const executeThirdPartyDeveloperTool: PageToolFactory = definePageTool(
         toolName,
         params,
         response,
+        {signal: request.signal},
       );
     },
   }),

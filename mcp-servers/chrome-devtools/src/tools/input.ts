@@ -4,18 +4,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {loadBrowser, zod} from '../third_party/index.js';
 import type {ElementHandle, KeyInput} from '../third_party/browser.js';
+import {loadBrowser, zod} from '../third_party/index.js';
 import type {TextSnapshotNode} from '../types.js';
 import {parseKey, throwIfInvalidKey} from '../utils/keyboard.js';
 import {logger} from '../utils/logger.js';
 import {raceWithSignal} from '../utils/raceWithSignal.js';
 import type {WaitForEventsResult} from '../utils/WaitForHelper.js';
+import {zodTransform} from '../utils/zod.js';
 
 import {ToolCategory} from './categories.js';
 import {
   definePageTool,
-  zodTransform,
   type ContextPage,
   type PageToolFactory,
 } from './ToolDefinition.js';
@@ -532,7 +532,7 @@ export const fillForm: PageToolFactory = definePageTool(() => ({
   schema: {
     elements: zod
       .array(
-        /* eslint-disable @local/enforce-zod-schema */
+        /* eslint-disable @devtools/enforce-zod-schema */
         zod
           .object({
             uid: zod.string().describe('The uid of the element to fill out'),
@@ -543,7 +543,7 @@ export const fillForm: PageToolFactory = definePageTool(() => ({
               ),
           })
           .describe('An element to fill out'),
-        /* eslint-enable @local/enforce-zod-schema */
+        /* eslint-enable @devtools/enforce-zod-schema */
       )
       .describe('Elements from snapshot to fill out.'),
     includeSnapshot: includeSnapshotSchema,
