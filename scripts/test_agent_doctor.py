@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import time
@@ -258,7 +259,27 @@ class DoctorTests(unittest.TestCase):
         self.assertIn('NEED_LOGIN', detail)
         self.assertIn('original fixture unavailable', detail)
 
+    @unittest.skipUnless(shutil.which('node'), 'Node.js is required for the OpenCLI adapter tests')
+    def test_reddit_search_cards(self):
+        subprocess.run(['node', str(Path(__file__).with_name('test_reddit_search.mjs'))],
+                       check=True, timeout=20)
+
+    def test_reddit_override_protects_existing_edits(self):
+        key = 'personal-config/opencli/clis/reddit/search.js'
+        dst = '.opencli/clis/reddit/search.js'
+        self.assertNotIn(key, dict(doctor.sources(self.home)))
+        target = self.home / dst
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b'personal customization')
+        pairs = dict(doctor.sources(self.home))
+        self.assertEqual(pairs[key], [dst])
+        _, conflicts = doctor.plan(self.home, [(key, pairs[key])])
+        self.assertEqual(conflicts, [dst])
+        self.assertEqual(target.read_bytes(), b'personal customization')
+
     def test_wrapper_isolated_home(self):
+        (self.home / '.opencli').mkdir()
+        adapter = self.home / '.opencli/clis/reddit/search.js'
         wrapper = Path(__file__).with_name('agent-doctor.ps1')
         for mode in ('DryRun', 'Sync', 'Check', 'Rollback'):
             if mode == 'DryRun':
@@ -267,6 +288,9 @@ class DoctorTests(unittest.TestCase):
                                   '-HomeDir', str(self.home)], capture_output=True, timeout=90)
             self.assertEqual(run.returncode, 0, run.stdout[-600:] + run.stderr[-600:])
             self.assertEqual(self.file.exists(), mode in ('Sync', 'Check'))
+            self.assertEqual(adapter.exists(), mode in ('Sync', 'Check'))
+            if adapter.exists():
+                self.assertEqual(adapter.read_bytes(), (doctor.ROOT / 'personal-config/opencli/clis/reddit/search.js').read_bytes())
 
 
 if __name__ == '__main__':

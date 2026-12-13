@@ -17,7 +17,8 @@ RULES = {
     'personal-config/codex/AGENTS.md': '.codex/AGENTS.md',
     'personal-config/claude/CLAUDE.md': '.claude/CLAUDE.md',
     **{'personal-config/antigravity/rules/' + name: '.gemini/config/rules/' + name
-       for name in ('icm-workspace-routing.md', 'pre-code-research-and-intake.md', 'coding-and-context.md')}
+       for name in ('icm-workspace-routing.md', 'pre-code-research-and-intake.md', 'coding-and-context.md')},
+    'personal-config/opencli/clis/reddit/search.js': '.opencli/clis/reddit/search.js'
 }
 ORDER = 'ICM when applicable -> Global Rules -> Task Router -> Verification'
 CLI = 'uv.exe uvx.exe uvw.exe auto-ontology-mcp.exe rea.cmd adb.cmd apktool.cmd rizin.cmd objdump.cmd graphify.cmd um.exe specify.exe skillspector.exe agent-reach.exe cli-hub.exe'.split()

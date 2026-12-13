@@ -150,6 +150,10 @@
     }
   },
   "previousPackages": {
+    "personal-config/opencli/clis/reddit/search.js": {
+      "package": "OpenCLI 2.1.0 local Reddit search override (2026-12-13)",
+      "sha256": "b3cfd9eea0bab8e7ff6771ae6ea3c656ba2f9525b16fd2263e2c9491eb8ea6a7"
+    },
     "tools/graphify/skills/graphify/SKILL.md": {
       "package": "graphifyy 0.9.118",
       "sha256": "bbddbc077b4374a2d6b5181e0d9d0e7cac576df46dff328d7934a1c2f077bc4d"

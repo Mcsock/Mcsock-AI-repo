@@ -23,6 +23,12 @@ Use `./scripts/agent-doctor.ps1 -Probe` from the installed Windows profile. It r
 - Compare installed versions before updating. Keep newer local versions when intentional. Run the target version on fixtures first, then repeat the probe after installing. The doctor does not install upgrades.
 - For template recovery, use a disposable profile first. `./scripts/sync-personal-config.ps1 -Mode Apply -IncludeTemplates -HomeDir <test-folder>` expands Windows path separators according to the template and preserves existing config files by writing adjacent `.from-repo` files. Apply still replaces rule files, so use a fresh folder.
 
+## Reddit search
+
+Agent Doctor syncs the [Reddit search adapter](../personal-config/opencli/clis/reddit/search.js) to `~/.opencli/clis/reddit/search.js` when `~/.opencli` exists. Initialize OpenCLI before running `-DryRun` and `-Sync`. Only the search command is overridden. The adapter reads visible result cards in order and stops on access restrictions. A result may contain just a preview. Use `agent-reach reddit read <post-id> --backend opencli` for the full post.
+
+Tested with OpenCLI 2.1.0 and Agent Reach 1.6.2. Run `node scripts/test_reddit_search.mjs` for the offline checks, also included in `-Benchmark` when Node.js is available. With Reddit enabled, run `agent-reach check reddit` to verify search and subreddit listings after updates. Recheck the override when upgrading OpenCLI because it takes precedence over the packaged search command. Login data stays outside the repo.
+
 ## Routine update
 
 1. Review the checkout and [registry](../personal-config/skills.json). After pulling, run the check. The [upstream importer](../scripts/sync-upstream.ps1) also runs it after a successful update. Review added, removed and renamed files before committing. The inventory uses tracked paths and reads their working tree contents.

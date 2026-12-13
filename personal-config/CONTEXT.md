@@ -33,6 +33,7 @@ Do NOT load: vendored `skills/*`, `design/*`, or `tools/*` source trees while sy
 | [antigravity/mcp_config.template.json](antigravity/mcp_config.template.json) | Sanitized Antigravity MCP servers | `~/.gemini/config/mcp_config.json` |
 | [antigravity/plugins-and-settings.template.json](antigravity/plugins-and-settings.template.json) | Installed plugins + portable preferences | `~/.gemini/config/config.json` |
 | [codex/config.template.toml](codex/config.template.toml) | Sanitized Codex runtime config (`400000` compact, `high` reasoning, `ponytail`) | `~/.codex/config.toml` |
+| [opencli/clis/reddit/search.js](opencli/clis/reddit/search.js) | Reddit search adapter managed by Agent Doctor | `~/.opencli/clis/reddit/search.js` |
 | [tooling-inventory.md](tooling-inventory.md) | Machine CLI wrappers, MCP wiring & cross-agent parity | Summary only (`<USERPROFILE>`) |
 | [optimize-agent-budget.ps1](../scripts/optimize-agent-budget.ps1) | Global token-budget & on-demand pack organizer | Antigravity, Codex & `~/.agents/skills` |
 
