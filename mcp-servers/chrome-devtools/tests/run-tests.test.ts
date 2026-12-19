@@ -1,8 +1,6 @@
-/**
- * @license
- * Copyright 2026 Google LLC
- * SPDX-License-Identifier: Apache-2.0
- */
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import assert from 'node:assert';
 import {spawn} from 'node:child_process';
@@ -22,6 +20,7 @@ import {
   parseShardConfig,
   parseTestIdToken,
   reconcileExitCode,
+  resolveDefaultChromePath,
   resolveTestSelection,
 } from './run-tests.js';
 import {createTempDir} from './utils.js';
@@ -45,7 +44,76 @@ function compilePattern(pattern: string): RegExp {
   return match ? new RegExp(match[1], match[2]) : new RegExp(pattern);
 }
 
+function createEmptyFiles(root: string, files: string[][]): string[] {
+  return files.map(parts => {
+    const file = path.join(root, ...parts);
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.writeFileSync(file, '');
+    return file;
+  });
+}
+
 describe('run-tests', () => {
+  describe('resolveDefaultChromePath', () => {
+    // A test that runs on Swarming only gets the files that the GN target
+    // lists as runtime dependencies. These do not include the sources.
+    it('finds Chrome for Testing in a checkout without the sources', () => {
+      using dir = createTempDir('run-tests-chrome-');
+      const macApp = [
+        'Google Chrome for Testing.app',
+        'Contents',
+        'MacOS',
+        'Google Chrome for Testing',
+      ];
+      const browsers = createEmptyFiles(
+        path.join(dir.path, 'third_party', 'chrome'),
+        [
+          ['chrome-linux', 'chrome-linux64', 'chrome'],
+          ['chrome-mac-arm64', 'chrome-mac-arm64', ...macApp],
+          ['chrome-mac-x64', 'chrome-mac-x64', ...macApp],
+          ['chrome-win', 'chrome-win64', 'chrome.exe'],
+        ],
+      );
+
+      const chromePath = resolveDefaultChromePath(
+        dir.path,
+        path.join(dir.path, 'out', 'Default'),
+      );
+
+      assert.ok(chromePath);
+      assert.ok(browsers.includes(chromePath));
+    });
+
+    it('finds the browser that a Chromium build puts in the build directory', () => {
+      using dir = createTempDir('run-tests-chrome-');
+      const buildDir = path.join(dir.path, 'out', 'Default');
+      const browsers = createEmptyFiles(buildDir, [
+        ['chrome'],
+        ['Chromium.app', 'Contents', 'MacOS', 'Chromium'],
+        ['chrome.exe'],
+      ]);
+
+      const chromePath = resolveDefaultChromePath(
+        path.join(dir.path, 'third_party', 'devtools-frontend', 'src'),
+        buildDir,
+      );
+
+      assert.ok(chromePath);
+      assert.ok(browsers.includes(chromePath));
+    });
+
+    it('returns undefined when there is no browser', () => {
+      using dir = createTempDir('run-tests-chrome-');
+
+      assert.strictEqual(
+        resolveDefaultChromePath(
+          dir.path,
+          path.join(dir.path, 'out', 'Default'),
+        ),
+        undefined,
+      );
+    });
+  });
   describe('loadTestManifest', () => {
     it('parses, normalizes, and deduplicates tests.txt entries', () => {
       using dir = createTempDir('run-tests-manifest-');
@@ -255,6 +323,33 @@ describe('run-tests', () => {
       );
       assert.strictEqual(specialPattern.test('handles (a+b) [1]'), true);
       assert.strictEqual(specialPattern.test('handles aaab 1'), false);
+    });
+
+    it('unescapes shell metacharacter tokens back to literal characters', () => {
+      const arrowPattern = compilePattern(
+        caseNameToPattern('suite:resolves_let_-_gt__var'),
+      );
+      assert.strictEqual(arrowPattern.test('resolves let -> var'), true);
+      assert.strictEqual(arrowPattern.test('resolves let -_gt_ var'), true);
+      assert.strictEqual(arrowPattern.test('resolves let - var'), false);
+
+      const tagPattern = compilePattern(
+        caseNameToPattern('suite:inline__lt_script_gt__tags'),
+      );
+      assert.strictEqual(tagPattern.test('inline <script> tags'), true);
+      assert.strictEqual(tagPattern.test('inline script tags'), false);
+
+      const allMetaPattern = compilePattern(
+        caseNameToPattern(
+          'suite:handles_a__amp__b__pipe__c__caret__d__pct___dblquote_e_dblquote_',
+        ),
+      );
+      assert.strictEqual(
+        allMetaPattern.test('handles a & b | c ^ d % "e"'),
+        true,
+      );
+      assert.strictEqual(allMetaPattern.test('handles a & b'), false);
+      assert.strictEqual(allMetaPattern.test('c'), false);
     });
   });
 
@@ -540,6 +635,80 @@ describe('run-tests', () => {
       const badRetries = await runRunner(['--retries=-1']);
       assert.notStrictEqual(badRetries.exitCode, 0);
       assert.ok(badRetries.stderr.includes("Invalid --retries value '-1'"));
+    });
+
+    it('runs multiple iterations with --isolated-script-test-repeat', async () => {
+      const {exitCode, stdout, stderr} = await runRunner([
+        '--isolated-script-test-repeat=2',
+        '--isolated-script-test-filter=tests/utils/bytes.test.ts:parseByteSize:should parse bytes units',
+      ]);
+
+      assert.strictEqual(exitCode, 0, stderr);
+      assert.ok(stdout.includes('Repeat 1/2...'), stdout);
+      assert.ok(stdout.includes('Repeat 2/2...'), stdout);
+    });
+
+    it('runs a failed test again with --isolated-script-test-launcher-retry-limit', async () => {
+      const failingTest =
+        'tests/run-tests.test.ts:run-tests:expected-failure-fixture:fails when requested';
+      const {exitCode, stdout, stderr} = await runRunner(
+        [
+          '--isolated-script-test-launcher-retry-limit=1',
+          `--isolated-script-test-filter=${failingTest}`,
+        ],
+        {FOR_AGENTS_RUN_TESTS_FORCE_FAIL: '1'},
+      );
+
+      assert.strictEqual(exitCode, 1, `${stdout}\n${stderr}`);
+      assert.ok(stdout.includes('Run attempt 2...'), stdout);
+      assert.strictEqual(stdout.includes('Run attempt 3...'), false, stdout);
+    });
+
+    it('uses the option that comes last when both names of an option are given', async () => {
+      const failingTest =
+        'tests/run-tests.test.ts:run-tests:expected-failure-fixture:fails when requested';
+      const env = {FOR_AGENTS_RUN_TESTS_FORCE_FAIL: '1'};
+
+      const chromiumNameLast = await runRunner(
+        [
+          '--retries=0',
+          '--isolated-script-test-launcher-retry-limit=1',
+          `--isolated-script-test-filter=${failingTest}`,
+        ],
+        env,
+      );
+      assert.ok(
+        chromiumNameLast.stdout.includes('Run attempt 2...'),
+        chromiumNameLast.stdout,
+      );
+
+      const chromiumNameFirst = await runRunner(
+        [
+          '--isolated-script-test-launcher-retry-limit=1',
+          '--retries=0',
+          `--isolated-script-test-filter=${failingTest}`,
+        ],
+        env,
+      );
+      assert.strictEqual(
+        chromiumNameFirst.stdout.includes('Run attempt 2...'),
+        false,
+        chromiumNameFirst.stdout,
+      );
+    });
+
+    it('names --isolated-script-test-launcher-retry-limit in the error for an invalid value', async () => {
+      const {exitCode, stderr} = await runRunner([
+        '--isolated-script-test-launcher-retry-limit=abc',
+      ]);
+
+      assert.notStrictEqual(exitCode, 0);
+      assert.ok(
+        stderr.includes(
+          "Invalid --isolated-script-test-launcher-retry-limit value 'abc'",
+        ),
+        stderr,
+      );
     });
 
     it('skips tests listed in --expectations-file', async () => {

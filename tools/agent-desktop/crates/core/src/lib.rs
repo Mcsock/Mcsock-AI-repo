@@ -60,7 +60,7 @@ pub use context::{CommandContext, WaitSelector};
 pub use cursor_overlay::{
     CURSOR_ARRIVAL_TIMEOUT_MS, CURSOR_HIGHLIGHT_HOLD_MS, CURSOR_IDLE_REST_MS,
     CURSOR_LABEL_REVEAL_MS, CURSOR_MOTION_BUDGET_MS, CURSOR_OVERLAY_GREETING, CURSOR_REST_FADE_MS,
-    CURSOR_SAME_POINT, CursorImage, CursorImages, CursorMotion, CursorMotionProfile,
+    CURSOR_SAME_POINT, CursorArrival, CursorImage, CursorImages, CursorMotion, CursorMotionProfile,
     CursorOverlayConfig, CursorOverlayControl, CursorOverlayInstruction, CursorOverlayStyle,
     CursorPhase, CursorPose, LABEL_FONT_POINTS, LABEL_PILL_HEIGHT, LABEL_PILL_MAX_WIDTH,
     LABEL_PILL_PADDING, LABEL_SHADOW_BLUR, LABEL_SHADOW_OFFSET, LABEL_SHADOW_OPACITY, LabelPill,
@@ -103,13 +103,10 @@ pub use locator::state_predicate::StatePredicate;
 pub use locator::{
     LocatorQuery, accessibility_node_matches, node_context, node_matches, role_matches,
 };
-pub use notifications::dismiss_all_notifications_request::DismissAllNotificationsRequest;
-pub use notifications::dismiss_notification_request::DismissNotificationRequest;
-pub use notifications::notification_action_request::NotificationActionRequest;
-pub use notifications::notification_filter::NotificationFilter;
-pub use notifications::notification_identity::NotificationIdentity;
-pub use notifications::notification_identity_check::verify_notification_identity;
-pub use notifications::notification_info::NotificationInfo;
+pub use notifications::{
+    DismissAllNotificationsRequest, DismissNotificationRequest, NotificationActionRequest,
+    NotificationFilter, NotificationIdentity, NotificationInfo, verify_notification_identity,
+};
 pub use refs::RefMap;
 pub use refs::identity_proof::IdentityProof;
 pub use refs::ref_capabilities::RefCapabilities;
@@ -166,7 +163,7 @@ pub use system::launch_guidance::LaunchGuidance;
 pub use system::launch_refusal::already_running as launch_already_running;
 pub use system::operation_report::OperationReport;
 pub use system::operation_target::OperationTarget;
-pub use system::permission_report::{PermissionReport, SessionAvailability};
+pub use system::permission_report::{PermissionReport, PermissionScope, SessionAvailability};
 pub use system::permission_state::PermissionState;
 pub use system::process_id::ProcessId;
 pub use system::process_identity::ProcessIdentity;

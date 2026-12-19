@@ -16,9 +16,11 @@ pub mod cli;
 pub mod config;
 pub mod design_system;
 pub mod detect_text;
+pub mod element_measure;
 pub mod engines;
 pub mod file_system;
 pub mod github_annotations;
+pub mod gitlab;
 pub mod ignores;
 pub mod jsp;
 pub mod list_rules;
@@ -77,7 +79,7 @@ Commands:
   link                             Symlink skills from a local checkout or submodule
   update                           Update skills to the latest version
   check                            Check if skill updates are available
-  telemetry off|on|status          Turn the roll API's anonymous usage data off or on, or show it
+  telemetry off|on|status|ask      Turn the roll API's anonymous usage data off or on, show it, or print the question for an agent
   logout                           Sign out on this machine
   context                          Read project context and task-focused taste
   whoami                           Show the signed-in account

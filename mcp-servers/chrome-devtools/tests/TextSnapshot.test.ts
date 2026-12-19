@@ -1,8 +1,6 @@
-/**
- * @license
- * Copyright 2025 Google LLC
- * SPDX-License-Identifier: Apache-2.0
- */
+// Copyright 2025 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import assert from 'node:assert';
 import {afterEach, describe, it} from 'node:test';
@@ -298,6 +296,90 @@ describe('TextSnapshot', () => {
       assert.ok(staticTextNode, 'StaticText node should be in the snapshot');
       assert.strictEqual(staticTextNode.name, 'Some wrapped text content');
       assert.deepStrictEqual(staticTextNode.children, []);
+    });
+  });
+
+  it('drops an unreadable retained handle even if disposal fails', async () => {
+    const page = createMockMcpPage();
+    const {handle} = createMockElementHandle();
+    handle.backendNodeId.rejects(
+      new Error(
+        'Protocol error (DOM.describeNode): Cannot find context with specified id',
+      ),
+    );
+    handle.dispose.rejects(new Error('Session closed'));
+    page.extraHandles = [handle];
+    page.uniqueBackendNodeIdToMcpId = new Map();
+    page.pptrPage.accessibility.snapshot.resolves(
+      createMockAXNode('RootWebArea', {loaderId: '1'}),
+    );
+
+    const snapshot = await TextSnapshot.create(page);
+
+    assert.strictEqual(snapshot.root.role, 'RootWebArea');
+    assert.deepStrictEqual(page.extraHandles, []);
+    sinon.assert.calledOnceWithExactly(handle.dispose);
+  });
+
+  it('releases extra handles only when navigation replaces the document', async () => {
+    await withMcpContext(async (_response, context) => {
+      const page = context.getSelectedMcpPage();
+      await page.pptrPage.goto(
+        'data:text/html,<div role="none"></div><button>Go</button>',
+      );
+      using handle = await page.pptrPage.$('div');
+      assert.ok(handle);
+      const dispose = sinon.spy(handle, 'dispose');
+      const id = await handle.backendNodeId();
+      const snapshot = await TextSnapshot.create(page, {
+        extraHandles: [handle],
+      });
+      page.textSnapshot = snapshot;
+      const uid = snapshot.resolveCdpElementId(id);
+      assert.ok(uid);
+
+      await page.pptrPage.evaluate(() => {
+        location.hash = 'section';
+      });
+      assert.strictEqual(page.textSnapshot, snapshot);
+      assert.strictEqual(
+        (await TextSnapshot.create(page)).resolveCdpElementId(id),
+        uid,
+      );
+
+      await page.pptrPage.reload();
+      sinon.assert.calledOnceWithExactly(dispose);
+      assert.strictEqual(page.textSnapshot, null);
+      assert.deepStrictEqual(page.extraHandles, []);
+      assert.strictEqual(page.uniqueBackendNodeIdToMcpId.size, 0);
+      const refreshed = await TextSnapshot.create(page);
+      assert.match(JSON.stringify(refreshed.root), /Go/);
+    });
+  });
+
+  it('prunes detached extra handles while retaining live ones', async () => {
+    await withMcpContext(async (_response, context) => {
+      const page = context.getSelectedMcpPage();
+      await page.pptrPage.setContent(
+        html`<div role="none"></div><span role="none"></span>`,
+      );
+      using removed = await page.pptrPage.$('div');
+      using retained = await page.pptrPage.$('span');
+      assert.ok(removed);
+      assert.ok(retained);
+      const id = await retained.backendNodeId();
+      const snapshot = await TextSnapshot.create(page, {
+        extraHandles: [removed, retained],
+      });
+      const uid = snapshot.resolveCdpElementId(id);
+      assert.ok(uid);
+
+      const dispose = sinon.spy(removed, 'dispose');
+      await removed.evaluate(element => element.remove());
+      const next = await TextSnapshot.create(page);
+      sinon.assert.calledOnceWithExactly(dispose);
+      assert.deepStrictEqual(page.extraHandles, [retained]);
+      assert.strictEqual(next.resolveCdpElementId(id), uid);
     });
   });
 

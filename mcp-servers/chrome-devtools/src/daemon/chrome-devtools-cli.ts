@@ -1,8 +1,6 @@
-/**
- * @license
- * Copyright 2026 Google LLC
- * SPDX-License-Identifier: Apache-2.0
- */
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import process from 'node:process';
 
@@ -50,6 +48,11 @@ class CliExitError extends Error {
   }
 }
 
+interface ToolUsage {
+  name: string;
+  usage: string;
+}
+
 export interface RunCliOptions {
   env?: NodeJS.ProcessEnv;
   exitProcess?: boolean;
@@ -83,6 +86,7 @@ export async function runCli(
   let exitCode = 0;
   let handledFail = false;
   let handledFailError: unknown;
+  let activeTool: ToolUsage | undefined;
 
   async function start(
     args: string[],
@@ -146,33 +150,10 @@ export async function runCli(
       if (msg) {
         console.error('Error:', msg);
         if (
-          msg.includes('Not enough non-option arguments') ||
-          msg.includes('Unknown argument') ||
-          msg.includes('Unknown arguments')
+          msg.startsWith('Not enough non-option arguments') ||
+          msg.startsWith('Unknown argument')
         ) {
-          console.error('\n=========================================');
-          console.error('💡 TIP FOR AI AGENT / DEVELOPER:');
-          console.error('In the `chrome-devtools` CLI:');
-          console.error(
-            '1. Required parameters MUST be passed as positional arguments (without flags).',
-          );
-          console.error(
-            '   - INCORRECT: chrome-devtools click --pageId 1 --uid "1_2"',
-          );
-          console.error('   - CORRECT:   chrome-devtools click 1 "1_2"');
-          console.error(
-            '   - CORRECT:   chrome-devtools evaluate_script "() => document.title" --pageId 1',
-          );
-          console.error(
-            '2. Optional parameters are passed as double-dash options/flags (e.g. --dblClick true), except optional positional parameters shown in command help.',
-          );
-          console.error(
-            '3. Make sure to escape quotes properly for your shell environment.',
-          );
-          console.error(
-            'Run `chrome-devtools <command> --help` to see exact positional and optional parameters.',
-          );
-          console.error('=========================================');
+          showArgumentHelp(msg, activeTool);
         }
       } else if (err) {
         console.error(err);
@@ -270,6 +251,7 @@ export async function runCli(
       command,
       commandDef.description,
       y => {
+        activeTool = {name: commandName, usage};
         y.usage(usage);
         y.option('output-format', {
           choices: ['md', 'json'],
@@ -360,5 +342,26 @@ export async function runCli(
       return 1;
     }
     throw error;
+  }
+}
+
+function showArgumentHelp(message: string, tool?: ToolUsage): void {
+  if (!tool) {
+    console.error(
+      "Run 'chrome-devtools --help' or 'chrome-devtools <command> --help' for usage.",
+    );
+    return;
+  }
+
+  console.error(`Usage: ${tool.usage.replace('$0', 'chrome-devtools')}`);
+  const prefix = /^Unknown argument: (.+)$/.exec(message)?.[1].toLowerCase();
+  if (!prefix) {
+    return;
+  }
+  const matches = Object.values(commands[tool.name].args)
+    .filter(arg => !arg.positional && arg.name.toLowerCase().startsWith(prefix))
+    .map(arg => `--${arg.name}`);
+  if (matches.length) {
+    console.error(`Matching flags: ${matches.join(', ')}`);
   }
 }

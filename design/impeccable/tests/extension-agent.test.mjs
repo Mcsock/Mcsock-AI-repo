@@ -212,9 +212,10 @@ describe('agent session', () => {
   globalThis.createImageBitmap = async () => ({ close() {} });
   globalThis.OffscreenCanvas = class { getContext() { return { drawImage() {} }; } async convertToBlob() { return new Blob(['x']); } };
   const tabs = { created: 0, removed: [] };
-  /** What Chrome shows outside the panel: the toolbar badge and the notices. */
-  const shown = { badge: '', notices: new Map() };
-  const panel = { windows: [], opened: [], closed: [] };
+  /** What Chrome shows outside the panel: the toolbar badge and standalone approval popup windows. No notifications. */
+  const shown = { badge: '', badgeBg: '', badgeFg: '', popups: [], popupsClosed: [], popupsFocused: [] };
+  let nextWinId = 90;
+  const panel = { windows: [], opened: [], closed: [], openRejects: false };
   globalThis.chrome = {
     runtime: {
       id: 'ext', lastError: undefined, onMessage: event('message'), onConnect: event('connect'), onInstalled: event('installed'), onStartup: event('startup'),
@@ -225,8 +226,12 @@ describe('agent session', () => {
         core.asked.push(msg);
         return core.answer(msg);
       },
-      // Whether the side panel is open: as each test says.
-      async getContexts({ contextTypes }) { return contextTypes.includes('SIDE_PANEL') ? panel.windows.map((windowId) => ({ contextType: 'SIDE_PANEL', windowId })) : []; },
+      // Whether the side panel is open: as each test says (number = window-wide, or { windowId, tabId }).
+      async getContexts({ contextTypes }) {
+        return contextTypes.includes('SIDE_PANEL')
+          ? panel.windows.map((entry) => (typeof entry === 'number' ? { contextType: 'SIDE_PANEL', windowId: entry } : { contextType: 'SIDE_PANEL', ...entry }))
+          : [];
+      },
       connectNative(name) {
         assert.equal(name, 'style.impeccable.browser');
         const port = {
@@ -239,8 +244,13 @@ describe('agent session', () => {
       },
     },
     alarms: { create() {}, onAlarm: event('alarm') },
-    action: { async setPopup() {}, async setBadgeText({ text }) { shown.badge = text; }, async setBadgeBackgroundColor() {}, async setTitle() {} },
-    notifications: { async create(id, options) { shown.notices.set(id, options); }, async clear(id) { shown.notices.delete(id); }, onClicked: event('notice-clicked') },
+    action: {
+      async setPopup() {},
+      async setBadgeText({ text }) { shown.badge = text; },
+      async setBadgeBackgroundColor({ color }) { shown.badgeBg = color; },
+      async setBadgeTextColor({ color }) { shown.badgeFg = color; },
+      async setTitle() {},
+    },
     debugger: {
       onEvent: event('debugger-event'), onDetach: event('detach'), async attach() {}, async detach() {},
       async sendCommand(_target, method, params) { sent.push(method); args.push(params); return (answers[method] ?? (() => ({})))(params); },
@@ -254,11 +264,26 @@ describe('agent session', () => {
       async group() { return 5; }, async remove(id) { tabs.removed.push(id); }, async update() {},
     },
     tabGroups: { async update() {}, async get() { return { title: 'Impeccable · Claude Code' }; } },
-    windows: { async get() { return { focused: true, state: 'normal', width: 800, height: 600 }; }, async getLastFocused() { return { id: 7 }; } },
-    sidePanel: { async open({ windowId }) { panel.opened.push(windowId); }, async close({ windowId }) { panel.closed.push(windowId); }, async setPanelBehavior() {}, async setOptions() {} },
+    windows: {
+      onRemoved: event('window-removed'),
+      async get() { return { focused: true, state: 'normal', left: 100, top: 80, width: 1400, height: 900 }; },
+      async getLastFocused() { return { id: 7 }; },
+      async create(opts) { const id = ++nextWinId; shown.popups.push({ id, ...opts }); return { id }; },
+      async remove(id) { shown.popupsClosed.push(id); for (const fn of listeners['window-removed']) fn(id); },
+      async update(id, opts) { shown.popupsFocused.push({ id, ...opts }); return { id }; },
+    },
+    sidePanel: {
+      async open({ tabId, windowId }) {
+        if (panel.openRejects) throw new Error('sidePanel.open() may only be called in response to a user gesture.');
+        panel.opened.push(tabId ?? windowId);
+      },
+      async close({ tabId, windowId }) { panel.closed.push(tabId ?? windowId); },
+      async setPanelBehavior() {},
+      async setOptions() {},
+    },
     offscreen: { async createDocument() {} },
     webNavigation: { frames: [{ frameId: 0, parentFrameId: -1 }], async getAllFrames() { return this.frames; } },
-    scripting: { async executeScript({ func }) { return ['coverSecrets', 'coverHolds', 'blankFields'].includes(func?.name) ? [{ frameId: 0, result: 0 }] : []; } },
+    scripting: { async executeScript({ func }) { if (func?.name === 'coverEchoes') return [{ frameId: 0, result: { covered: 0, bare: 0, learned: [] } }]; return ['coverSecrets', 'coverHolds', 'blankFields'].includes(func?.name) ? [{ frameId: 0, result: 0 }] : []; } },
     declarativeNetRequest: { rules: [], async getSessionRules() { return this.rules; }, async updateSessionRules({ removeRuleIds = [], addRules = [] }) { this.rules = [...this.rules.filter((r) => !removeRuleIds.includes(r.id)), ...addRules]; } },
   };
   const loaded = (async () => {
@@ -302,25 +327,31 @@ describe('agent session', () => {
     const asked = call('browser_open', { url: 'https://linear.app/acme' });
     await until(() => current().ask?.kind === 'site', 'the question');
     assert.deepEqual([current().state, current().ask.what, current().who.name, tabs.created], ['waiting', 'linear.app', 'Claude Code', 0]);
-    // Seen while the person is elsewhere: a notice, and a mark on the icon, until it's answered.
-    assert.deepEqual([[...shown.notices.values()].map((n) => n.title), shown.badge], [['Let Claude Code use linear.app?'], '?']);
-    // A click on the notice is the person's press: the panel opens in the agent's window, the notice goes, and nothing
-    // is answered. Another notice's click does nothing here.
-    const opens = panel.opened.length;
-    for (const listener of listeners['notice-clicked']) listener('someone-else');
-    await turn();
-    assert.equal(panel.opened.length, opens);
-    for (const listener of listeners['notice-clicked']) listener('impeccable-agent-site');
-    await until(() => panel.opened.length > opens, 'the panel to open');
-    assert.deepEqual([panel.opened.at(-1), shown.notices.size, current().ask?.kind], [1, 0, 'site']);
+    // Seen while the person is elsewhere: a mark on the icon until it's answered, and no Chrome notification.
+    assert.equal(shown.badge, '?');
     // A Yes isn't one of a site question's answers: nothing opens on it.
     assert.deepEqual(await press('yes'), { ok: false });
     assert.deepEqual(await press('no'), { ok: true });
     const result = await asked;
-    assert.deepEqual([shown.notices.size, shown.badge], [0, '']);
+    assert.equal(shown.badge, '');
     assert.equal(result.isError, true);
     assert.match(said(result), /didn’t allow linear\.app/);
     assert.equal(tabs.created, 0);
+  });
+
+  // A waiting journey's question in the side panel only offers one: the agent's own browser_open takes the browser.
+  it('takes the browser from a waiting journey’s question for the agent’s own, and keeps the agent’s question', async () => {
+    const { current } = await loaded;
+    const { askJourney } = await import('../extension/walks/control.js');
+    const journey = askJourney('https://github.com', 'Your agent');
+    await until(() => current().ask?.what === 'github.com', 'the journey’s question');
+    const opened = call('browser_open', { url: 'https://linear.app/acme' });
+    assert.equal(await journey, 'void');
+    await until(() => current().ask?.what === 'linear.app', 'the agent’s question');
+    await turn();
+    assert.deepEqual([current().state, current().who.name, current().ask?.what], ['waiting', 'Claude Code', 'linear.app']);
+    assert.deepEqual(await press('no'), { ok: true });
+    assert.equal((await opened).isError, true);
   });
 
   it('opens the tab on Always allow and answers with the tree, each control by ref and no secret field’s value', async () => {
@@ -354,6 +385,18 @@ describe('agent session', () => {
     const result = await call('browser_look', { kind: 'screenshot' });
     assert.equal(result.content[0].type, 'image');
     assert.equal(result.content[0].mimeType, 'image/jpeg');
+  });
+
+  it('refuses plainly when the accessibility tree cannot be read instead of showing an empty page', async () => {
+    const prevTree = answers['Accessibility.getFullAXTree'];
+    answers['Accessibility.getFullAXTree'] = () => ({ nodes: [] });
+    try {
+      const result = await call('browser_look', { kind: 'tree' });
+      assert.equal(result.isError, true);
+      assert.match(said(result), /accessibility tree could not be read/);
+    } finally {
+      answers['Accessibility.getFullAXTree'] = prevTree;
+    }
   });
 
   it('measures alignment on its own tab, as compact JSON: twenty findings at most, then counts', async () => {
@@ -601,7 +644,7 @@ describe('agent session', () => {
     panel.windows = [2];
     let [opens, closes] = [panel.opened.length, panel.closed.length];
     await session();
-    assert.deepEqual([panel.opened.slice(opens), panel.closed.slice(closes), current()], [[1], [1], empty]);
+    assert.deepEqual([panel.opened.slice(opens), panel.closed.slice(closes), current()], [[3], [3], empty]);
     // Open there when it began: neither opened nor closed, and back at its default view.
     panel.windows = [1];
     [opens, closes] = [panel.opened.length, panel.closed.length];
@@ -822,6 +865,204 @@ describe('agent session', () => {
 
     await call('browser_end');
     toExtension({ type: 'agent-gone' });
+  });
+
+  // Remembered walk secrets are redacted from tab titles, navigated URLs, and buffered console logs (including logs
+  // recorded before the tree read learned the secret, and URL-encoded / base64 forms).
+  it('redacts copied secrets from page titles, URLs, and console logs in agent sessions', async () => {
+    const { current, driver } = await loaded;
+    const prevGet = chrome.tabs.get;
+    const prevNav = answers['Page.navigate'];
+    let tabTitle = 'Issues';
+    try {
+      chrome.tabs.get = async () => ({ id: 11, windowId: 1, width: 800, height: 600, active: true, title: tabTitle });
+      // Open a page with a secret in the title and URL (plain + base64) whose tree carries secret fields (hunter22, 918273).
+      tabTitle = 'Verify 918273 — hunter22';
+      const opening = call('browser_open', { url: `http://app.localhost:5173/verify?c=918273&b=${btoa('hunter22')}` });
+      await until(() => current().ask?.kind === 'site', 'site ask for app.localhost');
+      assert.deepEqual(await press('once'), { ok: true });
+      const opened = await opening;
+      assert.equal(opened.isError, undefined, said(opened));
+      const textOut = said(opened);
+      assert.ok(!textOut.includes('918273'), `title/url leaked 918273: ${textOut}`);
+      assert.ok(!textOut.includes('hunter22'), `title/url leaked hunter22: ${textOut}`);
+      assert.ok(!textOut.includes(btoa('hunter22')), `url leaked base64 secret: ${textOut}`);
+      assert.match(textOut, /Verify \(number hidden\) — \(hidden\)/);
+      assert.match(textOut, /http:\/\/app\.localhost:5173\/verify\?c=\(number hidden\)&b=\(hidden\)/);
+
+      // Console errors echoing remembered secrets (plain, encoded, and buffered) are redacted too.
+      fire('Runtime.executionContextCreated', { context: { id: 91, origin: 'http://app.localhost:5173', auxData: { isDefault: true } } });
+      fire('Runtime.consoleAPICalled', {
+        type: 'error',
+        executionContextId: 91,
+        args: [{ type: 'string', value: `Code rejected: 918273 / ${btoa('hunter22')} / hun%74er22` }],
+        stackTrace: { callFrames: [{ url: 'http://app.localhost:5173/app.js', lineNumber: 9 }] },
+      });
+      // Simulate an entry buffered before the secret was known: read-time redaction still scrubs it.
+      driver.walk.consoleErrors.push({ kind: 'error', message: 'Early log: 918273 and hunter22', page: driver.walk.url });
+      const consoleRes = await call('browser_look', { kind: 'console' });
+      assert.equal(consoleRes.isError, undefined, said(consoleRes));
+      const consoleDump = said(consoleRes);
+      for (const secret of ['918273', 'hunter22', btoa('hunter22'), 'hun%74er22']) {
+        assert.equal(consoleDump.includes(secret), false, `console leaked ${secret}: ${consoleDump}`);
+      }
+
+      // Filmstrip refuses cleanly if a later frame learns a new secret so stale earlier frames are never returned.
+      const prevExec = chrome.scripting.executeScript;
+      let filmCalls = 0;
+      chrome.scripting.executeScript = async ({ func, args }) => {
+        if (func?.name === 'coverEchoes' && args?.[0] === true) {
+          filmCalls += 1;
+          return [{ frameId: 0, result: { covered: 0, bare: 0, learned: filmCalls === 2 ? ['lateFilmSecret99'] : [] } }];
+        }
+        return prevExec({ func, args });
+      };
+      try {
+        const filmRes = await call('browser_look', { kind: 'filmstrip', seconds: 0.5 });
+        assert.equal(filmRes.isError, true, 'filmstrip must refuse when a later frame discovers a new secret');
+        assert.match(said(filmRes), /secret appeared/i);
+      } finally {
+        chrome.scripting.executeScript = prevExec;
+      }
+
+      // Filmstrip also refuses if a secret is learned after the last capture while bitmaps/sheet are being encoded.
+      const prevTabsGet = chrome.tabs.get;
+      let firedDuringEncode = false;
+      chrome.tabs.get = async (id) => {
+        if (!firedDuringEncode) {
+          firedDuringEncode = true;
+          fire('Runtime.bindingCalled', { name: '__impeccableWalkSecret', executionContextId: 1, payload: JSON.stringify({ id: 'enc1', value: 'encodeRaceSecret7', settled: true }) });
+        }
+        return prevTabsGet(id);
+      };
+      try {
+        const encodeRes = await call('browser_look', { kind: 'filmstrip', seconds: 0.1 });
+        assert.equal(encodeRes.isError, true, 'filmstrip must recheck secret generation after encoding before returning');
+        assert.match(said(encodeRes), /secret appeared/i);
+      } finally {
+        chrome.tabs.get = prevTabsGet;
+      }
+
+      await call('browser_end');
+      toExtension({ type: 'agent-gone' });
+    } finally {
+      chrome.tabs.get = prevGet;
+      answers['Page.navigate'] = prevNav;
+    }
+  });
+
+  // Catches Chrome MV3 rejecting sidePanel.open() without a user gesture: opens a focused extension popup window
+  // with the trusted panel UI + amber '?' badge, focuses it on notification click, and closes it when answered.
+  // Also catches an unanswered site prompt timing out and falsely reporting "didn't allow" instead of "no answer in time".
+  it('opens a focused approval popup when sidePanel.open rejects and distinguishes timeout from denial', async () => {
+    const { current } = await loaded;
+    panel.openRejects = true;
+    const realSetTimeout = globalThis.setTimeout;
+    try {
+      const popupsBefore = shown.popups.length;
+      const closedBefore = shown.popupsClosed.length;
+      const postedBefore = posted.length;
+      const asked = call('browser_open', { url: 'https://portal.azure.com/' });
+      await until(() => current().ask?.kind === 'site' && shown.popups.length > popupsBefore, 'focused approval popup to open');
+      const popup = shown.popups.at(-1);
+      assert.equal(popup.type, 'popup');
+      assert.equal(popup.focused, true);
+      assert.equal(popup.width, 440);
+      assert.equal(popup.height, 460);
+      assert.equal(popup.left, 580, 'approval popup centers horizontally on parent window');
+      assert.equal(popup.top, 300, 'approval popup centers vertically on parent window');
+      assert.equal(popup.url, 'chrome-extension://ext/walks/panel/panel.html?prompt=site');
+      assert.equal(shown.badge, '?');
+      assert.equal(shown.badgeBg, '#d97706');
+      assert.equal(shown.badgeFg, '#ffffff');
+      assert.ok(
+        posted.slice(postedBefore).some((f) => f.event === 'ask-site' && f.host === 'portal.azure.com' && f.id === undefined),
+        'must emit id-less ask-site event frame for Loop nudge',
+      );
+
+      // Answering Allow once opens the tab, closes the approval popup, and emits ask-site-done cleanly.
+      assert.deepEqual(await press('once'), { ok: true });
+      const opened = await asked;
+      assert.equal(opened.isError, undefined, said(opened));
+      assert.ok(shown.popupsClosed.slice(closedBefore).includes(popup.id), 'approval popup must close after Allow');
+      assert.ok(
+        posted.slice(postedBefore).some((f) => f.event === 'ask-site-done' && f.host === 'portal.azure.com' && f.id === undefined),
+        'must emit id-less ask-site-done event frame after Allow',
+      );
+      assert.equal(shown.badge, '');
+
+      // Even if a side panel was open on the original tab (tab 3), moving to a new site on the agent's own tab
+      // (tab 11, where no tab-scoped side panel is open) must still open a focused approval popup, preserving
+      // negative desktop coordinates on monitors left of or above the primary display.
+      const prevWinGet = chrome.windows.get;
+      chrome.windows.get = async () => ({ focused: true, state: 'normal', left: -1400, top: -900, width: 1400, height: 900 });
+      panel.windows = [{ windowId: 1, tabId: 3 }];
+      const popupsBeforeSecond = shown.popups.length;
+      const secondAsk = call('browser_act', { op: 'goto', url: 'https://second.example/' });
+      await until(() => current().ask?.kind === 'site' && shown.popups.length > popupsBeforeSecond, 'approval popup on second site');
+      chrome.windows.get = prevWinGet;
+      const secondPopup = shown.popups.at(-1);
+      assert.equal(secondPopup.left, -920, 'preserves negative secondary-monitor X coordinate');
+      assert.equal(secondPopup.top, -680, 'preserves negative secondary-monitor Y coordinate');
+      assert.deepEqual(await press('no'), { ok: true });
+      const secondRes = await secondAsk;
+      assert.equal(secondRes.isError, true);
+      assert.match(said(secondRes), /didn’t allow second\.example/);
+      panel.windows = [];
+
+      await call('browser_end');
+      toExtension({ type: 'agent-gone' });
+
+      // Timeout: speed up the 120s ask timer so it fires immediately, and verify the error says "No answer in time"
+      // rather than falsely claiming the person denied the site, and still closes the approval popup.
+      let firedAskTimer = false;
+      globalThis.setTimeout = (fn, ms, ...rest) => {
+        if (ms >= 100_000 && ms <= 300_000 && !firedAskTimer) {
+          firedAskTimer = true;
+          return realSetTimeout(fn, 25, ...rest);
+        }
+        return realSetTimeout(fn, ms, ...rest);
+      };
+      const popupsBeforeTimeout = shown.popups.length;
+      const timedOut = await call('browser_open', { url: 'https://dash.cloudflare.com/' });
+      assert.equal(firedAskTimer, true, 'expected askSite timeout timer to fire');
+      assert.equal(timedOut.isError, true);
+      assert.match(said(timedOut), /No answer in time to allow dash\.cloudflare\.com/);
+      assert.doesNotMatch(said(timedOut), /didn[’']t allow/);
+      const timeoutPopup = shown.popups.at(popupsBeforeTimeout);
+      assert.ok(timeoutPopup, 'timeout path should have opened an approval popup');
+      assert.ok(shown.popupsClosed.includes(timeoutPopup.id), 'approval popup must close on timeout');
+      assert.equal(shown.badge, '');
+      toExtension({ type: 'agent-gone' });
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+      panel.openRejects = false;
+    }
+  });
+
+  // Remote approvals: Allow once given where a journey was started opens that journey alone, as its own start, kept in
+  // no list; a later change of the list never stops it.
+  it('starts a journey on a site allowed for it alone, kept in no list, and only as its own start', async () => {
+    const { current } = await loaded;
+    const link = await import('../extension/walks/link.js');
+    const SITE = 'https://shop.example';
+    const block = JSON.stringify({ v: 1, outing: 'o1', socket: 'wss://impeccable.reviews/api/outings/o1/socket', ticket: 'ticket-0123456789', persona: { name: 'Mira', role: '' }, errand: { name: '', goal: 'Look around.', doneWhen: [] }, url: `${SITE}/`, allow: [] });
+    const before = (await chrome.storage.local.get('agentSites')).agentSites;
+    await chrome.storage.local.set({ agentSites: [] });
+    try {
+      assert.deepEqual(await link.startAgentJourney(block, undefined, () => true), { ok: false, why: 'url' });
+      assert.deepEqual(await link.startAgentJourney(block, undefined, () => true, 'https://other.example'), { ok: false, why: 'url' });
+      assert.deepEqual(await link.startAgentJourney(block, undefined, () => true, SITE), { ok: true });
+      assert.equal(current().state, 'waiting');
+      await chrome.storage.local.set({ agentSites: ['https://linear.app'] });
+      for (const listener of listeners['storage-changed']) listener({ agentSites: { oldValue: [], newValue: ['https://linear.app'] } }, 'local');
+      await turn();
+      await turn();
+      assert.equal(current().state, 'waiting');
+    } finally {
+      await link.endAgentJourney();
+      await chrome.storage.local.set({ agentSites: before });
+    }
   });
 });
 

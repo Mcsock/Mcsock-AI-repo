@@ -1,8 +1,6 @@
-/**
- * @license
- * Copyright 2025 Google LLC
- * SPDX-License-Identifier: Apache-2.0
- */
+// Copyright 2025 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import assert from 'node:assert/strict';
 import {describe, it} from 'node:test';
@@ -15,21 +13,10 @@ import {createHandlerMocks, createMockServerConfig} from '../mocks.js';
 
 describe('snapshot', () => {
   describe('take_snapshot', () => {
-    it('rejects whitespace-only selectors and trims Puppeteer selectors', () => {
-      const {args} = createHandlerMocks();
-      const {selector} = takeSnapshot(args).schema;
-      assert.strictEqual(selector.safeParse('   ').success, false);
-      assert.strictEqual(
-        selector.parse('  ::-p-text(Save)  '),
-        '::-p-text(Save)',
-      );
-    });
-
     it('includes a snapshot', async () => {
       const {page, context, response, args} = createHandlerMocks();
       await takeSnapshot(args).handler({params: {}, page}, response, context);
       sinon.assert.calledOnceWithExactly(response.includeSnapshot, {
-        selector: undefined,
         verbose: false,
         filePath: undefined,
       });
@@ -40,7 +27,6 @@ describe('snapshot', () => {
       await takeSnapshot(args).handler(
         {
           params: {
-            selector: '#main-nav',
             verbose: true,
             filePath: 'custom/path.txt',
           },
@@ -50,7 +36,6 @@ describe('snapshot', () => {
         context,
       );
       sinon.assert.calledOnceWithExactly(response.includeSnapshot, {
-        selector: '#main-nav',
         verbose: true,
         filePath: 'custom/path.txt',
       });

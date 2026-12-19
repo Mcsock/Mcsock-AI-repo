@@ -19,6 +19,10 @@ pub struct Knobs {
     pub entitled: bool,
     pub access_ttl: u64,
     pub omit_token_scope: bool,
+    /// When set, `POST /oauth/token` emits this `"sub"` value (default: `"user-1"`).
+    pub sub: Option<String>,
+    /// When true, `POST /oauth/token` omits `"sub"` entirely (simulates older servers).
+    pub omit_token_sub: bool,
     /// Design health switched on: `scopes_supported` lists `health:write`
     /// and the two `/cli/v1/health` routes answer (404 otherwise).
     pub health: bool,
@@ -39,6 +43,10 @@ pub struct Knobs {
     pub design_read_denied: bool,
     pub critiques: bool,
     pub critiques_denied: bool,
+    /// When true, OAuth metadata advertises `impeccable_critique_uploads: false`.
+    pub critique_uploads_off: bool,
+    /// When true, OAuth metadata omits `impeccable_critique_uploads` entirely (simulates older servers).
+    pub critique_uploads_omitted: bool,
     /// `scopes_supported` lists `worlds:read`.
     pub worlds: bool,
     /// The service's CLI sign-in also serves /mcp (`impeccable_cli_mcp`), listing the MCP scopes.
@@ -116,6 +124,8 @@ pub struct Record {
     pub setup_landings: Vec<String>,
     /// The query of each `GET /cli/v1/agents`.
     pub agents_reads: Vec<String>,
+    /// Each `GET /v1/worlds/roll`: `(query, X-Impeccable-Client, X-Impeccable-Telemetry, had_bearer)`.
+    pub world_rolls: Vec<(String, Option<String>, Option<String>, bool)>,
     /// Each JSON body sent to an extra route ([`Fake::route`]), with its path.
     pub bodies: Vec<(String, serde_json::Value)>,
     codes: HashMap<String, (String, String, String)>,
@@ -295,7 +305,7 @@ pub fn browser(url: &str) {
     });
 }
 
-fn b64(bytes: &[u8]) -> String {
+pub fn b64(bytes: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
@@ -453,9 +463,64 @@ fn serve(mut stream: TcpStream, issuer: &str, knobs: &Mutex<Knobs>, record: &Mut
                 }
             }
 
-            ("GET", "/.well-known/oauth-authorization-server") => json(
-                200,
-                serde_json::json!({
+            ("GET", "/v1/worlds/roll") => {
+                let client_hdr = headers.get("x-impeccable-client").cloned();
+                let tel_hdr = headers.get("x-impeccable-telemetry").cloned();
+                let has_auth_header = headers.contains_key("authorization");
+                let mut r = record.lock().unwrap();
+                r.world_rolls.push((query.to_string(), client_hdr, tel_hdr, bearer.is_some()));
+                let invalid_auth = has_auth_header
+                    && !bearer.as_ref().is_some_and(|t| r.access.contains(t));
+                let pro = !invalid_auth
+                    && knobs.lock().unwrap().entitled
+                    && r.has_scope(bearer.as_deref(), "worlds:read");
+                drop(r);
+                if invalid_auth {
+                    (401, vec![("www-authenticate".into(), "Bearer".into())], vec![])
+                } else {
+                    let (id, form, approved, catalog, board, hero) = if pro {
+                        (
+                            "airbrushed-night-garden-stage-poster",
+                            "Airbrushed Night Garden Stage Poster",
+                            370,
+                            628,
+                            "https://impeccable.style/worlds/cards/airbrushed-night-garden-stage-poster-sm.webp",
+                            "https://impeccable.style/worlds/cards/airbrushed-night-garden-stage-poster-hero-sm.webp",
+                        )
+                    } else {
+                        (
+                            "swiss-grid-specimen",
+                            "Swiss Grid Specimen",
+                            306,
+                            564,
+                            "https://impeccable.style/worlds/cards/swiss-grid-specimen.webp",
+                            "https://impeccable.style/worlds/cards/swiss-grid-specimen-hero.webp",
+                        )
+                    };
+                    json(
+                        200,
+                        serde_json::json!({
+                            "poolRevision": "abcdef012345",
+                            "handId": "0123456789abcdef0123456789abcdef",
+                            "approvedCount": approved,
+                            "catalogCount": catalog,
+                            "challengers": [{
+                                "id": id,
+                                "form": form,
+                                "spark": "Test spark",
+                                "system": ["Rule one"],
+                                "webLeverage": "Test web leverage",
+                                "cardBoard": board,
+                                "cardHero": hero,
+                            }],
+                            "compositions": [],
+                        }),
+                    )
+                }
+            }
+
+            ("GET", "/.well-known/oauth-authorization-server") => {
+                let mut doc = serde_json::json!({
                     "issuer": issuer,
                     "authorization_endpoint": format!("{issuer}/app/oauth/authorize"),
                     "token_endpoint": format!("{issuer}/oauth/token"),
@@ -484,8 +549,16 @@ fn serve(mut stream: TcpStream, issuer: &str, knobs: &Mutex<Knobs>, record: &Mut
                     "impeccable_cli_mcp": knobs.lock().unwrap().cli_mcp,
                     "impeccable_taste_beta": knobs.lock().unwrap().taste_beta,
                     "impeccable_sign_in_open": !knobs.lock().unwrap().sign_in_closed,
-                }),
-            ),
+                });
+                let (off, omitted) = {
+                    let k = knobs.lock().unwrap();
+                    (k.critique_uploads_off, k.critique_uploads_omitted)
+                };
+                if !omitted {
+                    doc["impeccable_critique_uploads"] = serde_json::Value::Bool(!off);
+                }
+                json(200, doc)
+            }
             ("GET", "/app/oauth/authorize") => {
                 let redirect = q.get("redirect_uri").cloned().unwrap_or_default();
                 let scope = q.get("scope").cloned().unwrap_or_default();
@@ -931,9 +1004,15 @@ fn token(
     {
         return json(400, serde_json::json!({ "error": "invalid_target" }));
     }
-    let (ttl, omit_scope, drops) = {
+    let (ttl, omit_scope, drops, sub, omit_sub) = {
         let k = knobs.lock().unwrap();
-        (k.access_ttl, k.omit_token_scope, k.refresh_drops.clone())
+        (
+            k.access_ttl,
+            k.omit_token_scope,
+            k.refresh_drops.clone(),
+            k.sub.clone(),
+            k.omit_token_sub,
+        )
     };
     let mut r = record.lock().unwrap();
     let grant = match form.get("grant_type").map(String::as_str) {
@@ -986,6 +1065,9 @@ fn token(
     r.access.insert(access.clone());
     r.live_refresh.insert(refresh.clone());
     let mut answer = serde_json::json!({ "access_token": access, "token_type": "Bearer", "expires_in": ttl, "refresh_token": refresh, "scope": r.grant_scopes.get(&grant).cloned().unwrap_or_default() });
+    if !omit_sub {
+        answer["sub"] = serde_json::json!(sub.as_deref().unwrap_or("user-1"));
+    }
     if omit_scope {
         answer.as_object_mut().unwrap().remove("scope");
     }

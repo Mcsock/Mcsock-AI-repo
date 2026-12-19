@@ -1,8 +1,6 @@
-/**
- * @license
- * Copyright 2026 Google LLC
- * SPDX-License-Identifier: Apache-2.0
- */
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import {spawn} from 'node:child_process';
 import fs from 'node:fs';
@@ -12,6 +10,7 @@ import process from 'node:process';
 import {pathToFileURL} from 'node:url';
 import {parseArgs, type ParseArgsOptionsConfig} from 'node:util';
 
+import {SHELL_META_REPLACEMENTS} from '../../front_end/testing/TestIdGeneration.js';
 import {platform} from '../../test/conductor/platform.js';
 import {writeIsolatedScriptTestOutput} from '../../test/conductor/resultsdb.js';
 import {shardFilter} from '../../test/conductor/sharding.js';
@@ -25,6 +24,16 @@ import {
 const TEST_ID_REGEX = /^(.*?\.[tj]s):(.*)$/;
 const GLOB_CHAR_REGEX = /[*?[\]{}]/;
 const REGEXP_SPECIAL_CHARS_REGEX = /[.+?^${}()|[\]\\]/g;
+const ESCAPED_TOKEN_TO_PATTERN = new Map<string, string>(
+  Object.entries(SHELL_META_REPLACEMENTS).map(([char, token]) => {
+    const escapedChar = char.replace(REGEXP_SPECIAL_CHARS_REGEX, '\\$&');
+    return [token, `(?:${escapedChar}|${token})`];
+  }),
+);
+const CASE_NAME_TOKEN_REGEX = new RegExp(
+  `${[...ESCAPED_TOKEN_TO_PATTERN.keys()].join('|')}|_`,
+  'g',
+);
 
 export interface ParsedTestIdToken {
   negated: boolean;
@@ -232,8 +241,9 @@ export function caseNameToPattern(caseName: string): string {
       .replace(REGEXP_SPECIAL_CHARS_REGEX, '\\$&')
       .replaceAll('/', '\\/')
       .replaceAll('*', '.*')
-      .replace(/_dblquote_|_/g, match =>
-        match === '_dblquote_' ? '(?:"|_dblquote_)' : '(?:\\s+|[_:])',
+      .replace(
+        CASE_NAME_TOKEN_REGEX,
+        match => ESCAPED_TOKEN_TO_PATTERN.get(match) ?? '(?:\\s+|[_:])',
       );
     alternatives.add(escaped);
   };
@@ -411,13 +421,10 @@ export function resolveTestSelection(
   };
 }
 
-function resolveDefaultChromePath(
+export function resolveDefaultChromePath(
   devtoolsRoot: string,
   targetBuildDir: string,
 ): string | undefined {
-  if (!fs.existsSync(path.join(devtoolsRoot, 'front_end'))) {
-    return undefined;
-  }
   const platform = os.platform();
   let cftRel: string | undefined;
   if (platform === 'linux') {
@@ -477,6 +484,18 @@ export function parseNonNegativeInt(
     );
   }
   return Number.parseInt(raw, 10);
+}
+
+// Parses the option in `names` that comes last on the command line. An option
+// can have a second name, e.g. the one that Chromium's test infrastructure
+// uses for it.
+function parseNonNegativeIntOption(
+  optionTokens: ReadonlyArray<{name: string; value: string | undefined}>,
+  names: string[],
+  fallback: number,
+): number {
+  const last = optionTokens.findLast(token => names.includes(token.name));
+  return last ? parseNonNegativeInt(last.name, last.value, fallback) : fallback;
 }
 
 export interface ExecuteTestRunsOptions {
@@ -615,6 +634,14 @@ async function main(): Promise<void> {
     repeat: {
       type: 'string',
     },
+    // Chromium's test infrastructure uses these names for --repeat and
+    // --retries. Its bots pass them when they run failed tests again.
+    'isolated-script-test-repeat': {
+      type: 'string',
+    },
+    'isolated-script-test-launcher-retry-limit': {
+      type: 'string',
+    },
     'expectations-file': {
       type: 'string',
     },
@@ -645,13 +672,21 @@ async function main(): Promise<void> {
     tokens: true,
   });
 
+  const optionTokens = tokens.filter(token => token.kind === 'option');
   const shouldRetry = values.retry === true;
-  const retries = parseNonNegativeInt(
-    'retries',
-    values.retries,
+  const retries = parseNonNegativeIntOption(
+    optionTokens,
+    ['retries', 'isolated-script-test-launcher-retry-limit'],
     shouldRetry ? 2 : 0,
   );
-  const repeat = Math.max(1, parseNonNegativeInt('repeat', values.repeat, 1));
+  const repeat = Math.max(
+    1,
+    parseNonNegativeIntOption(
+      optionTokens,
+      ['repeat', 'isolated-script-test-repeat'],
+      1,
+    ),
+  );
   const isolatedScriptTestOutput =
     typeof values['isolated-script-test-output'] === 'string'
       ? path.resolve(callerCwd, values['isolated-script-test-output'])

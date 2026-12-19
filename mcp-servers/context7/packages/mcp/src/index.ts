@@ -17,6 +17,7 @@ import {
   extractClientInfoFromUserAgent,
   envelopeClientInfo,
   clientConversationId,
+  userAgentLabel,
 } from "./lib/utils.js";
 import express from "express";
 import { Command, InvalidArgumentError, Option } from "commander";
@@ -37,8 +38,7 @@ import {
   CODE_TOOLS,
   QUERY_DOCS_TOOL,
   RESOLVE_LIBRARY_ID_TOOL,
-  SUBMIT_DOCS_FEEDBACK_TOOL,
-  type ExperimentalTool,
+  type ExperimentalToolSet,
 } from "./lib/tool-names.js";
 import {
   createInstructionsExperiment,
@@ -46,7 +46,7 @@ import {
 } from "./lib/instructions-experiment.js";
 import { aliasArgs, GLOBAL_ALIASES, QUERY_DOCS_ALIASES } from "./lib/tool-args.js";
 import { registerExperimentalTools } from "./lib/experimental-tools.js";
-import { serverInstructions } from "./lib/server-instructions.js";
+import { sessionInstructions } from "./lib/server-instructions.js";
 import { queryDocsDescription, resolveLibraryIdDescription } from "./lib/tool-descriptions.js";
 import { TASKS_EXTENSION } from "./lib/code-task.js";
 import { installProcessShutdown } from "./lib/process-shutdown.js";
@@ -191,7 +191,7 @@ let stdioApiKey: string | undefined;
 let stdioClientInfo: { ide?: string; version?: string } | undefined;
 // One session ID per stdio process.
 let stdioSessionId: string | undefined;
-let stdioExperimentalTools: readonly ExperimentalTool[] = [];
+let stdioExperimentalTools: ExperimentalToolSet;
 
 /**
  * Get the effective client context
@@ -289,17 +289,16 @@ function filterBatchSelfCancellations(body: unknown): {
 }
 
 /**
- * Builds the server for one request (HTTP) or one connection (stdio). `experimentalTools` are
+ * Builds the server for one request (HTTP) or one connection (stdio). `enabled` are
  * the experimental tools to list; `signedIn` says the caller sent a credential, whose dashboard
  * choice can change the list; `teamMember` is the caller in its teamspace, whose skills it serves.
  */
 function createMcpServer(
   mcpContext: McpRequestContext,
-  experimentalTools: readonly ExperimentalTool[],
+  enabled: ExperimentalToolSet,
   signedIn: boolean,
   teamMember?: TeamMember
 ) {
-  const enabled: ReadonlySet<ExperimentalTool> = new Set(experimentalTools);
   const session = instructionsExperiment.sessionConfig(requestContext.getStore()?.instructionsArm);
   // The lists also differ by arm while the instructions A/B test runs.
   const callerHint =
@@ -339,11 +338,7 @@ function createMcpServer(
       "resources/templates/list": STATIC_CACHE_HINT,
       "server/discover": callerHint,
     },
-    instructions: serverInstructions({
-      base: session.instructions,
-      codeTools: enabled.has(CODE_TOOLS),
-      feedbackRequest: enabled.has(SUBMIT_DOCS_FEEDBACK_TOOL),
-    }),
+    instructions: sessionInstructions(enabled, session),
   };
   const server = mcpInstrumentation
     ? mcpInstrumentation.createServer(serverInfo, serverOptions, mcpContext)
@@ -591,7 +586,7 @@ async function main() {
         const context = requestContext.getStore();
         return createMcpServer(
           mcpContext,
-          context?.experimentalTools ?? [],
+          context?.experimentalTools ?? new Set(),
           !!context?.apiKey,
           context?.teamMember
         );
@@ -601,13 +596,19 @@ async function main() {
         // The SDK reports each 4xx answer to a malformed client request as a new
         // Error whose stack only names SDK internals, so those log
         // their message alone. If the SDK rewords them, the stacks come back.
-        onerror: (error) =>
-          console.error(
-            "MCP handler error:",
-            error instanceof Error && /^(Rejected |Unsupported Media Type)/.test(error.message)
-              ? error.message
-              : error
-          ),
+        // The message names the missing header but not who sent it, so the request's
+        // User-Agent is added, as the same label the metrics use.
+        onerror: (error) => {
+          if (error instanceof Error && /^(Rejected |Unsupported Media Type)/.test(error.message)) {
+            console.error(
+              "MCP handler error:",
+              error.message,
+              `userAgent=${userAgentLabel(requestContext.getStore()?.clientInfo)}`
+            );
+            return;
+          }
+          console.error("MCP handler error:", error);
+        },
       }
     );
     const mcpHandler = mcpInstrumentation
@@ -696,13 +697,14 @@ async function main() {
         // Every experimental tool by URL flag; else the signed-in user's dashboard choice, from the
         // in-memory snapshot when the hosted server has one, or else the cached API lookup. Only
         // POST carries MCP messages.
-        context.experimentalTools = experimental
+        const choice = experimental
           ? EXPERIMENTAL_TOOL_NAMES
           : req.method !== "POST"
             ? []
             : isSnapshotEnabled()
               ? snapshotExperimentalTools(apiKey)
               : await fetchExperimentalTools(context);
+        context.experimentalTools = new Set(choice);
         // The caller's teamspace, from the in-memory snapshot: its skills are listed next to
         // context7-mcp. Over stdio, or without the snapshot, there is none.
         context.teamMember = req.method === "POST" ? teamMemberOf(apiKey) : undefined;
@@ -929,7 +931,7 @@ async function main() {
       isEnabledFlag(process.env.CONTEXT7_RESEARCH_PREVIEW);
     stdioSessionId = randomUUID();
     // Read once at start: a dashboard change shows after the client restarts the server.
-    stdioExperimentalTools = stdioExperimental
+    const choice = stdioExperimental
       ? EXPERIMENTAL_TOOL_NAMES
       : await fetchExperimentalTools(
           { apiKey: stdioApiKey, transport: "stdio", sessionId: stdioSessionId },
@@ -938,6 +940,7 @@ async function main() {
               `Could not read your experimental tools choice: ${cause}. The server lists no experimental tools until it restarts.`
             )
         );
+    stdioExperimentalTools = new Set(choice);
     const rawStdioTransport = new StdioServerTransport();
     const stdioTransport = mcpInstrumentation
       ? mcpInstrumentation.instrumentStdioTransport(rawStdioTransport)

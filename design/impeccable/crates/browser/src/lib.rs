@@ -11,9 +11,15 @@
 //! WASM-BUNDLE.md in the detector repo).
 //!
 //! Wired into `impeccable detect` through [`impeccable_detect::UrlEngine`]:
-//! a single URL uses `detect_url` (`waitUntil: 'networkidle0'`, `settleMs:
-//! 0`); several URLs share one browser through [`SharedBrowser`]
-//! (`createBrowserDetector()`: `waitUntil: 'load'`, `settleMs: 100`).
+//! a single URL uses `detect_url` (`waitUntil: 'domcontentloaded'`,
+//! `settleMs: 0`); several URLs share one browser through [`SharedBrowser`]
+//! (`createBrowserDetector()`: `waitUntil: 'domcontentloaded'`, `settleMs:
+//! 100`). Both entry points start detection as soon as the document is
+//! parsed (issue #1745): `goto` returns at DOMContentLoaded instead of
+//! waiting for the network to go idle or for the load event, so findings can
+//! reflect the page before late assets finish loading. The settle delays
+//! stay as they were (0 and 100 ms), and a document that never becomes
+//! ready still ends at the 30-second navigation deadline.
 //!
 //! Before any rule runs, the loaded page is classified ([`validity`]): a bot
 //! challenge, an HTTP error page, or a page that is only a consent wall is
@@ -47,6 +53,7 @@ pub mod response_capture;
 pub mod html_snapshot;
 pub mod hover_shift;
 pub mod discovery;
+pub mod element_measure;
 pub mod fullpage;
 pub mod screenshot_contrast;
 pub mod snapshot_engine;
@@ -112,10 +119,25 @@ impl BrowserEngine {
             == Some("true")
     }
 
-    /// `launchBrowser()`: discover, then launch headless.
+    fn no_sandbox_for_target(&self, target_url: Option<&str>) -> bool {
+        acquire::allow_no_sandbox_for_target(
+            self.dangerous_no_sandbox(),
+            discovery::in_macos_seatbelt(),
+            target_url,
+        )
+    }
+
+    /// `launchBrowser()`: discover, then launch headless (no target URL -> fail closed on Seatbelt fallback).
     pub fn launch(&self) -> Result<Browser, EngineError> {
+        self.launch_for_target(None)
+    }
+
+    /// Discover and launch headless for `target_url`, permitting the macOS
+    /// Seatbelt nested-sandbox fallback strictly for local `file://` and
+    /// loopback targets.
+    pub fn launch_for_target(&self, target_url: Option<&str>) -> Result<Browser, EngineError> {
         let exe = discovery::find_browser(&self.env).map_err(EngineError::new)?;
-        Browser::launch(&exe, &self.launch_args(), self.dangerous_no_sandbox())
+        Browser::launch(&exe, &self.launch_args(), self.no_sandbox_for_target(target_url))
             .map_err(|e| EngineError::new(e.message))
     }
 }
@@ -126,7 +148,7 @@ impl UrlEngine for BrowserEngine {
     }
 
     fn detect_url_scan(&self, url: &str, options: &ScanOptions) -> Result<UrlScan, EngineError> {
-        detect_url_impl(self, url, options, "networkidle0", 0, None)
+        detect_url_impl(self, url, options, "domcontentloaded", 0, None)
     }
 
     fn detect_cdp_scan(
@@ -138,10 +160,30 @@ impl UrlEngine for BrowserEngine {
         attach::detect_cdp(endpoint, target, options)
     }
 
+    fn measure_element_url(
+        &self,
+        url: &str,
+        selector: &str,
+        options: &ScanOptions,
+    ) -> Result<impeccable_detect::element_measure::ElementMeasure, EngineError> {
+        element_measure::measure_element_url(self, url, selector, options)
+    }
+
+    fn measure_element_cdp(
+        &self,
+        endpoint: &impeccable_detect::cdp_endpoint::CdpEndpoint,
+        target: Option<&str>,
+        selector: &str,
+        options: &ScanOptions,
+    ) -> Result<impeccable_detect::element_measure::ElementMeasure, EngineError> {
+        element_measure::measure_element_cdp(endpoint, target, selector, options)
+    }
+
     fn open_shared(&self) -> Option<Box<dyn SharedBrowser + '_>> {
         Some(Box::new(SharedBrowserHandle {
             engine: self,
             browser: RefCell::new(None),
+            browser_no_sandbox: std::cell::Cell::new(false),
             launch_error: RefCell::new(None),
         }))
     }
@@ -155,6 +197,7 @@ impl UrlEngine for BrowserEngine {
 pub struct SharedBrowserHandle<'a> {
     engine: &'a BrowserEngine,
     browser: RefCell<Option<Browser>>,
+    browser_no_sandbox: std::cell::Cell<bool>,
     launch_error: RefCell<Option<String>>,
 }
 
@@ -167,11 +210,28 @@ impl SharedBrowser for SharedBrowserHandle<'_> {
         if let Some(msg) = self.launch_error.borrow().as_ref() {
             return Err(EngineError::new(msg.clone()));
         }
+        let (clean_url, _) = split_scan_url(url);
+        let want_no_sandbox = self.engine.no_sandbox_for_target(Some(clean_url.as_str()));
+        // Never reuse a `--no-sandbox` browser launched for a local target to
+        // scan a non-local URL: close it and launch a sandboxed browser instead.
+        if self.browser.borrow().is_some() && self.browser_no_sandbox.get() && !want_no_sandbox {
+            if let Some(b) = self.browser.borrow_mut().take() {
+                b.close();
+            }
+            self.browser_no_sandbox.set(false);
+        }
         if self.browser.borrow().is_none() {
-            match self.engine.launch() {
-                Ok(b) => *self.browser.borrow_mut() = Some(b),
+            match self.engine.launch_for_target(Some(clean_url.as_str())) {
+                Ok(b) => {
+                    *self.browser.borrow_mut() = Some(b);
+                    self.browser_no_sandbox.set(want_no_sandbox);
+                }
                 Err(e) => {
-                    *self.launch_error.borrow_mut() = Some(e.message.clone());
+                    // Don't poison subsequent local targets if a non-local URL failed
+                    // to launch a sandboxed browser inside macOS Seatbelt.
+                    if want_no_sandbox || !discovery::in_macos_seatbelt() {
+                        *self.launch_error.borrow_mut() = Some(e.message.clone());
+                    }
                     return Err(e);
                 }
             }
@@ -180,13 +240,14 @@ impl SharedBrowser for SharedBrowserHandle<'_> {
         let Some(browser) = guard.as_mut() else {
             return Err(EngineError::new(discovery::NOT_FOUND_MESSAGE));
         };
-        detect_url_impl(self.engine, url, options, "load", 100, Some(browser))
+        detect_url_impl(self.engine, url, options, "domcontentloaded", 100, Some(browser))
     }
 
     fn close(&self) {
         if let Some(b) = self.browser.borrow_mut().take() {
             b.close();
         }
+        self.browser_no_sandbox.set(false);
     }
 
     fn ensure_launched(&self) -> Result<(), EngineError> {
@@ -196,9 +257,22 @@ impl SharedBrowser for SharedBrowserHandle<'_> {
         if self.browser.borrow().is_some() {
             return Ok(());
         }
-        match self.engine.launch() {
+        // Inside macOS Seatbelt, `--no-sandbox` depends on whether each target
+        // URL is strictly local; validate browser discovery eagerly here and
+        // defer the actual launch until `detect_url_scan` has the first URL.
+        if discovery::in_macos_seatbelt() && !self.engine.dangerous_no_sandbox() {
+            return discovery::find_browser(&self.engine.env)
+                .map(|_| ())
+                .map_err(|msg| {
+                    *self.launch_error.borrow_mut() = Some(msg.clone());
+                    EngineError::new(msg)
+                });
+        }
+        let want_no_sandbox = self.engine.no_sandbox_for_target(None);
+        match self.engine.launch_for_target(None) {
             Ok(b) => {
                 *self.browser.borrow_mut() = Some(b);
+                self.browser_no_sandbox.set(want_no_sandbox);
                 Ok(())
             }
             Err(e) => {
@@ -582,7 +656,11 @@ fn detect_url_impl(
             .map_err(EngineError::new)?;
             step(profile, "setup", "read-browser-script", url, || ());
             let launched = step(profile, "load", "launch-browser", url, || {
-                Browser::launch(&exe, &engine.launch_args(), engine.dangerous_no_sandbox())
+                Browser::launch(
+                    &exe,
+                    &engine.launch_args(),
+                    engine.no_sandbox_for_target(Some(url)),
+                )
             })
             .map_err(cdp_err)?;
             owned.insert(launched)

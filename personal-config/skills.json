@@ -99,7 +99,7 @@
       "description": "On-demand extended software engineering, TDD, spec/ticket planning, Matt Pocock workflows, Ponytail sub-commands, and writing skills.",
       "skills": {
         "ask-matt": "skills/mattpocock-skills/skills/engineering/ask-matt",
-        "chief-of-staff": "skills/mattpocock-skills/skills/in-progress/chief-of-staff",
+        "chief-of-staff": null,
         "claude-handoff": "skills/mattpocock-skills/skills/in-progress/claude-handoff",
         "codebase-design": "skills/mattpocock-skills/skills/engineering/codebase-design",
         "domain-modeling": "skills/mattpocock-skills/skills/engineering/domain-modeling",
@@ -127,7 +127,7 @@
         "retro": "skills/mattpocock-skills/skills/engineering/retro",
         "scaffold-exercises": "skills/mattpocock-skills/skills/misc/scaffold-exercises",
         "setup-matt-pocock-skills": "skills/mattpocock-skills/skills/engineering/setup-matt-pocock-skills",
-        "setup-pre-commit": "skills/mattpocock-skills/skills/misc/setup-pre-commit",
+        "setup-pre-commit": null,
         "setup-ts-deep-modules": "skills/mattpocock-skills/skills/in-progress/setup-ts-deep-modules",
         "skill-autopilot": "tools/skill-autopilot/skill-autopilot",
         "skill-inspector": "tools/skillspector/skills/skill-inspector",

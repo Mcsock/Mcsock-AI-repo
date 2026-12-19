@@ -9,6 +9,7 @@ from watchdog.events import (
     FileClosedNoWriteEvent,
     FileCreatedEvent,
     FileModifiedEvent,
+    FileMovedEvent,
     FileOpenedEvent,
 )
 
@@ -17,6 +18,7 @@ from rembg.commands.p_command import p_command
 # rembg.commands re-exports the command under the module's own name, so fetch
 # the module itself to patch the names it looks up.
 p_module = importlib.import_module("rembg.commands.p_command")
+i_module = importlib.import_module("rembg.commands.i_command")
 
 
 def jpeg(color):
@@ -53,6 +55,8 @@ def watch_events(monkeypatch):
             stop = self.path / "stop.txt"
             stop.write_text("stop")
             for event in [*events, FileCreatedEvent(str(stop))]:
+                if isinstance(event, FileMovedEvent):
+                    pathlib.Path(event.src_path).rename(event.dest_path)
                 self.handler.dispatch(event)
 
         def stop(self):
@@ -156,3 +160,140 @@ def test_watch_ignores_events_from_reading_a_kept_input(
     assert photo.exists()
     # Once for the initial pass and once for the modification.
     assert result.output.count("input kept") == 2
+
+
+def test_watch_processes_renamed_image(tmp_path, processed, watch_events):
+    src, dst = tmp_path / "in", tmp_path / "out"
+    src.mkdir()
+    staged = src / "staged.jpg"
+    photo = src / "photo.jpg"
+    data = jpeg("blue")
+    staged.write_bytes(data)
+    watch_events.append(FileMovedEvent(str(staged), str(photo)))
+
+    result = run("-w", src, dst)
+
+    assert result.exit_code == 0
+    assert (dst / "photo.png").is_file()
+    assert processed == [data, data]  # Initial scan, then the rename.
+
+
+def test_watch_only_stops_on_exact_stop_file_name(tmp_path, processed, watch_events):
+    src, dst = tmp_path / "in", tmp_path / "out"
+    src.mkdir()
+    nonstop = src / "nonstop.txt"
+    nonstop.write_text("keep me")
+    watch_events.append(FileCreatedEvent(str(nonstop)))
+
+    result = run("-w", src, dst)
+
+    assert result.exit_code == 0
+    assert nonstop.read_text() == "keep me"
+    assert not (src / "stop.txt").exists()
+
+
+def encoded(fmt):
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), "red").save(buf, format=fmt)
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("fmt", ["PNG", "JPEG", "TGA", "PPM"])
+def test_is_image_accepts_formats_pillow_reads(tmp_path, fmt):
+    path = tmp_path / "picture"
+    path.write_bytes(encoded(fmt))
+
+    assert p_module._is_image(path)
+
+
+@pytest.mark.parametrize(
+    "data", [b"", b"just some notes", b"%PDF-1.7\n", b"\xff\xd8\xff"]
+)
+def test_is_image_rejects_files_pillow_cannot_identify(tmp_path, data):
+    path = tmp_path / "file"
+    path.write_bytes(data)
+
+    assert not p_module._is_image(path)
+
+
+def test_is_image_rejects_missing_file(tmp_path):
+    assert not p_module._is_image(tmp_path / "gone.png")
+
+
+def test_is_image_lets_other_errors_reach_remove(tmp_path, monkeypatch):
+    """A decompression bomb is an image; `remove` should report it, not skip it."""
+    path = tmp_path / "huge.png"
+    path.write_bytes(encoded("PNG"))
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1)
+
+    assert p_module._is_image(path)
+
+
+def test_only_images_are_processed(tmp_path, processed):
+    src, dst = tmp_path / "in", tmp_path / "out"
+    src.mkdir()
+    (src / "photo.tga").write_bytes(encoded("TGA"))
+    (src / "photo2.ppm").write_bytes(encoded("PPM"))
+    (src / "notes.txt").write_text("not an image")
+    (src / "broken.jpg").write_bytes(b"\xff\xd8\xff")
+
+    result = run(src, dst)
+
+    assert result.exit_code == 0, result.output
+    assert sorted(p.name for p in dst.iterdir()) == ["photo.png", "photo2.png"]
+    assert len(processed) == 2
+
+
+@pytest.mark.parametrize("extras", ["{not json", "nope", "5", "[1]"])
+def test_invalid_extras_are_rejected(tmp_path, monkeypatch, extras):
+    def fail(*args, **kwargs):
+        raise AssertionError("must be rejected before the model is loaded")
+
+    monkeypatch.setattr(p_module, "new_session", fail)
+    monkeypatch.setattr(p_module, "remove", fail)
+    src, dst = tmp_path / "in", tmp_path / "out"
+    src.mkdir()
+    (src / "photo.jpg").write_bytes(jpeg("red"))
+
+    result = run("-d", "-x", extras, src, dst)
+
+    assert result.exit_code == 2
+    assert "extras must be a valid JSON string" in result.output
+    # Nothing was processed, so nothing may be deleted or created.
+    assert (src / "photo.jpg").exists()
+    assert not dst.exists()
+
+
+def test_valid_extras_reach_the_session(tmp_path, monkeypatch):
+    seen = {}
+
+    def record_session_kwargs(model, **kwargs):
+        seen.update(kwargs)
+        return None
+
+    monkeypatch.setattr(p_module, "new_session", record_session_kwargs)
+    monkeypatch.setattr(p_module, "remove", lambda *args, **kwargs: b"cutout")
+    src, dst = tmp_path / "in", tmp_path / "out"
+    src.mkdir()
+
+    result = run("-x", '{"model_path": "/tmp/model.onnx"}', src, dst)
+
+    assert result.exit_code == 0, result.output
+    assert seen["model_path"] == "/tmp/model.onnx"
+
+
+@pytest.mark.parametrize("extras", ["{not json", "nope", "5", "[1]"])
+def test_i_command_rejects_invalid_extras(monkeypatch, tmp_path, extras):
+    def fail(*args, **kwargs):
+        raise AssertionError("must be rejected before the model is loaded")
+
+    monkeypatch.setattr(i_module, "new_session", fail)
+    monkeypatch.setattr(i_module, "remove", fail)
+    src, dst = tmp_path / "in.png", tmp_path / "out.png"
+    src.write_bytes(b"not an image")
+
+    result = CliRunner().invoke(i_module.i_command, ["-x", extras, str(src), str(dst)])
+
+    assert result.exit_code == 2
+    assert "extras must be a valid JSON string" in result.output
+    assert not dst.exists()

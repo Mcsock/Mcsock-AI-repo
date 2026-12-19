@@ -1,8 +1,6 @@
-/**
- * @license
- * Copyright 2025 Google LLC
- * SPDX-License-Identifier: Apache-2.0
- */
+// Copyright 2025 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import {
   ConsoleCollector,
@@ -200,6 +198,7 @@ export class McpPage implements ContextPage {
   #focusEmulationRequested = false;
   #disposed = false;
   #closed = false;
+  #pageClosed = false;
 
   // Snapshot
   textSnapshot: TextSnapshot | null = null;
@@ -221,6 +220,7 @@ export class McpPage implements ContextPage {
   // Dialog
   #dialog?: Dialog;
   #dialogHandler: (dialog: Dialog) => void;
+  #pageCloseHandler: () => void;
 
   // Screencast
   #screenRecorder: ScreenRecorderData | null = null;
@@ -255,6 +255,15 @@ export class McpPage implements ContextPage {
     this.isolatedContextName = options.isolatedContextName;
     this.#dialogHandler = (dialog: Dialog): void => {
       this.#dialog = dialog;
+    };
+    this.#pageCloseHandler = (): void => {
+      if (this.#closed || this.#disposed) {
+        return;
+      }
+      if (this.target.type() === 'tab') {
+        this.#pageClosed = !this.target.isUnloaded();
+        this.#resetPageState();
+      }
     };
   }
 
@@ -297,7 +306,7 @@ export class McpPage implements ContextPage {
   }
 
   url(): string {
-    return this.#pptrPage?.url() ?? this.target.url();
+    return this.#pptrPage?.url() || this.target.url();
   }
 
   get targetId(): string {
@@ -322,30 +331,43 @@ export class McpPage implements ContextPage {
     return isPlaceholderTitle(info.title, info.url) ? '' : info.title;
   }
 
+  isUnloaded(): boolean {
+    if (this.#closed || this.#disposed || this.#pptrPage) {
+      return false;
+    }
+    return this.target.isUnloaded();
+  }
+
   isClosed(): boolean {
-    if (this.#closed) {
+    if (this.#closed || this.#disposed) {
+      return true;
+    }
+    if (this.target.isUnloaded()) {
+      return false;
+    }
+    if (this.#pageClosed) {
       return true;
     }
     if (this.#pptrPage) {
       return this.#pptrPage.isClosed();
     }
-    return this.#disposed;
+    return false;
   }
 
   async close(): Promise<void> {
     this.#closed = true;
-    const page =
-      this.#pptrPage ??
-      (await this.target.page()) ??
-      (await this.target.asPage());
     this.dispose();
-    await page?.close({runBeforeUnload: false});
+    await this.target.close();
   }
 
   async init(options?: {emulateFocus?: boolean}): Promise<void> {
     if (this.#disposed) {
       throw new Error(`McpPage (id=${this.id}) has already been disposed.`);
     }
+    if (this.#pageClosed && !this.target.isUnloaded()) {
+      throw new Error(`McpPage (id=${this.id}) is closed.`);
+    }
+    this.#pageClosed = false;
     if (!this.#initPromise) {
       this.#initPromise = this.#doInit().catch(err => {
         this.#initPromise = undefined;
@@ -357,6 +379,7 @@ export class McpPage implements ContextPage {
     if (
       options?.emulateFocus !== false &&
       !this.#disposed &&
+      this.#pptrPage &&
       !this.#focusEmulationRequested
     ) {
       // Prevent duplicate requests while pending and after success.
@@ -367,7 +390,9 @@ export class McpPage implements ContextPage {
 
   async #doInit(): Promise<void> {
     if (!this.#pptrPage) {
-      const page = (await this.target.page()) ?? (await this.target.asPage());
+      const page = this.target.isUnloaded()
+        ? await this.target.load()
+        : ((await this.target.page()) ?? (await this.target.asPage()));
       if (!page) {
         throw new Error(
           `Failed to initialize Puppeteer Page for target ${this.target.url()}`,
@@ -382,6 +407,8 @@ export class McpPage implements ContextPage {
         this.#config,
       );
       page.on('dialog', this.#dialogHandler);
+      page.on('close', this.#pageCloseHandler);
+      page.on('framenavigatednewdocument', this.#onNewDocument);
       this.#networkCollector = new NetworkCollector(page, {
         maxNavigationSaved: this.#config.resolved.maxNavigationSaved,
       });
@@ -407,6 +434,8 @@ export class McpPage implements ContextPage {
     await this.#initDevToolsUniverseNoThrow();
     if (this.#disposed) {
       this.dispose();
+    } else if (!this.#pptrPage) {
+      this.#cleanupPageResources();
     }
   }
 
@@ -935,9 +964,26 @@ export class McpPage implements ContextPage {
     return helper.waitForEventsAfterAction(action, options);
   }
 
-  dispose(): void {
-    this.#disposed = true;
+  #onNewDocument = (frame: Frame): void => {
+    if (frame === this.#pptrPage?.mainFrame()) {
+      this.#clearSnapshot();
+    }
+  };
+
+  #clearSnapshot(): void {
+    this.textSnapshot = null;
+    this.uniqueBackendNodeIdToMcpId.clear();
+    for (const handle of this.extraHandles) {
+      void handle.dispose().catch(error => {
+        logger?.('Failed to dispose a retained snapshot element', error);
+      });
+    }
+    this.extraHandles = [];
+  }
+
+  #cleanupPageResources(): void {
     this.#isRunningPerformanceTrace = false;
+    this.#dialog = undefined;
     this.disposeCommentBridge();
     if (this.#screenRecorder) {
       const {recorder} = this.#screenRecorder;
@@ -947,6 +993,9 @@ export class McpPage implements ContextPage {
       });
     }
     this.#pptrPage?.off('dialog', this.#dialogHandler);
+    this.#pptrPage?.off('close', this.#pageCloseHandler);
+    this.#pptrPage?.off('framenavigatednewdocument', this.#onNewDocument);
+    this.#clearSnapshot();
     void this.#networkOverrideManager?.dispose();
     this.#networkCollector?.dispose();
     this.#consoleCollector?.dispose();
@@ -954,11 +1003,28 @@ export class McpPage implements ContextPage {
     this.#logpointManager = undefined;
     const devtoolsUniverse = this.#devtoolsUniverse;
     this.#devtoolsUniverse = undefined;
+    this.#webAuthnEnabled = false;
     this.#webAuthnAuthenticator = undefined;
     devtoolsUniverse?.universe.dispose();
     void devtoolsUniverse?.session.detach().catch(e => {
       logger?.('Failed to detach DevTools session', e);
     });
+  }
+
+  #resetPageState(): void {
+    this.#cleanupPageResources();
+    this.#pptrPage = undefined;
+    this.#initPromise = undefined;
+    this.#focusEmulationRequested = false;
+    this.#networkOverrideManager = undefined;
+    this.#networkCollector = undefined;
+    this.#consoleCollector = undefined;
+    this.emulationSettings = {};
+  }
+
+  dispose(): void {
+    this.#disposed = true;
+    this.#cleanupPageResources();
   }
 
   async mockNetwork(input: NetworkMockInput): Promise<NetworkOverride> {
@@ -1291,11 +1357,9 @@ export class McpPage implements ContextPage {
   async resolveUidToBackendNodeId(
     uid: string,
   ): Promise<{backendNodeId: number; targetId?: string} | undefined> {
-    const target = this.target;
+    const target = this.#pptrPage?.target();
     const targetId =
-      Boolean(target) &&
-      '_targetId' in target &&
-      typeof target._targetId === 'string'
+      target && '_targetId' in target && typeof target._targetId === 'string'
         ? target._targetId
         : undefined;
     const node = this.getAXNodeByUid(uid);

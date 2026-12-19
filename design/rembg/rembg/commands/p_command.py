@@ -2,10 +2,10 @@ import json
 import pathlib
 import sys
 import time
-from typing import List, cast
+from typing import List, Union, cast
 
 import click
-import filetype
+from PIL import Image, UnidentifiedImageError
 from tqdm import tqdm
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
@@ -13,6 +13,22 @@ from watchdog.observers import Observer
 from ..bg import remove
 from ..session_factory import new_session
 from ..sessions import sessions, sessions_names
+
+
+def _is_image(path: pathlib.Path) -> bool:
+    """Whether Pillow recognises `path` as an image, reading only its header.
+
+    Files Pillow cannot identify or read are skipped. Any other error (a
+    decompression bomb, say) counts as an image so that `remove` reports it
+    instead of the file being skipped without a word.
+    """
+    try:
+        with Image.open(path):
+            return True
+    except (UnidentifiedImageError, OSError):
+        return False
+    except Exception:
+        return True
 
 
 def _billable_count(inputs: List[pathlib.Path], output: pathlib.Path) -> int:
@@ -26,8 +42,7 @@ def _billable_count(inputs: List[pathlib.Path], output: pathlib.Path) -> int:
     for each_input in inputs:
         if each_input.is_dir():
             continue
-        mimetype = filetype.guess(each_input)
-        if mimetype is None or mimetype.mime.find("image") < 0:
+        if not _is_image(each_input):
             continue
         if (output / each_input.name).with_suffix(".png").exists():
             continue
@@ -235,19 +250,17 @@ def p_command(
     Returns:
         None
     """
-    try:
-        kwargs.update(json.loads(extras))
-    except Exception:
-        pass
+    if extras:
+        try:
+            kwargs.update(json.loads(extras))
+        except Exception:
+            raise click.BadParameter("extras must be a valid JSON string")
 
     session = new_session(model, **kwargs)
 
     def process(each_input: pathlib.Path) -> None:
         try:
-            mimetype = filetype.guess(each_input)
-            if mimetype is None:
-                return
-            if mimetype.mime.find("image") < 0:
+            if not _is_image(each_input):
                 return
 
             each_output = (output / each_input.name).with_suffix(".png")
@@ -295,27 +308,39 @@ def p_command(
         should_watch = True
         observer = Observer()
 
+        # Only creations, writes and renames can produce a new image to
+        # process. Every other event (deleted, opened, closed, ...) is left to
+        # FileSystemEventHandler's no-op defaults. That includes the "opened"
+        # and "closed_no_write" events Linux reports when process() reads a
+        # file, which would otherwise check the same file again and again.
         class EventHandler(FileSystemEventHandler):
-            def on_any_event(self, event: FileSystemEvent) -> None:
-                src_path = cast(str, event.src_path)
-                # On Linux, process() opening the file is reported as "opened"
-                # and "closed_no_write" events. Reacting to those would check
-                # the same file again and again.
-                if (
-                    not (
-                        event.is_directory
-                        or event.event_type
-                        in ["deleted", "closed", "closed_no_write", "opened"]
-                    )
-                    and pathlib.Path(src_path).exists()
-                ):
-                    if src_path.endswith("stop.txt"):
-                        nonlocal should_watch
-                        should_watch = False
-                        pathlib.Path(src_path).unlink()
-                        return
+            def on_created(self, event: FileSystemEvent) -> None:
+                self._handle(event, event.src_path)
 
-                    process(pathlib.Path(src_path))
+            def on_modified(self, event: FileSystemEvent) -> None:
+                self._handle(event, event.src_path)
+
+            def on_moved(self, event: FileSystemEvent) -> None:
+                # After a rename the old path no longer exists.
+                self._handle(event, event.dest_path)
+
+            def _handle(
+                self, event: FileSystemEvent, event_path: Union[str, bytes]
+            ) -> None:
+                if event.is_directory or not event_path:
+                    return
+
+                path = pathlib.Path(cast(str, event_path))
+                if not path.exists():
+                    return
+
+                if path.name == "stop.txt":
+                    nonlocal should_watch
+                    should_watch = False
+                    path.unlink()
+                    return
+
+                process(path)
 
         event_handler = EventHandler()
         observer.schedule(event_handler, str(input), recursive=False)

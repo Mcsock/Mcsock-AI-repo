@@ -1,8 +1,6 @@
-/**
- * @license
- * Copyright 2026 Google LLC
- * SPDX-License-Identifier: Apache-2.0
- */
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import assert from 'node:assert';
 import {describe, it} from 'node:test';
@@ -19,13 +17,16 @@ import {
   DevTools,
   Frame,
   Locator,
+  TargetType,
 } from '../src/third_party/browser.js';
 import type {JSONSchema7Definition} from '../src/third_party/index.js';
 import type {TextSnapshotNode} from '../src/types.js';
 
 import {
+  createMockAXNode,
   createMockCDPSession,
   createMockDialog,
+  createMockElementHandle,
   createMockMcpResponse,
   createMockPuppeteerPage,
   createMockPuppeteerTarget,
@@ -536,7 +537,24 @@ describe('McpPage', () => {
       sinon.assert.notCalled(target.page);
     });
 
-    it('closes the underlying page without running init()', async () => {
+    it('clears retained snapshot handles even if their disposal fails', async () => {
+      const target = createMockPuppeteerTarget();
+      const page = new McpPage(target, 1, {
+        config: createMockServerConfig(),
+        locatorClass: Locator,
+      });
+      const {handle} = createMockElementHandle();
+      handle.dispose.rejects(new Error('Session closed'));
+      page.extraHandles = [handle];
+
+      page.dispose();
+      await new Promise<void>(resolve => setImmediate(resolve));
+
+      sinon.assert.calledOnceWithExactly(handle.dispose);
+      assert.deepStrictEqual(page.extraHandles, []);
+    });
+
+    it('closes the underlying target without running init()', async () => {
       const pptrPage = createMockPuppeteerPage();
       const target = createMockPuppeteerTarget({page: pptrPage});
       const mcpPage = new McpPage(target, 1, {
@@ -547,9 +565,8 @@ describe('McpPage', () => {
       await mcpPage.close();
 
       assert.strictEqual(mcpPage.isClosed(), true);
-      sinon.assert.calledOnceWithExactly(pptrPage.close, {
-        runBeforeUnload: false,
-      });
+      sinon.assert.calledOnceWithExactly(target.close);
+      sinon.assert.notCalled(target.page);
       sinon.assert.notCalled(pptrPage.emulateFocusedPage);
     });
 
@@ -2887,5 +2904,178 @@ describe('McpPage logpoints', () => {
     mcpPage.dispose();
 
     sinon.assert.calledOnce(dispose);
+  });
+});
+
+describe('McpPage unloaded tabs', () => {
+  it('calls target.load() during init() when target is unloaded', async () => {
+    const loadedPptrPage = createMockPuppeteerPage();
+    loadedPptrPage.url.returns('');
+    loadedPptrPage.isClosed.returns(false);
+    const tabTarget = createMockPuppeteerTarget({
+      page: loadedPptrPage,
+      type: TargetType.TAB,
+      url: 'https://example.com',
+      isUnloaded: true,
+    });
+    const mcpPage = new McpPage(tabTarget, 1, {
+      config: createMockServerConfig(),
+      locatorClass: Locator,
+    });
+
+    assert.strictEqual(mcpPage.isUnloaded(), true);
+    await mcpPage.init({emulateFocus: true});
+
+    sinon.assert.calledOnceWithExactly(tabTarget.load);
+    sinon.assert.notCalled(tabTarget.page);
+    sinon.assert.notCalled(tabTarget.asPage);
+    assert.strictEqual(mcpPage.pptrPage, loadedPptrPage);
+    assert.strictEqual(mcpPage.url(), 'https://example.com');
+    assert.strictEqual(mcpPage.isUnloaded(), false);
+  });
+
+  it('closes an unloaded tab via target.close() without loading it', async () => {
+    const tabTarget = createMockPuppeteerTarget({
+      type: TargetType.TAB,
+      url: 'https://example.com',
+      isUnloaded: true,
+    });
+    const mcpPage = new McpPage(tabTarget, 1, {
+      config: createMockServerConfig(),
+      locatorClass: Locator,
+    });
+
+    await mcpPage.close();
+
+    assert.strictEqual(mcpPage.isClosed(), true);
+    assert.strictEqual(mcpPage.isUnloaded(), false);
+    sinon.assert.calledOnceWithExactly(tabTarget.close);
+    sinon.assert.notCalled(tabTarget.load);
+    sinon.assert.notCalled(tabTarget.page);
+    sinon.assert.notCalled(tabTarget.asPage);
+  });
+
+  it('resets state on discard and reloads later with the same pageId', async () => {
+    const firstPptrPage = createMockPuppeteerPage();
+    const reloadedPptrPage = createMockPuppeteerPage();
+    reloadedPptrPage.isClosed.returns(false);
+    const tabTarget = createMockPuppeteerTarget({
+      page: firstPptrPage,
+      type: TargetType.TAB,
+      url: 'https://example.com',
+    });
+    const mcpPage = new McpPage(tabTarget, 7, {
+      config: createMockServerConfig(),
+      locatorClass: Locator,
+    });
+
+    await mcpPage.init({emulateFocus: true});
+    mcpPage.emulationSettings = {cpuThrottlingRate: 4};
+    assert.strictEqual(mcpPage.pptrPage, firstPptrPage);
+
+    tabTarget.isUnloaded.returns(true);
+    tabTarget.page.resolves(null);
+    tabTarget.load.callsFake(async () => {
+      tabTarget.isUnloaded.returns(false);
+      tabTarget.page.resolves(reloadedPptrPage);
+      return reloadedPptrPage;
+    });
+    firstPptrPage.isClosed.returns(true);
+    firstPptrPage.emit('close', undefined);
+
+    assert.strictEqual(mcpPage.id, 7);
+    assert.strictEqual(mcpPage.isClosed(), false);
+    assert.strictEqual(mcpPage.isUnloaded(), true);
+    assert.deepStrictEqual(mcpPage.emulationSettings, {});
+    assert.strictEqual(mcpPage.textSnapshot, null);
+
+    await mcpPage.init({emulateFocus: true});
+
+    sinon.assert.calledOnceWithExactly(tabTarget.load);
+    assert.strictEqual(mcpPage.id, 7);
+    assert.strictEqual(mcpPage.pptrPage, reloadedPptrPage);
+    assert.strictEqual(mcpPage.isClosed(), false);
+  });
+
+  it('reads _targetId from the page target in resolveUidToBackendNodeId()', async () => {
+    const pptrPage = createMockPuppeteerPage();
+    const tabTarget = createMockPuppeteerTarget({
+      page: pptrPage,
+      type: TargetType.TAB,
+      url: 'https://example.com',
+    });
+    Object.defineProperty(tabTarget, '_targetId', {value: 'tab-target-id'});
+    const childPageTarget = createMockPuppeteerTarget({
+      page: pptrPage,
+      type: TargetType.PAGE,
+      url: 'https://example.com',
+      parent: tabTarget,
+    });
+    Object.defineProperty(childPageTarget, '_targetId', {
+      value: 'page-target-id',
+    });
+    pptrPage.target.returns(childPageTarget);
+    const mcpPage = new McpPage(tabTarget, 1, {
+      config: createMockServerConfig(),
+      locatorClass: Locator,
+    });
+
+    await mcpPage.init();
+    const axNode: TextSnapshotNode = {
+      ...createMockAXNode('button', {backendNodeId: 42}),
+      id: '1_0',
+      children: [],
+    };
+    sinon.stub(mcpPage, 'getAXNodeByUid').withArgs('1_0').returns(axNode);
+
+    const resolved = await mcpPage.resolveUidToBackendNodeId('1_0');
+
+    assert.deepStrictEqual(resolved, {
+      backendNodeId: 42,
+      targetId: 'page-target-id',
+    });
+  });
+
+  it('reports isClosed() true after external page close before targetdestroyed', async () => {
+    const pptrPage = createMockPuppeteerPage();
+    pptrPage.isClosed.returns(false);
+    const tabTarget = createMockPuppeteerTarget({
+      page: pptrPage,
+      type: TargetType.TAB,
+      url: 'https://example.com',
+    });
+    const mcpPage = new McpPage(tabTarget, 1, {
+      config: createMockServerConfig(),
+      locatorClass: Locator,
+    });
+
+    await mcpPage.init();
+    pptrPage.isClosed.returns(true);
+    pptrPage.emit('close', undefined);
+
+    assert.strictEqual(mcpPage.isClosed(), true);
+    assert.strictEqual(mcpPage.isUnloaded(), false);
+  });
+
+  it('rejects init() on an externally closed tab without clearing isClosed()', async () => {
+    const pptrPage = createMockPuppeteerPage();
+    pptrPage.isClosed.returns(false);
+    const tabTarget = createMockPuppeteerTarget({
+      page: pptrPage,
+      type: TargetType.TAB,
+      url: 'https://example.com',
+    });
+    const mcpPage = new McpPage(tabTarget, 1, {
+      config: createMockServerConfig(),
+      locatorClass: Locator,
+    });
+
+    await mcpPage.init();
+    pptrPage.isClosed.returns(true);
+    pptrPage.emit('close', undefined);
+
+    await assert.rejects(mcpPage.init(), /is closed/);
+    assert.strictEqual(mcpPage.isClosed(), true);
+    sinon.assert.notCalled(tabTarget.load);
   });
 });

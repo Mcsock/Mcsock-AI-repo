@@ -283,7 +283,8 @@ export function readSourceFiles(rootDir) {
   }
 
   // Provider payloads beside the skill: the dirs provider configs declare
-  // as pluginPayload.source (skill/hermes-plugin/), emitted verbatim.
+  // as pluginPayload.source (skill/hermes-plugin/, skill/pi-extension/),
+  // emitted verbatim.
   const payloads = {};
   for (const source of new Set(Object.values(PROVIDERS).map(c => c.pluginPayload?.source).filter(Boolean))) {
     const dir = path.join(skillDir, source);
@@ -527,7 +528,7 @@ export const PROVIDER_PLACEHOLDERS = {
     model: 'the model',
     config_file: 'AGENTS.md',
     ask_instruction: 'Ask the user directly to clarify what you cannot infer.',
-    command_prefix: '/'
+    command_prefix: '/skill:'
   },
   'omp': {
     model: 'the model',

@@ -1,8 +1,6 @@
-/**
- * @license
- * Copyright 2025 Google LLC
- * SPDX-License-Identifier: Apache-2.0
- */
+// Copyright 2025 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
 
 import assert from 'node:assert';
 import {readFile} from 'node:fs/promises';
@@ -275,6 +273,27 @@ describe('script', () => {
         await assert.rejects(evaluation, {name: 'AbortError'});
       },
     );
+    it('evaluates in a service worker without loading an unloaded selected page', async () => {
+      const {page, response, context} = createHandlerMocks();
+      page.target.isUnloaded.returns(true);
+      const worker = createMockWebWorker();
+      worker.evaluate.resolves(JSON.stringify(1));
+      context.getWorkerById.returns(createMockMcpWorker({worker}));
+
+      await evaluateScript(
+        createMockParsedArguments({categoryExtensions: true}),
+      ).handler(
+        {
+          params: {function: String(() => 1), serviceWorkerId: 'sw-1'},
+        },
+        response,
+        context,
+      );
+
+      sinon.assert.notCalled(page.init);
+      sinon.assert.notCalled(page.waitForEventsAfterAction);
+      sinon.assert.calledOnce(worker.evaluate);
+    });
     it('does not start an evaluation for an already cancelled request', async () => {
       const {page, response, context, args} = createHandlerMocks();
       const controller = new AbortController();
