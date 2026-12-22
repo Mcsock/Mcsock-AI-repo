@@ -48,6 +48,7 @@ describe('pages', () => {
       sinon.assert.calledOnceWithExactly(response.setIncludePages, true);
       sinon.assert.calledOnceWithExactly(
         response.setListThirdPartyDeveloperTools,
+        {ignoreErrors: true},
       );
       sinon.assert.calledOnceWithExactly(response.setListWebMcpTools);
     });
@@ -248,6 +249,7 @@ describe('pages', () => {
       sinon.assert.calledOnceWithExactly(response.setIncludePages, true);
       sinon.assert.calledOnceWithExactly(
         response.setListThirdPartyDeveloperTools,
+        {ignoreErrors: true},
       );
       sinon.assert.calledOnceWithExactly(
         response.includeConsoleErrorsFrom,
@@ -861,8 +863,10 @@ describe('pages', () => {
           context.getSelectedMcpPage(),
         );
         assert.strictEqual(context.getPageById(2), page);
+        const pptrPage = page.pptrPage;
         await closePage(args).handler({params: {pageId: 2}}, response, context);
-        assert.ok(page.pptrPage.isClosed());
+        assert.ok(pptrPage.isClosed());
+        assert.ok(page.isClosed());
         assert.ok(response.includePages);
       });
     });
@@ -920,6 +924,7 @@ describe('pages', () => {
       sinon.assert.calledOnceWithExactly(response.setIncludePages, true);
       sinon.assert.calledOnceWithExactly(
         response.setListThirdPartyDeveloperTools,
+        {ignoreErrors: true},
       );
       sinon.assert.calledOnceWithExactly(response.setListWebMcpTools);
     });

@@ -1119,6 +1119,21 @@
       "type": "registry:ui"
     },
     {
+      "name": "ripple-button-shader",
+      "title": "Ripple Button Shader",
+      "description": "A ripple button that paints its surface and waves with your own GLSL shader.",
+      "registryDependencies": [
+        "@magicui/ripple-button"
+      ],
+      "files": [
+        {
+          "path": "registry/magicui/ripple-button-shader.tsx",
+          "type": "registry:ui"
+        }
+      ],
+      "type": "registry:ui"
+    },
+    {
       "name": "file-tree",
       "title": "File Tree",
       "description": "A component used to showcase the folder and file structure of a directory.",
@@ -1289,6 +1304,12 @@
         "::view-transition-old(root), ::view-transition-new(root)": {
           "animation": "none",
           "mix-blend-mode": "normal"
+        },
+        "html[data-magicui-theme-vt=\"active\"]::view-transition-group(root)": {
+          "animation-duration": "var(--magicui-theme-toggle-vt-duration)"
+        },
+        "html[data-magicui-theme-vt=\"active\"]::view-transition-new(root)": {
+          "clip-path": "var(--magicui-theme-vt-clip-from)"
         }
       },
       "type": "registry:ui"
@@ -2212,6 +2233,135 @@
       "type": "registry:example"
     },
     {
+      "name": "shimmer-button-glossy",
+      "title": "Glossy Shimmer Button",
+      "description": "A glossy violet button with a rotating highlight and a soft outer glow.",
+      "dependencies": [
+        "lucide-react"
+      ],
+      "registryDependencies": [
+        "@magicui/shimmer-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/shimmer-button-glossy.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "shimmer-button-aurora",
+      "title": "Aurora Shimmer Button",
+      "description": "Tap anywhere to reveal a new sky from that point. Keyboard activation starts the reveal in the center.",
+      "dependencies": [
+        "lucide-react",
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/shimmer-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/shimmer-button-aurora.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "shimmer-button-titanium",
+      "title": "Titanium Shimmer Button",
+      "description": "Toggle the bookmark to switch between brushed silver and dark steel.",
+      "dependencies": [
+        "lucide-react",
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/shimmer-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/shimmer-button-titanium.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "shimmer-button-afterburner",
+      "title": "Afterburner Shimmer Button",
+      "description": "Press Boost to send the label across the button. The chevrons light up in sequence.",
+      "dependencies": [
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/shimmer-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/shimmer-button-afterburner.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "shimmer-button-sonar",
+      "title": "Sonar Shimmer Button",
+      "description": "Toggle the connection to change the sweep speed and signal strength. The indicator simulates a connection locally.",
+      "dependencies": [
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/shimmer-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/shimmer-button-sonar.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "shimmer-button-bubblegum",
+      "title": "Bubblegum Shimmer Button",
+      "description": "Tap Like to send a burst of hearts above the button. Tap again to undo it.",
+      "dependencies": [
+        "lucide-react",
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/shimmer-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/shimmer-button-bubblegum.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "shimmer-button-jackpot",
+      "title": "Jackpot Shimmer Button",
+      "description": "Spin the reels to see staggered stops and a burst of confetti. The results follow a fixed sequence.",
+      "dependencies": [
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/shimmer-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/shimmer-button-jackpot.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
       "name": "bento-demo",
       "title": "Bento Demo",
       "description": "Example showing a bento grid layout for showcasing features.",
@@ -2495,10 +2645,7 @@
     {
       "name": "animated-beam-demo",
       "title": "Animated Beam Demo",
-      "description": "Example showing an animated beam of light effect.",
-      "dependencies": [
-        "@radix-ui/react-icons"
-      ],
+      "description": "Combine three inputs and one output at a shared node.",
       "registryDependencies": [
         "@magicui/animated-beam"
       ],
@@ -2512,8 +2659,8 @@
     },
     {
       "name": "animated-beam-unidirectional",
-      "title": "Animated Beam Unidirectional",
-      "description": "Example showing a unidirectional animated beam effect.",
+      "title": "Unidirectional Animated Beam",
+      "description": "Connect two elements inside a relatively positioned container.",
       "registryDependencies": [
         "@magicui/animated-beam"
       ],
@@ -2527,8 +2674,8 @@
     },
     {
       "name": "animated-beam-bidirectional",
-      "title": "Animated Beam Bidirectional",
-      "description": "Example showing a bidirectional animated beam effect.",
+      "title": "Bidirectional Animated Beam",
+      "description": "Send light in opposite directions along two arcs.",
       "registryDependencies": [
         "@magicui/animated-beam"
       ],
@@ -2543,7 +2690,7 @@
     {
       "name": "animated-beam-multiple-inputs",
       "title": "Animated Beam Multiple Inputs",
-      "description": "Example showing animated beams with multiple input points.",
+      "description": "Share one destination across three beams.",
       "registryDependencies": [
         "@magicui/animated-beam"
       ],
@@ -2558,13 +2705,154 @@
     {
       "name": "animated-beam-multiple-outputs",
       "title": "Animated Beam Multiple Outputs",
-      "description": "Example showing animated beams with multiple output points.",
+      "description": "Share one source across three beams.",
       "registryDependencies": [
         "@magicui/animated-beam"
       ],
       "files": [
         {
           "path": "registry/example/animated-beam-multiple-outputs.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "animated-beam-curvature",
+      "title": "Animated Beam Curvature",
+      "description": "Compare positive, zero and negative curvature.",
+      "registryDependencies": [
+        "@magicui/animated-beam"
+      ],
+      "files": [
+        {
+          "path": "registry/example/animated-beam-curvature.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "animated-beam-speed",
+      "title": "Animated Beam Speed",
+      "description": "Compare three animation durations on parallel paths.",
+      "registryDependencies": [
+        "@magicui/animated-beam"
+      ],
+      "files": [
+        {
+          "path": "registry/example/animated-beam-speed.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "animated-beam-relay",
+      "title": "Animated Beam Relay",
+      "description": "Stagger three beams to form a relay.",
+      "registryDependencies": [
+        "@magicui/animated-beam"
+      ],
+      "files": [
+        {
+          "path": "registry/example/animated-beam-relay.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "animated-beam-pulse",
+      "title": "Animated Beam Pulse Burst",
+      "description": "Group three pulses into a repeating burst.",
+      "registryDependencies": [
+        "@magicui/animated-beam"
+      ],
+      "files": [
+        {
+          "path": "registry/example/animated-beam-pulse.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "animated-beam-offsets",
+      "title": "Animated Beam Offset Lanes",
+      "description": "Cross parallel lanes using endpoint offsets.",
+      "registryDependencies": [
+        "@magicui/animated-beam"
+      ],
+      "files": [
+        {
+          "path": "registry/example/animated-beam-offsets.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "animated-beam-glow",
+      "title": "Animated Beam Glow",
+      "description": "Layer a wide, blurred beam under a thin one.",
+      "registryDependencies": [
+        "@magicui/animated-beam"
+      ],
+      "files": [
+        {
+          "path": "registry/example/animated-beam-glow.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "animated-beam-gradient",
+      "title": "Animated Beam Gradients",
+      "description": "Compare three gradient color pairs.",
+      "registryDependencies": [
+        "@magicui/animated-beam"
+      ],
+      "files": [
+        {
+          "path": "registry/example/animated-beam-gradient.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "animated-beam-routing",
+      "title": "Animated Beam Routing",
+      "description": "Cycle through three destinations, one pass at a time.",
+      "dependencies": [
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/animated-beam"
+      ],
+      "files": [
+        {
+          "path": "registry/example/animated-beam-routing.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "animated-beam-responsive",
+      "title": "Responsive Animated Beam",
+      "description": "Keep a beam attached as its container changes width.",
+      "dependencies": [
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/animated-beam"
+      ],
+      "files": [
+        {
+          "path": "registry/example/animated-beam-responsive.tsx",
           "type": "registry:example"
         }
       ],
@@ -3436,6 +3724,132 @@
       "type": "registry:example"
     },
     {
+      "name": "ripple-button-shader-prism",
+      "title": "Prism Ripple Button Shader",
+      "description": "Press black glass to send out a ring of light that splits into color at its edge.",
+      "dependencies": [
+        "lucide-react"
+      ],
+      "registryDependencies": [
+        "@magicui/ripple-button-shader",
+        "@magicui/ripple-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/ripple-button-shader-prism.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "ripple-button-shader-mercury",
+      "title": "Mercury Ripple Button Shader",
+      "description": "Press liquid metal to roll waves through its reflections.",
+      "registryDependencies": [
+        "@magicui/ripple-button-shader",
+        "@magicui/ripple-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/ripple-button-shader-mercury.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "ripple-button-shader-ember",
+      "title": "Ember Ripple Button Shader",
+      "description": "Press to send a heat front across glowing embers.",
+      "dependencies": [
+        "lucide-react"
+      ],
+      "registryDependencies": [
+        "@magicui/ripple-button-shader",
+        "@magicui/ripple-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/ripple-button-shader-ember.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "ripple-button-shader-contour",
+      "title": "Contour Ripple Button Shader",
+      "description": "Press to bend the engraved lines as a wave passes under them.",
+      "registryDependencies": [
+        "@magicui/ripple-button-shader",
+        "@magicui/ripple-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/ripple-button-shader-contour.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "ripple-button-shader-liquid",
+      "title": "Liquid Ripple Button Shader",
+      "description": "Press blue glass to spread damped waves across its surface.",
+      "dependencies": [
+        "lucide-react"
+      ],
+      "registryDependencies": [
+        "@magicui/ripple-button-shader",
+        "@magicui/ripple-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/ripple-button-shader-liquid.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "ripple-button-shader-matrix",
+      "title": "Matrix Ripple Button Shader",
+      "description": "Press to light and swell a grid of LEDs in an expanding ring.",
+      "dependencies": [
+        "lucide-react"
+      ],
+      "registryDependencies": [
+        "@magicui/ripple-button-shader",
+        "@magicui/ripple-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/ripple-button-shader-matrix.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "ripple-button-arcade",
+      "title": "Arcade Ripple Button",
+      "description": "Collect a coin with each press. A diamond ripple spreads behind the score.",
+      "dependencies": [
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/ripple-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/ripple-button-arcade.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
       "name": "file-tree-demo",
       "title": "File Tree Demo",
       "description": "Example showing a component that displays folder and file structure.",
@@ -3610,6 +4024,111 @@
       "files": [
         {
           "path": "registry/example/rainbow-button-demo-2.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "rainbow-button-intelligence",
+      "title": "Intelligence Rainbow Button",
+      "description": "Spectral light circles a black glass pill and speeds up while it thinks.",
+      "dependencies": [
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/rainbow-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/rainbow-button-intelligence.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "rainbow-button-dispersion",
+      "title": "Dispersion Rainbow Button",
+      "description": "A smoked glass lens that splits light into color as it bends around the edge.",
+      "dependencies": [
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/rainbow-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/rainbow-button-dispersion.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "rainbow-button-oil-slick",
+      "title": "Oil Slick Rainbow Button",
+      "description": "An iridescent film dents under the pointer and changes color when you upgrade.",
+      "dependencies": [
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/rainbow-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/rainbow-button-oil-slick.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "rainbow-button-fluted",
+      "title": "Fluted Glass Rainbow Button",
+      "description": "Ribs of fluted glass compress in a wave and bend the spectrum behind them.",
+      "dependencies": [
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/rainbow-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/rainbow-button-fluted.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "rainbow-button-mesh",
+      "title": "Grain Mesh Rainbow Button",
+      "description": "A grainy mesh gradient floods from the pointer to confirm a subscription.",
+      "dependencies": [
+        "motion"
+      ],
+      "registryDependencies": [
+        "@magicui/rainbow-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/rainbow-button-mesh.tsx",
+          "type": "registry:example"
+        }
+      ],
+      "type": "registry:example"
+    },
+    {
+      "name": "rainbow-button-projection",
+      "title": "Projection Rainbow Button",
+      "description": "A light slit ignites under the pointer and casts color below the button.",
+      "registryDependencies": [
+        "@magicui/rainbow-button"
+      ],
+      "files": [
+        {
+          "path": "registry/example/rainbow-button-projection.tsx",
           "type": "registry:example"
         }
       ],

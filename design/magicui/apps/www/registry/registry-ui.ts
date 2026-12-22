@@ -1075,6 +1075,20 @@ export const ui: Registry["items"] = [
     },
   },
   {
+    name: "ripple-button-shader",
+    type: "registry:ui",
+    title: "Ripple Button Shader",
+    description:
+      "A ripple button that paints its surface and waves with your own GLSL shader.",
+    registryDependencies: ["@magicui/ripple-button"],
+    files: [
+      {
+        path: "magicui/ripple-button-shader.tsx",
+        type: "registry:ui",
+      },
+    ],
+  },
+  {
     name: "file-tree",
     type: "registry:ui",
     title: "File Tree",
@@ -1242,6 +1256,12 @@ export const ui: Registry["items"] = [
       "::view-transition-old(root), ::view-transition-new(root)": {
         animation: "none",
         "mix-blend-mode": "normal",
+      },
+      'html[data-magicui-theme-vt="active"]::view-transition-group(root)': {
+        "animation-duration": "var(--magicui-theme-toggle-vt-duration)",
+      },
+      'html[data-magicui-theme-vt="active"]::view-transition-new(root)': {
+        "clip-path": "var(--magicui-theme-vt-clip-from)",
       },
     },
   },

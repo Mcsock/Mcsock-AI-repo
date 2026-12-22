@@ -1052,6 +1052,23 @@ export const Index: Record<string, any> = {
     }),
     meta: undefined,
   },
+  "ripple-button-shader": {
+    name: "ripple-button-shader",
+    description: "A ripple button that paints its surface and waves with your own GLSL shader.",
+    type: "registry:ui",
+    registryDependencies: ["@magicui/ripple-button"],
+    files: [{
+      path: "registry/magicui/ripple-button-shader.tsx",
+      type: "registry:ui",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/magicui/ripple-button-shader.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
   "file-tree": {
     name: "file-tree",
     description: "A component used to showcase the folder and file structure of a directory.",
@@ -2259,6 +2276,125 @@ export const Index: Record<string, any> = {
     }),
     meta: undefined,
   },
+  "shimmer-button-glossy": {
+    name: "shimmer-button-glossy",
+    description: "A glossy violet button with a rotating highlight and a soft outer glow.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/shimmer-button"],
+    files: [{
+      path: "registry/example/shimmer-button-glossy.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/shimmer-button-glossy.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "shimmer-button-aurora": {
+    name: "shimmer-button-aurora",
+    description: "Tap anywhere to reveal a new sky from that point. Keyboard activation starts the reveal in the center.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/shimmer-button"],
+    files: [{
+      path: "registry/example/shimmer-button-aurora.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/shimmer-button-aurora.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "shimmer-button-titanium": {
+    name: "shimmer-button-titanium",
+    description: "Toggle the bookmark to switch between brushed silver and dark steel.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/shimmer-button"],
+    files: [{
+      path: "registry/example/shimmer-button-titanium.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/shimmer-button-titanium.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "shimmer-button-afterburner": {
+    name: "shimmer-button-afterburner",
+    description: "Press Boost to send the label across the button. The chevrons light up in sequence.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/shimmer-button"],
+    files: [{
+      path: "registry/example/shimmer-button-afterburner.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/shimmer-button-afterburner.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "shimmer-button-sonar": {
+    name: "shimmer-button-sonar",
+    description: "Toggle the connection to change the sweep speed and signal strength. The indicator simulates a connection locally.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/shimmer-button"],
+    files: [{
+      path: "registry/example/shimmer-button-sonar.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/shimmer-button-sonar.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "shimmer-button-bubblegum": {
+    name: "shimmer-button-bubblegum",
+    description: "Tap Like to send a burst of hearts above the button. Tap again to undo it.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/shimmer-button"],
+    files: [{
+      path: "registry/example/shimmer-button-bubblegum.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/shimmer-button-bubblegum.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "shimmer-button-jackpot": {
+    name: "shimmer-button-jackpot",
+    description: "Spin the reels to see staggered stops and a burst of confetti. The results follow a fixed sequence.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/shimmer-button"],
+    files: [{
+      path: "registry/example/shimmer-button-jackpot.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/shimmer-button-jackpot.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
   "bento-demo": {
     name: "bento-demo",
     description: "Example showing a bento grid layout for showcasing features.",
@@ -2550,7 +2686,7 @@ export const Index: Record<string, any> = {
   },
   "animated-beam-demo": {
     name: "animated-beam-demo",
-    description: "Example showing an animated beam of light effect.",
+    description: "Combine three inputs and one output at a shared node.",
     type: "registry:example",
     registryDependencies: ["@magicui/animated-beam"],
     files: [{
@@ -2567,7 +2703,7 @@ export const Index: Record<string, any> = {
   },
   "animated-beam-unidirectional": {
     name: "animated-beam-unidirectional",
-    description: "Example showing a unidirectional animated beam effect.",
+    description: "Connect two elements inside a relatively positioned container.",
     type: "registry:example",
     registryDependencies: ["@magicui/animated-beam"],
     files: [{
@@ -2584,7 +2720,7 @@ export const Index: Record<string, any> = {
   },
   "animated-beam-bidirectional": {
     name: "animated-beam-bidirectional",
-    description: "Example showing a bidirectional animated beam effect.",
+    description: "Send light in opposite directions along two arcs.",
     type: "registry:example",
     registryDependencies: ["@magicui/animated-beam"],
     files: [{
@@ -2601,7 +2737,7 @@ export const Index: Record<string, any> = {
   },
   "animated-beam-multiple-inputs": {
     name: "animated-beam-multiple-inputs",
-    description: "Example showing animated beams with multiple input points.",
+    description: "Share one destination across three beams.",
     type: "registry:example",
     registryDependencies: ["@magicui/animated-beam"],
     files: [{
@@ -2618,7 +2754,7 @@ export const Index: Record<string, any> = {
   },
   "animated-beam-multiple-outputs": {
     name: "animated-beam-multiple-outputs",
-    description: "Example showing animated beams with multiple output points.",
+    description: "Share one source across three beams.",
     type: "registry:example",
     registryDependencies: ["@magicui/animated-beam"],
     files: [{
@@ -2628,6 +2764,159 @@ export const Index: Record<string, any> = {
     }],
     component: React.lazy(async () => {
       const mod = await import("@/registry/example/animated-beam-multiple-outputs.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "animated-beam-curvature": {
+    name: "animated-beam-curvature",
+    description: "Compare positive, zero and negative curvature.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/animated-beam"],
+    files: [{
+      path: "registry/example/animated-beam-curvature.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/animated-beam-curvature.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "animated-beam-speed": {
+    name: "animated-beam-speed",
+    description: "Compare three animation durations on parallel paths.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/animated-beam"],
+    files: [{
+      path: "registry/example/animated-beam-speed.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/animated-beam-speed.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "animated-beam-relay": {
+    name: "animated-beam-relay",
+    description: "Stagger three beams to form a relay.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/animated-beam"],
+    files: [{
+      path: "registry/example/animated-beam-relay.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/animated-beam-relay.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "animated-beam-pulse": {
+    name: "animated-beam-pulse",
+    description: "Group three pulses into a repeating burst.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/animated-beam"],
+    files: [{
+      path: "registry/example/animated-beam-pulse.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/animated-beam-pulse.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "animated-beam-offsets": {
+    name: "animated-beam-offsets",
+    description: "Cross parallel lanes using endpoint offsets.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/animated-beam"],
+    files: [{
+      path: "registry/example/animated-beam-offsets.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/animated-beam-offsets.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "animated-beam-glow": {
+    name: "animated-beam-glow",
+    description: "Layer a wide, blurred beam under a thin one.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/animated-beam"],
+    files: [{
+      path: "registry/example/animated-beam-glow.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/animated-beam-glow.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "animated-beam-gradient": {
+    name: "animated-beam-gradient",
+    description: "Compare three gradient color pairs.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/animated-beam"],
+    files: [{
+      path: "registry/example/animated-beam-gradient.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/animated-beam-gradient.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "animated-beam-routing": {
+    name: "animated-beam-routing",
+    description: "Cycle through three destinations, one pass at a time.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/animated-beam"],
+    files: [{
+      path: "registry/example/animated-beam-routing.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/animated-beam-routing.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "animated-beam-responsive": {
+    name: "animated-beam-responsive",
+    description: "Keep a beam attached as its container changes width.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/animated-beam"],
+    files: [{
+      path: "registry/example/animated-beam-responsive.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/animated-beam-responsive.tsx")
       const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
       return { default: mod.default ?? mod[exportName] }
     }),
@@ -3602,6 +3891,125 @@ export const Index: Record<string, any> = {
     }),
     meta: undefined,
   },
+  "ripple-button-shader-prism": {
+    name: "ripple-button-shader-prism",
+    description: "Press black glass to send out a ring of light that splits into color at its edge.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/ripple-button-shader","@magicui/ripple-button"],
+    files: [{
+      path: "registry/example/ripple-button-shader-prism.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/ripple-button-shader-prism.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "ripple-button-shader-mercury": {
+    name: "ripple-button-shader-mercury",
+    description: "Press liquid metal to roll waves through its reflections.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/ripple-button-shader","@magicui/ripple-button"],
+    files: [{
+      path: "registry/example/ripple-button-shader-mercury.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/ripple-button-shader-mercury.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "ripple-button-shader-ember": {
+    name: "ripple-button-shader-ember",
+    description: "Press to send a heat front across glowing embers.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/ripple-button-shader","@magicui/ripple-button"],
+    files: [{
+      path: "registry/example/ripple-button-shader-ember.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/ripple-button-shader-ember.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "ripple-button-shader-contour": {
+    name: "ripple-button-shader-contour",
+    description: "Press to bend the engraved lines as a wave passes under them.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/ripple-button-shader","@magicui/ripple-button"],
+    files: [{
+      path: "registry/example/ripple-button-shader-contour.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/ripple-button-shader-contour.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "ripple-button-shader-liquid": {
+    name: "ripple-button-shader-liquid",
+    description: "Press blue glass to spread damped waves across its surface.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/ripple-button-shader","@magicui/ripple-button"],
+    files: [{
+      path: "registry/example/ripple-button-shader-liquid.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/ripple-button-shader-liquid.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "ripple-button-shader-matrix": {
+    name: "ripple-button-shader-matrix",
+    description: "Press to light and swell a grid of LEDs in an expanding ring.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/ripple-button-shader","@magicui/ripple-button"],
+    files: [{
+      path: "registry/example/ripple-button-shader-matrix.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/ripple-button-shader-matrix.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "ripple-button-arcade": {
+    name: "ripple-button-arcade",
+    description: "Collect a coin with each press. A diamond ripple spreads behind the score.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/ripple-button"],
+    files: [{
+      path: "registry/example/ripple-button-arcade.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/ripple-button-arcade.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
   "file-tree-demo": {
     name: "file-tree-demo",
     description: "Example showing a component that displays folder and file structure.",
@@ -3801,6 +4209,108 @@ export const Index: Record<string, any> = {
     }],
     component: React.lazy(async () => {
       const mod = await import("@/registry/example/rainbow-button-demo-2.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "rainbow-button-intelligence": {
+    name: "rainbow-button-intelligence",
+    description: "Spectral light circles a black glass pill and speeds up while it thinks.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/rainbow-button"],
+    files: [{
+      path: "registry/example/rainbow-button-intelligence.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/rainbow-button-intelligence.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "rainbow-button-dispersion": {
+    name: "rainbow-button-dispersion",
+    description: "A smoked glass lens that splits light into color as it bends around the edge.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/rainbow-button"],
+    files: [{
+      path: "registry/example/rainbow-button-dispersion.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/rainbow-button-dispersion.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "rainbow-button-oil-slick": {
+    name: "rainbow-button-oil-slick",
+    description: "An iridescent film dents under the pointer and changes color when you upgrade.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/rainbow-button"],
+    files: [{
+      path: "registry/example/rainbow-button-oil-slick.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/rainbow-button-oil-slick.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "rainbow-button-fluted": {
+    name: "rainbow-button-fluted",
+    description: "Ribs of fluted glass compress in a wave and bend the spectrum behind them.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/rainbow-button"],
+    files: [{
+      path: "registry/example/rainbow-button-fluted.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/rainbow-button-fluted.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "rainbow-button-mesh": {
+    name: "rainbow-button-mesh",
+    description: "A grainy mesh gradient floods from the pointer to confirm a subscription.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/rainbow-button"],
+    files: [{
+      path: "registry/example/rainbow-button-mesh.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/rainbow-button-mesh.tsx")
+      const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
+      return { default: mod.default ?? mod[exportName] }
+    }),
+    meta: undefined,
+  },
+  "rainbow-button-projection": {
+    name: "rainbow-button-projection",
+    description: "A light slit ignites under the pointer and casts color below the button.",
+    type: "registry:example",
+    registryDependencies: ["@magicui/rainbow-button"],
+    files: [{
+      path: "registry/example/rainbow-button-projection.tsx",
+      type: "registry:example",
+      target: ""
+    }],
+    component: React.lazy(async () => {
+      const mod = await import("@/registry/example/rainbow-button-projection.tsx")
       const exportName = Object.keys(mod).find(key => typeof mod[key] === 'function' || typeof mod[key] === 'object') ?? item.name
       return { default: mod.default ?? mod[exportName] }
     }),

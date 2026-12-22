@@ -4,6 +4,7 @@ import { fetchLibraryCode, fetchLibraryDiff } from "./api.js";
 import { clientDeclaresTasks, createCodeTask, registerCodeTaskHandlers } from "./code-task.js";
 import { maybeElicitAuthSignIn } from "./auth/auth-prompt.js";
 import { recordToolCallTelemetry } from "./auth-lifecycle-telemetry.js";
+import type { ALWAYS_LOAD_META } from "./constants.js";
 import type { AliasMap } from "./tool-args.js";
 import {
   ANNOTATIONS,
@@ -13,6 +14,7 @@ import {
   libraryFields,
   repoTarget,
   clampNumbers,
+  HEAD_LIMIT,
   numericArg,
   PAGE_NORMALIZERS,
   bounded,
@@ -23,6 +25,7 @@ import {
   GET_UPGRADE_GUIDE_TOOL,
   GLOB_CODE_TOOL,
   GREP_CODE_TOOL,
+  QUERY_DOCS_TOOL,
   READ_CODE_TOOL,
   type CodeTool,
 } from "./tool-names.js";
@@ -44,9 +47,13 @@ import {
 /**
  * Added to the server instructions with the code tools on. Clients such as Claude Code load MCP
  * tools on demand and show the agent only their names and these instructions, so without it the
- * agent searches the user's project for a library's code first.
+ * agent searches the user's project for a library's code first. Keep it short: with the base text
+ * it must fit CLAUDE_CODE_INSTRUCTIONS_LIMIT, and a longer text gave fewer correct answers
+ * (CTX7-4802). It does not name find-symbol, which is not needed for these questions (CTX7-4819).
  */
-export const CODE_TOOLS_INSTRUCTIONS = `When the docs do not answer an exact question about a library (a signature or type, a default value, an option name, where an error message comes from, or how something works inside), read the repository's source with '${GREP_CODE_TOOL}', '${GLOB_CODE_TOOL}', '${READ_CODE_TOOL}' and '${FIND_SYMBOL_TOOL}'. They work like your own Grep, Glob and Read tools, but on the repository's source at one version, so use them when the repository's source is not in the user's project. Pass the GitHub repository in 'repo' ('owner/repo'): any public GitHub repository works, or a library ID from 'resolve-library-id' (one marked "Source code"). Pass the version's git tag in 'version'. If a tool says the source is being indexed, do not wait for it: answer from 'query-docs'.`;
+export const CODE_TOOLS_INSTRUCTIONS = `For how a library works inside, where an error comes from, or its code use '${GREP_CODE_TOOL}', '${GLOB_CODE_TOOL}' and '${READ_CODE_TOOL}' first. Pass 'owner/repo' as 'repo'. Put a given tag in 'version', else omit it. For usage, options and API use '${QUERY_DOCS_TOOL}', also while source is indexing.`;
+
+const OWN_FILES = "For files in the user's project, use your own tools.";
 
 /** The most lines one read returns (the API's limit). */
 export const MAX_READ_LINES = 200;
@@ -140,9 +147,13 @@ function rewriteHintText(text: string): string {
         line.replace(/\bread: (.+?)(?= \| |$)/g, (_m, target: string) => readCall(target))
       )
       .replace(
-        /Read the file with operation "read" and path "([^"]+)" \(ctx7 code: --op read --path [^)]+\)/g,
+        // The CLI form repeats the path unquoted, and a path may hold ")" (app/(auth)/page.tsx).
+        /Read the file with operation "read" and path "([^"]+)" \(ctx7 code: --op read --path \1\)/g,
         (_m, target: string) => `Read the file: ${readCall(target)}`
       )
+      // The API's CLI syntax for the same step, such as "(ctx7 code: --op list -g '**/a.ts')". The
+      // tool call named before it says the same, and an MCP agent has no ctx7 command.
+      .replace(/ ?\(ctx7 code: (?:'[^']*'|"[^"]*"|[^)'"])*\)/g, "")
       .replace(/query-code operation "read" (?:with|and) path "([^"]+)"/g, (_m, target: string) =>
         readCall(target)
       )
@@ -328,6 +339,9 @@ const grepSchema = z.strictObject({
   offset: bounded(0, 10_000).describe("Skip the first N results, for the next page."),
 });
 
+const decimalNumber = (value: unknown) =>
+  typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : value;
+
 const globSchema = z.strictObject({
   ...libraryFields,
   pattern: z
@@ -343,14 +357,18 @@ const globSchema = z.strictObject({
       "The folder to search in, relative to the repository root. Default: the whole repository."
     ),
   head_limit: bounded(1, 500).describe("Return only the first N paths. Default: 100."),
-  offset: bounded(0, 10_000).describe("Skip the first N paths, for the next page."),
+  offset: z
+    .preprocess(decimalNumber, bounded(0, Number.MAX_SAFE_INTEGER))
+    .describe(
+      "Skip this many paths. Use a nonnegative whole number or a string of decimal digits."
+    ),
 });
 
 // Older clients send decimal strings and use offset 0 for the first line.
 const readNumber = (field: "offset" | "limit", max: number) =>
   z.preprocess(
     (value) => {
-      const n = typeof value === "string" && /^\d+$/.test(value.trim()) ? Number(value) : value;
+      const n = decimalNumber(value);
       return field === "offset" && n === 0 ? 1 : n;
     },
     z
@@ -448,7 +466,7 @@ const symbolSchema = z.strictObject({
 });
 
 /** diff-code's number ranges, as the diff API takes them. */
-const DIFF_LIMITS = { head_limit: [1, 500], offset: [0, 100_000] } as const;
+const DIFF_LIMITS = { head_limit: HEAD_LIMIT, offset: [0, 100_000] } as const;
 
 const DIFF_ALIASES = {
   base: ["from", "fromVersion", "baseVersion", "oldVersion"],
@@ -514,7 +532,7 @@ const diffSchema = z.object({
     .boolean()
     .optional()
     .describe('With view "api": only the possibly breaking changes.'),
-  head_limit: bounded(...DIFF_LIMITS.head_limit).describe(
+  head_limit: bounded(HEAD_LIMIT[0], HEAD_LIMIT[1]).describe(
     "Return only the first N symbols, files or hunks. Default: 50."
   ),
   offset: bounded(...DIFF_LIMITS.offset).describe("Skip the first N results, for the next page."),
@@ -730,7 +748,7 @@ async function recordedAnswer(
   answer: Promise<ContextResponse>
 ): Promise<ContextResponse> {
   const response = await answer;
-  maybeElicitAuthSignIn(server, ctx);
+  maybeElicitAuthSignIn(server, ctx, response.signIn);
   recordToolCallTelemetry(ctx, response.outcome);
   return response;
 }
@@ -741,7 +759,12 @@ async function recordedAnswer(
  */
 export function registerCodeTools(
   server: McpServer,
-  getClientContext: (toolCtx: ServerContext) => ClientContext
+  getClientContext: (toolCtx: ServerContext) => ClientContext,
+  /**
+   * The session's up-front loading hint, for the tools the instructions name. Behind tool search,
+   * Claude Code calls them before it has their schema, with wrong arguments (CTX7-4842).
+   */
+  toolMeta?: typeof ALWAYS_LOAD_META
 ): void {
   const run = async (
     tool: CodeTool,
@@ -782,10 +805,12 @@ export function registerCodeTools(
     GREP_CODE_TOOL,
     {
       title: "Grep Repository Source Code",
-      description: `Searches the contents of a repository's source files at one version (by default the one its Context7 docs describe, or the default branch head), like ripgrep on a checkout of that version. Use it when the docs do not answer an exact question: a signature or type, a default value, an option name, where an error message comes from, or how something works inside. Use query-docs for how-to and setup questions.
+      ...(toolMeta && { _meta: toolMeta }),
+      description: `Searches the contents of a repository's source files at one version (by default the one its Context7 docs describe, or the default branch head), like ripgrep on a checkout of that version. Use it first for how a library works inside, where an error message comes from, or the code itself. Use ${QUERY_DOCS_TOOL} for usage, setup, options and their defaults, and your own tools for files in the user's project.
 
 - Full regex syntax (RE2: no lookaround or backreferences), e.g. "log.*Error" or "function\\\\s+\\\\w+". Escape literal braces and parentheses, or set -F
 - Search one identifier or one exact phrase, not several keywords; join alternatives with |
+- For short or symbol-only patterns, narrow the search with path or glob if the result says it searched only the best-ranked chunks. The "at least" count is a lower bound. Use the next offset to page through results limited by head_limit.
 - Filter files with glob (e.g. "*.js", "src/**/*.tsx") or type (e.g. "py", "go", "rust")
 - output_mode: "content" shows matching lines (default), "files_with_matches" shows file paths, "count" shows match counts
 - A pattern that is a symbol name also lists where it is defined
@@ -794,7 +819,7 @@ export function registerCodeTools(
       inputSchema: z.preprocess(
         (args, ctx) =>
           clampNumbers({
-            head_limit: [1, 500],
+            head_limit: HEAD_LIMIT,
             offset: [0, 10_000],
           })(queryAsPattern(sourceArgs(args, ctx, GREP_CODE_TOOL), ctx)),
         grepSchema
@@ -808,7 +833,8 @@ export function registerCodeTools(
     GLOB_CODE_TOOL,
     {
       title: "Glob Repository Source Files",
-      description: `Finds files in a repository's source by name at one version (by default the one its Context7 docs describe, or the default branch head), like rg --files -g on a checkout of that version.
+      ...(toolMeta && { _meta: toolMeta }),
+      description: `Finds files in a repository's source by name at one version (by default the one its Context7 docs describe, or the default branch head), like rg --files -g on a checkout of that version. ${OWN_FILES}
 
 - Glob patterns like "**/*.js" or "src/**/*.ts"
 - With path and no pattern, it lists the files and folders of that folder
@@ -816,9 +842,7 @@ export function registerCodeTools(
 - Use it when you need files by name, or to count or list them; use ${GREP_CODE_TOOL} to search inside files`,
       inputSchema: z.preprocess(
         (args, ctx) =>
-          clampNumbers({ head_limit: [1, 500], offset: [0, 10_000] })(
-            sourceArgs(args, ctx, GLOB_CODE_TOOL)
-          ),
+          clampNumbers({ head_limit: HEAD_LIMIT })(sourceArgs(args, ctx, GLOB_CODE_TOOL)),
         globSchema
       ),
       annotations: ANNOTATIONS,
@@ -830,7 +854,8 @@ export function registerCodeTools(
     READ_CODE_TOOL,
     {
       title: "Read Repository Source File",
-      description: `Reads a file from a repository's source at one version (by default the one its Context7 docs describe, or the default branch head).
+      ...(toolMeta && { _meta: toolMeta }),
+      description: `Reads a file from a repository's source at one version (by default the one its Context7 docs describe, or the default branch head). ${OWN_FILES}
 
 - file_path is relative to the repository root, e.g. "src/client.ts", as ${GREP_CODE_TOOL} and ${GLOB_CODE_TOOL} print it
 - Lines are numbered. By default it reads from the start of the file, up to ${MAX_READ_LINES} lines
@@ -856,7 +881,7 @@ operation:
 ${THIRD_PARTY}`,
       inputSchema: z.preprocess(
         (args, ctx) =>
-          clampNumbers({ head_limit: [1, 500], offset: [0, 10_000] })(
+          clampNumbers({ head_limit: HEAD_LIMIT, offset: [0, 10_000] })(
             sourceArgs(args, ctx, FIND_SYMBOL_TOOL)
           ),
         symbolSchema

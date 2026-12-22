@@ -7,7 +7,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import {BROWSER_CONNECTION_TIMEOUT_MS} from './config/browser-options.js';
+import {
+  AUTH_TOKEN_HEADER,
+  AuthTokenStore,
+  extractAuthTokenFromHeaders,
+} from './AuthTokenStore.js';
+import {
+  BROWSER_CONNECTION_TIMEOUT_MS,
+  type BrowserArguments,
+} from './config/browser-options.js';
 import type {ReadonlyServerConfig} from './config/ServerConfig.js';
 import type {
   Browser,
@@ -90,8 +98,50 @@ function extractTransientConnectCode(
   return undefined;
 }
 
+/**
+ * Returns true when a connect error (or any wrapped cause/inner error) is an
+ * HTTP 403 rejection of the WebSocket upgrade handshake.
+ */
+function isHttp403Error(error: unknown, seen = new Set<unknown>()): boolean {
+  if (typeof error !== 'object' || error === null || seen.has(error)) {
+    return false;
+  }
+  seen.add(error);
+
+  if (error instanceof AggregateError) {
+    return error.errors.some(inner => isHttp403Error(inner, seen));
+  }
+
+  if (
+    'message' in error &&
+    typeof error.message === 'string' &&
+    error.message.includes('Unexpected server response: 403')
+  ) {
+    return true;
+  }
+
+  if (
+    'cause' in error &&
+    error.cause !== undefined &&
+    isHttp403Error(error.cause, seen)
+  ) {
+    return true;
+  }
+
+  if (
+    'error' in error &&
+    error.error !== undefined &&
+    isHttp403Error(error.error, seen)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 export interface BrowserManagerOptions {
   logFile?: fs.WriteStream;
+  authTokensFilePath?: string | null;
 }
 
 /**
@@ -119,6 +169,7 @@ export class BrowserManager {
   #closingCount = 0;
   #config: ReadonlyServerConfig;
   #options: BrowserManagerOptions;
+  #authTokens: AuthTokenStore;
 
   #browserAttempt: BrowserAttempt = new BrowserAttempt();
 
@@ -128,6 +179,9 @@ export class BrowserManager {
   ) {
     this.#config = config;
     this.#options = options;
+    this.#authTokens = new AuthTokenStore({
+      filePath: options.authTokensFilePath,
+    });
   }
 
   static makeTargetFilter(enableExtensions = false) {
@@ -458,6 +512,43 @@ export class BrowserManager {
     }
   }
 
+  async #resolveAutoConnectUserDataDir(
+    userDataDir: string | undefined,
+    channel: BrowserArguments['channel'],
+  ): Promise<string | undefined> {
+    if (userDataDir) {
+      return userDataDir;
+    }
+    if (!channel) {
+      return undefined;
+    }
+    const {
+      BrowserEnum,
+      BrowsersChromeReleaseChannel,
+      detectBrowserPlatform,
+      resolveDefaultUserDataDir,
+    } = await loadBrowser();
+    const platform = detectBrowserPlatform();
+    if (!platform) {
+      return undefined;
+    }
+    const channelMap = {
+      stable: BrowsersChromeReleaseChannel.STABLE,
+      beta: BrowsersChromeReleaseChannel.BETA,
+      dev: BrowsersChromeReleaseChannel.DEV,
+      canary: BrowsersChromeReleaseChannel.CANARY,
+    };
+    try {
+      return resolveDefaultUserDataDir(
+        BrowserEnum.CHROME,
+        platform,
+        channelMap[channel],
+      );
+    } catch {
+      return undefined;
+    }
+  }
+
   async #connect(isAborted: () => boolean, deadline: number): Promise<Browser> {
     const {
       browserUrl: browserURL,
@@ -550,6 +641,24 @@ export class BrowserManager {
       );
     }
 
+    const authTokenUserDataDir = autoConnect
+      ? await this.#resolveAutoConnectUserDataDir(userDataDir, channel)
+      : undefined;
+    let sentAuthToken: string | undefined;
+    if (authTokenUserDataDir) {
+      const storedToken = this.#authTokens.get(authTokenUserDataDir);
+      if (storedToken) {
+        sentAuthToken = storedToken;
+        connectOptions.wsOptions = {
+          ...connectOptions.wsOptions,
+          headers: {
+            ...connectOptions.wsOptions?.headers,
+            [AUTH_TOKEN_HEADER]: storedToken,
+          },
+        };
+      }
+    }
+
     logger?.(
       'Connecting Puppeteer to ',
       JSON.stringify(redactConnectOptionsForLogging(connectOptions)),
@@ -562,6 +671,16 @@ export class BrowserManager {
           ...connectOptions,
           wsOptions: {
             ...connectOptions.wsOptions,
+            ...(authTokenUserDataDir
+              ? {
+                  onResponseHeaders: headers => {
+                    const responseToken = extractAuthTokenFromHeaders(headers);
+                    if (responseToken !== undefined) {
+                      this.#authTokens.set(authTokenUserDataDir, responseToken);
+                    }
+                  },
+                }
+              : {}),
             // Puppeteer reads this when it opens the socket, after endpoint discovery.
             get handshakeTimeout() {
               const remaining = deadline - performance.now();
@@ -583,6 +702,13 @@ export class BrowserManager {
       connected.once('disconnected', () => this.#evictIfCurrent(connected));
       return connected;
     } catch (err) {
+      if (
+        authTokenUserDataDir &&
+        sentAuthToken !== undefined &&
+        isHttp403Error(err)
+      ) {
+        this.#authTokens.delete(authTokenUserDataDir, sentAuthToken);
+      }
       const permissionError = devToolsActivePortPermissionError(err);
       if (permissionError) {
         throw permissionError;

@@ -36,7 +36,7 @@ import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import { zipLogicalPath } from "../domain/zipLogicalPath.js";
 import {
   hasZipSignature,
-  zipSignatureShortfall,
+  zipPackageTruncation,
 } from "../domain/zipPackageFormat.js";
 import {
   ArtifactReaderFailure,
@@ -139,6 +139,12 @@ const RECORD_STATE_COUNTS: Readonly<
   "not-verified": "not_verified",
 };
 
+const compatibilityTagSet = (tags: readonly string[]): Set<string> => {
+  const identities = new Set<string>();
+  for (const tag of tags) identities.add(tag.toLowerCase());
+  return identities;
+};
+
 const isRecordAlgorithm = (
   algorithm: string,
 ): algorithm is PythonWheelRecordAlgorithm =>
@@ -194,23 +200,22 @@ export const parsePythonWheel = async (
       PYTHON_WHEEL_FORMAT,
       "Selected artifact length disagrees with the retained bytes.",
     );
-  if (!hasZipSignature(source.prefix)) {
-    const extent = zipSignatureShortfall(source.prefix, source.size);
-    if (extent !== undefined)
-      throw truncatedInput(
-        PYTHON_WHEEL_FORMAT,
-        "Python wheel ends inside its four-byte ZIP signature.",
-        {
-          offset: 0,
-          field: "header",
-          extent,
-        },
-      );
+  const truncation = await zipPackageTruncation(source.prefix, source.size);
+  if (truncation !== undefined)
+    throw truncatedInput(
+      PYTHON_WHEEL_FORMAT,
+      `Python wheel ${truncation.reason}.`,
+      {
+        offset: 0,
+        field: "header",
+        extent: truncation.extent,
+      },
+    );
+  if (!hasZipSignature(source.prefix))
     throw unrecognizedInput(
       PYTHON_WHEEL_FORMAT,
       "Selected file is not a ZIP archive (Python wheel).",
     );
-  }
   const reader = new ZipReader(
     new Zip64TailReader(new RandomAccessZipReader(source, artifact.path)),
     ZIP_READER_OPTIONS,
@@ -424,8 +429,10 @@ export const parsePythonWheel = async (
       };
       noteRepeated(wheelText.path, repeated);
       if (filename !== null && wheel.tags.length > 0) {
-        const named = new Set(expandPythonWheelFilenameTags(filename));
-        const declared = new Set(wheel.tags);
+        const named = compatibilityTagSet(
+          expandPythonWheelFilenameTags(filename),
+        );
+        const declared = compatibilityTagSet(wheel.tags);
         if (
           named.size !== declared.size ||
           [...named].some((tag) => !declared.has(tag))

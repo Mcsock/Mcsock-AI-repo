@@ -3,22 +3,22 @@
   "components": {
     "Avatar": {
       "AvatarStatusDot reports its `label` to the avatar, which composes it into the accessible name (e.g. \"Jane Doe, Online\") so screen readers announce the status.": {
-        "digest": "b8ffcddb",
+        "digest": "f88daba7",
         "verdict": "native",
         "reason": "The reported label is composed into the accessible name.",
-        "where": "src/Avatar/Avatar.tsx:122"
+        "where": "src/Avatar/Avatar.tsx:123"
       },
       "Corner content for status indicators.": {
-        "digest": "3d4473de",
+        "digest": "8d7e2402",
         "verdict": "native",
         "reason": "status is drawn in the corner slot, sized and placed by the slot context.",
-        "where": "src/Avatar/Avatar.tsx:104"
+        "where": "src/Avatar/Avatar.tsx:105"
       },
       "Reporting goes through context, so it still works when the dot sits inside a wrapper component of your own.": {
-        "digest": "0eb6807e",
+        "digest": "c10674e2",
         "verdict": "native",
         "reason": "report travels on the slot context, so a wrapper between them does not break it.",
-        "where": "src/Avatar/Avatar.tsx:105"
+        "where": "src/Avatar/Avatar.tsx:106"
       }
     },
     "Banner": {
@@ -1133,37 +1133,37 @@
         "reason": "auto keeps a fill strip to its width instead of scrolling (this doc's differences)."
       },
       "'fill': tabs stretch equally to fill the container width.": {
-        "digest": "6041873a",
+        "digest": "494cf594",
         "verdict": "native",
         "reason": "fill.",
         "where": "src/TabList/TabList.tsx:59"
       },
       "'hug': each tab hugs its content width.": {
-        "digest": "6300404b",
+        "digest": "c088cca5",
         "verdict": "native",
         "reason": "hug.",
         "where": "src/TabList/TabList.tsx:59"
       },
       "'scroll' scrolls the tabs horizontally.": {
-        "digest": "4dc2fa7a",
+        "digest": "41b30cd4",
         "verdict": "native",
         "reason": "scroll.",
         "where": "src/TabList/TabList.tsx:62"
       },
       "'visible' turns overflow handling off and lets the tabs spill out of the strip.": {
-        "digest": "59c3d02f",
+        "digest": "2ac335b9",
         "verdict": "native",
         "reason": "visible.",
         "where": "src/TabList/TabList.tsx:62"
       },
       "A strip narrower than its tabs scrolls horizontally and keeps the selected tab in view.": {
-        "digest": "39086558",
+        "digest": "37f0087a",
         "verdict": "native",
         "reason": "A hug strip scrolls and keeps the selected tab in view.",
         "where": "src/TabList/TabList.tsx:243"
       },
       "Callback fired when a tab is selected.": {
-        "digest": "7ea9b011",
+        "digest": "ceb75bbb",
         "verdict": "native",
         "reason": "onChange.",
         "where": "src/TabList/TabList.tsx:77"
@@ -1175,31 +1175,31 @@
         "where": "src/index.ts:791"
       },
       "Keep tab labels short and descriptive so users can quickly scan available sections.": {
-        "digest": "56f9040f",
+        "digest": "241f9799",
         "verdict": "native",
         "reason": "Guidance.",
         "where": "src/TabList/TabList.tsx:59"
       },
       "Layout mode for tab sizing.": {
-        "digest": "285fafc4",
+        "digest": "73a6a516",
         "verdict": "native",
         "reason": "layout.",
         "where": "src/TabList/TabList.tsx:59"
       },
       "Leave overflow handling on: a strip narrower than its tabs scrolls, and the selected tab is kept in view.": {
-        "digest": "b64a1d50",
+        "digest": "9971a9f2",
         "verdict": "native",
         "reason": "Scrolling keeps the selected tab in view.",
         "where": "src/TabList/TabList.tsx:243"
       },
       "Matches Divider's isFullBleed: inline (start/end) edges only; block-edge docking stays with the surrounding layout.": {
-        "digest": "77a3cef0",
+        "digest": "9785a792",
         "verdict": "native",
         "reason": "isFullBleed.",
         "where": "src/TabList/TabList.tsx:61"
       },
       "Place more than 6–8 visible tabs before the overflow menu; prioritize the most important categories.": {
-        "digest": "3c9e9bd8",
+        "digest": "d21282fa",
         "verdict": "native",
         "reason": "Guidance (a do-not).",
         "where": "src/TabList/TabList.tsx:62"
@@ -1211,7 +1211,7 @@
         "where": "src/index.ts:1048"
       },
       "Size variant applied to all child tabs.": {
-        "digest": "4b050e4f",
+        "digest": "c2edc3d9",
         "verdict": "native",
         "reason": "size.",
         "where": "src/TabList/TabList.tsx:58"
@@ -1223,25 +1223,25 @@
         "where": "src/index.ts:927"
       },
       "TabList is for navigation between views.": {
-        "digest": "32fc4995",
+        "digest": "bac1ec6f",
         "verdict": "native",
         "reason": "Guidance.",
         "where": "src/TabList/TabList.tsx:59"
       },
       "TabList provides tab-style navigation for organizing content into categorized sections.": {
-        "digest": "8c1dcea6",
+        "digest": "f4370750",
         "verdict": "native",
         "reason": "A tab strip.",
         "where": "src/TabList/TabList.tsx:59"
       },
       "The currently selected tab value.": {
-        "digest": "417a5c90",
+        "digest": "b2185732",
         "verdict": "native",
         "reason": "value.",
         "where": "src/TabList/TabList.tsx:76"
       },
       "The selected tab is always scrolled back into view.": {
-        "digest": "69c99db1",
+        "digest": "7ac9c8db",
         "verdict": "native",
         "reason": "The strip scrolls the selected tab into view.",
         "where": "src/TabList/TabList.tsx:243"
@@ -1253,19 +1253,19 @@
         "where": "src/index.ts:927"
       },
       "Use it to let users switch between related views without leaving the page.": {
-        "digest": "067434e6",
+        "digest": "d2daf790",
         "verdict": "native",
         "reason": "Guidance.",
         "where": "src/TabList/TabList.tsx:59"
       },
       "Use tabs for sequential steps or workflows; use a stepper or wizard pattern instead.": {
-        "digest": "693be2bc",
+        "digest": "378eca6e",
         "verdict": "native",
         "reason": "Guidance (a do-not).",
         "where": "src/TabList/TabList.tsx:59"
       },
       "What happens when the tabs are wider than the strip.": {
-        "digest": "79ebcc00",
+        "digest": "6fe9d262",
         "verdict": "native",
         "reason": "overflow.",
         "where": "src/TabList/TabList.tsx:62"
@@ -1276,7 +1276,7 @@
         "reason": "The shared-baseline geometry with same-size buttons was not verified in this pass."
       },
       "Whether to show a bottom border divider under the tab list.": {
-        "digest": "562a8ef6",
+        "digest": "ce47c6e0",
         "verdict": "native",
         "reason": "hasDivider.",
         "where": "src/TabList/TabList.tsx:60"
@@ -1287,19 +1287,19 @@
         "digest": "2f1505ae",
         "verdict": "native",
         "reason": "Guidance.",
-        "where": "src/Table/Table.tsx:97"
+        "where": "src/Table/Table.tsx:98"
       },
       "Applies a background wash to even-numbered rows.": {
         "digest": "515ee545",
         "verdict": "native",
         "reason": "isStriped.",
-        "where": "src/Table/Table.tsx:99"
+        "where": "src/Table/Table.tsx:100"
       },
       "Array of data items to render as rows.": {
         "digest": "ccf1e31e",
         "verdict": "native",
         "reason": "data.",
-        "where": "src/Table/Table.tsx:97"
+        "where": "src/Table/Table.tsx:98"
       },
       "Children mode: compose the table yourself from TableHeader / TableBody / TableFooter, each holding TableRow and TableCell, instead of using data-driven rendering.": {
         "digest": "f118ba0c",
@@ -1323,7 +1323,7 @@
         "digest": "8e37ac38",
         "verdict": "native",
         "reason": "dividers.",
-        "where": "src/Table/Table.tsx:98"
+        "where": "src/Table/Table.tsx:99"
       },
       "Enable every plugin at once.": {
         "digest": "601865f4",
@@ -1346,13 +1346,13 @@
         "digest": "d64594b7",
         "verdict": "native",
         "reason": "Header cells truncate.",
-        "where": "src/Table/Table.tsx:102"
+        "where": "src/Table/Table.tsx:103"
       },
       "How body cell text behaves when it exceeds the column width.": {
         "digest": "718bef68",
         "verdict": "native",
         "reason": "textOverflow.",
-        "where": "src/Table/Table.tsx:102"
+        "where": "src/Table/Table.tsx:103"
       },
       "If omitted, columns are auto-generated from data object keys.": {
         "digest": "275e340f",
@@ -1387,7 +1387,7 @@
         "digest": "7380a68d",
         "verdict": "native",
         "reason": "Index keys without idKey.",
-        "where": "src/Table/Table.tsx:97"
+        "where": "src/Table/Table.tsx:98"
       },
       "Rely on the 60 dp omitted-width floor when a text-heavy column needs more room; set proportional(1, {minWidth}) on that column instead.": {
         "digest": "23c7b120",
@@ -1399,13 +1399,13 @@
         "digest": "cec0b806",
         "verdict": "native",
         "reason": "density sets padding and type size.",
-        "where": "src/Table/Table.tsx:298"
+        "where": "src/Table/Table.tsx:299"
       },
       "Table displays structured data in rows and columns with consistent dimensionality.": {
         "digest": "435100f3",
         "verdict": "native",
         "reason": "Rows and columns of data.",
-        "where": "src/Table/Table.tsx:97"
+        "where": "src/Table/Table.tsx:98"
       },
       "The `header` field sets the column heading text.": {
         "digest": "53877444",
@@ -1423,31 +1423,31 @@
         "digest": "094a6cc9",
         "verdict": "native",
         "reason": "Guidance.",
-        "where": "src/Table/Table.tsx:97"
+        "where": "src/Table/Table.tsx:98"
       },
       "Use a list or card layout for heterogeneous content.": {
         "digest": "9ae5ce6a",
         "verdict": "native",
         "reason": "Guidance.",
-        "where": "src/Table/Table.tsx:97"
+        "where": "src/Table/Table.tsx:98"
       },
       "Use a table for data without consistent columns.": {
         "digest": "21138962",
         "verdict": "native",
         "reason": "Guidance (a do-not).",
-        "where": "src/Table/Table.tsx:97"
+        "where": "src/Table/Table.tsx:98"
       },
       "Use density and divider variants to match the information density and scanning needs of your data.": {
         "digest": "4d2aa6b5",
         "verdict": "native",
         "reason": "density and dividers.",
-        "where": "src/Table/Table.tsx:98"
+        "where": "src/Table/Table.tsx:99"
       },
       "Vertical alignment for body row cells.": {
         "digest": "150e6c73",
         "verdict": "native",
         "reason": "verticalAlign.",
-        "where": "src/Table/Table.tsx:101"
+        "where": "src/Table/Table.tsx:102"
       }
     },
     "Text": {
@@ -1855,40 +1855,40 @@
     },
     "Toast": {
       "Add a short undo action in the endContent slot for reversible operations.": {
-        "digest": "d99293ff",
+        "digest": "df481d57",
         "verdict": "native",
         "reason": "endContent.",
-        "where": "src/Toast/Toast.tsx:89"
+        "where": "src/Toast/Toast.tsx:96"
       },
       "Behavior when a toast with matching uniqueID already exists.": {
-        "digest": "512c5f8c",
+        "digest": "092ba5fc",
         "verdict": "native",
         "reason": "collisionBehavior.",
-        "where": "src/Toast/Toast.tsx:91"
+        "where": "src/Toast/Toast.tsx:98"
       },
       "Callback fired when the toast is dismissed.": {
-        "digest": "a52cc4a6",
+        "digest": "fff7b921",
         "verdict": "native",
         "reason": "onDismiss.",
-        "where": "src/Toast/Toast.tsx:124"
+        "where": "src/Toast/Toast.tsx:131"
       },
       "Callback fired when the toast is removed.": {
-        "digest": "a62c96f1",
+        "digest": "643d546e",
         "verdict": "native",
         "reason": "onHide.",
-        "where": "src/Toast/Toast.tsx:124"
+        "where": "src/Toast/Toast.tsx:131"
       },
       "Content rendered at the trailing end (e.g. Undo button, link).": {
-        "digest": "86db7941",
+        "digest": "2b546aa9",
         "verdict": "native",
         "reason": "endContent.",
-        "where": "src/Toast/Toast.tsx:89"
+        "where": "src/Toast/Toast.tsx:96"
       },
       "Defaults to true for info, false for error.": {
-        "digest": "a9398345",
+        "digest": "668ee645",
         "verdict": "native",
         "reason": "Default by type.",
-        "where": "src/Toast/Toast.tsx:147"
+        "where": "src/Toast/Toast.tsx:154"
       },
       "Don't put long or multi-line content in a toast; it disappears after 5 seconds and the user may not finish reading.": {
         "digest": "c8cf5fb4",
@@ -1897,58 +1897,58 @@
         "where": "src/Toast/Toast.contract.ts:55"
       },
       "Don't show form validation errors as toasts.": {
-        "digest": "531ca0b8",
+        "digest": "edd96112",
         "verdict": "native",
         "reason": "Guidance.",
-        "where": "src/Toast/Toast.tsx:147"
+        "where": "src/Toast/Toast.tsx:154"
       },
       "Don't use a toast for critical errors that block the user.": {
-        "digest": "9c628857",
+        "digest": "2eeb5967",
         "verdict": "native",
         "reason": "Guidance.",
-        "where": "src/Toast/Toast.tsx:147"
+        "where": "src/Toast/Toast.tsx:154"
       },
       "Duration in ms before auto-dismiss.": {
-        "digest": "f330f5ec",
+        "digest": "a3ce4db9",
         "verdict": "native",
         "reason": "autoHideDuration.",
-        "where": "src/Toast/Toast.tsx:88"
+        "where": "src/Toast/Toast.tsx:95"
       },
       "Error toasts persist until dismissed.": {
-        "digest": "288ddcac",
+        "digest": "61f8a0f6",
         "verdict": "native",
         "reason": "No auto-hide for error by default.",
-        "where": "src/Toast/Toast.tsx:147"
+        "where": "src/Toast/Toast.tsx:154"
       },
       "Keep action labels short.": {
-        "digest": "6408e8c1",
+        "digest": "b6af1229",
         "verdict": "native",
         "reason": "Guidance.",
-        "where": "src/Toast/Toast.tsx:89"
+        "where": "src/Toast/Toast.tsx:96"
       },
       "Keep messages short: only a few words that tell the user what happened, like \"Changes saved\" or \"Message sent\".": {
-        "digest": "133fda4e",
+        "digest": "5348e918",
         "verdict": "native",
         "reason": "Guidance.",
-        "where": "src/Toast/Toast.tsx:147"
+        "where": "src/Toast/Toast.tsx:154"
       },
       "Primary message content.": {
-        "digest": "1fad2063",
+        "digest": "37ca03ff",
         "verdict": "native",
         "reason": "body.",
-        "where": "src/Toast/Toast.tsx:85"
+        "where": "src/Toast/Toast.tsx:92"
       },
       "Set `isAutoHide: false` explicitly when an action or message must remain available.": {
-        "digest": "af1154a9",
+        "digest": "d9674969",
         "verdict": "native",
         "reason": "isAutoHide.",
-        "where": "src/Toast/Toast.tsx:147"
+        "where": "src/Toast/Toast.tsx:154"
       },
       "Set isAutoHide to false when the action must remain available.": {
-        "digest": "cd9929c7",
+        "digest": "4df3aaf7",
         "verdict": "native",
         "reason": "isAutoHide.",
-        "where": "src/Toast/Toast.tsx:147"
+        "where": "src/Toast/Toast.tsx:154"
       },
       "Swipe waits for dominant edge-directed intent before cancelling native touch movement and reports the existing manual dismissal reason.": {
         "digest": "3a401af1",
@@ -1966,22 +1966,22 @@
         "reason": "Swipe motion is this library's own, unverified on a device."
       },
       "Timed content must satisfy WCAG 2.2.1.": {
-        "digest": "e2e57793",
+        "digest": "5e0dc6ae",
         "verdict": "native",
         "reason": "Guidance.",
-        "where": "src/Toast/Toast.tsx:88"
+        "where": "src/Toast/Toast.tsx:95"
       },
       "Toast shows a brief, non-blocking notification to confirm an action or present temporary information.": {
-        "digest": "b3da00e8",
+        "digest": "80748ba2",
         "verdict": "native",
         "reason": "A transient card.",
-        "where": "src/Toast/Toast.tsx:147"
+        "where": "src/Toast/Toast.tsx:154"
       },
       "Toast type controlling background color.": {
-        "digest": "7b46909a",
+        "digest": "3d4a9584",
         "verdict": "native",
         "reason": "type.",
-        "where": "src/Toast/Toast.tsx:147"
+        "where": "src/Toast/Toast.tsx:154"
       },
       "Toasts stay within viewport and safe-area gutters, wrap long message content, and enter, exit, or swipe-dismiss toward their configured top or bottom edge.": {
         "digest": "ff3da0a1",
@@ -1989,10 +1989,10 @@
         "reason": "Gutters and swipe direction are this library's own motion, unverified on a device (this doc's differences); the sideways swipe is not mentioned."
       },
       "Unique identifier for deduplication.": {
-        "digest": "e0689067",
+        "digest": "6d94a737",
         "verdict": "native",
         "reason": "uniqueID keys the slot.",
-        "where": "src/Toast/Toast.tsx:115"
+        "where": "src/Toast/Toast.tsx:122"
       },
       "Use Banner for persistent, in-context messaging that requires acknowledgment.": {
         "digest": "e6026547",
@@ -2001,28 +2001,28 @@
         "where": "src/index.ts:75"
       },
       "Use error type for failures that need attention but not immediate action; it persists until dismissed so the user won't miss it.": {
-        "digest": "8163182a",
+        "digest": "281187b4",
         "verdict": "native",
         "reason": "An error toast does not auto-hide by default.",
-        "where": "src/Toast/Toast.tsx:147"
+        "where": "src/Toast/Toast.tsx:154"
       },
       "Use inline field validation so the user can see exactly which field needs fixing.": {
-        "digest": "5b82e644",
+        "digest": "7fc96dce",
         "verdict": "native",
         "reason": "Guidance.",
-        "where": "src/Toast/Toast.tsx:147"
+        "where": "src/Toast/Toast.tsx:154"
       },
       "Use it for scenarios where the user needs feedback but not a decision, such as saving, deleting, or changing a status.": {
-        "digest": "db1fdb1f",
+        "digest": "49b0c10f",
         "verdict": "native",
         "reason": "Guidance.",
-        "where": "src/Toast/Toast.tsx:147"
+        "where": "src/Toast/Toast.tsx:154"
       },
       "Whether the toast auto-dismisses.": {
-        "digest": "d1c6e23e",
+        "digest": "40d7f7e8",
         "verdict": "native",
         "reason": "isAutoHide.",
-        "where": "src/Toast/Toast.tsx:147"
+        "where": "src/Toast/Toast.tsx:154"
       }
     }
   }

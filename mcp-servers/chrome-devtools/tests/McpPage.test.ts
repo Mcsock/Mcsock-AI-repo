@@ -571,11 +571,13 @@ describe('McpPage', () => {
     });
 
     it('stops and clears an active screenRecorder on dispose()', async () => {
-      const target = createMockPuppeteerTarget();
+      const pptrPage = createMockPuppeteerPage();
+      const target = createMockPuppeteerTarget({page: pptrPage});
       const mcpPage = new McpPage(target, 1, {
         config: createMockServerConfig(),
         locatorClass: Locator,
       });
+      await mcpPage.init();
       const recorder = sinon.createStubInstance(CdpScreenRecording);
       recorder.stop.resolves();
       mcpPage.setScreenRecorder({recorder, filePath: '/tmp/video.mp4'});
@@ -584,6 +586,21 @@ describe('McpPage', () => {
 
       sinon.assert.calledOnceWithExactly(recorder.stop);
       assert.strictEqual(mcpPage.getScreenRecorder(), null);
+    });
+
+    it('allows clearing screenRecorder and performance trace after dispose()', () => {
+      const target = createMockPuppeteerTarget();
+      const mcpPage = new McpPage(target, 1, {
+        config: createMockServerConfig(),
+        locatorClass: Locator,
+      });
+
+      mcpPage.dispose();
+
+      assert.doesNotThrow(() => mcpPage.setScreenRecorder(null));
+      assert.doesNotThrow(() => mcpPage.setIsRunningPerformanceTrace(false));
+      assert.strictEqual(mcpPage.getScreenRecorder(), null);
+      assert.strictEqual(mcpPage.isRunningPerformanceTrace(), false);
     });
   });
 
@@ -1528,12 +1545,145 @@ describe('McpPage', () => {
         lateFrame.locator.secondCall,
         'text/Saved',
       );
-      sinon.assert.calledTwice(frameLocator.setVisibility);
+      sinon.assert.calledWithExactly(
+        lateFrame.locator.thirdCall,
+        '::-p-text-normalized("Saved")',
+      );
+      sinon.assert.calledThrice(frameLocator.setVisibility);
       sinon.assert.alwaysCalledWithExactly(
         frameLocator.setVisibility,
         'visible',
       );
       sinon.assert.calledOnceWithExactly(lateRaceSetTimeout, 0);
+    });
+
+    async function createMockWaitForPage() {
+      const {mcpPage, pptrPage} = await createMcpPage();
+      const frame = sinon.createStubInstance(Frame);
+      const frameLocator = sinon.createStubInstance<Locator<Element>>(Locator);
+      frame.locator.returns(frameLocator);
+      pptrPage.frames.returns([frame]);
+      const race = Locator.race([]);
+      sinon.stub(race, 'wait').resolves();
+      sinon.stub(Locator, 'race').returns(race);
+      return {mcpPage, frame};
+    }
+
+    it('replaces line breaks with spaces in the normalized text selector', async () => {
+      const {mcpPage, frame} = await createMockWaitForPage();
+
+      await mcpPage.waitForTextOnPage(['Order\r\nconfirmed']);
+
+      sinon.assert.calledThrice(frame.locator);
+      sinon.assert.calledWithExactly(
+        frame.locator.thirdCall,
+        '::-p-text-normalized("Order  confirmed")',
+      );
+    });
+
+    it('preserves non-breaking spaces in the normalized text selector', async () => {
+      const {mcpPage, frame} = await createMockWaitForPage();
+
+      await mcpPage.waitForTextOnPage(['Hello\u00A0world\nnow']);
+
+      sinon.assert.calledThrice(frame.locator);
+      sinon.assert.calledWithExactly(
+        frame.locator.thirdCall,
+        '::-p-text-normalized("Hello\u00A0world now")',
+      );
+    });
+
+    it('escapes quotes and backslashes in the normalized text selector', async () => {
+      const {mcpPage, frame} = await createMockWaitForPage();
+
+      await mcpPage.waitForTextOnPage(['Say "hi" \\ bye']);
+
+      sinon.assert.calledThrice(frame.locator);
+      sinon.assert.calledWithExactly(
+        frame.locator.thirdCall,
+        '::-p-text-normalized("Say \\"hi\\" \\\\ bye")',
+      );
+    });
+
+    it('preserves control characters in the normalized text selector', async () => {
+      const {mcpPage, frame} = await createMockWaitForPage();
+
+      await mcpPage.waitForTextOnPage(['bs\bhere\u000B']);
+
+      sinon.assert.calledThrice(frame.locator);
+      sinon.assert.calledWithExactly(
+        frame.locator.thirdCall,
+        '::-p-text-normalized("bs\bhere\u000B")',
+      );
+    });
+
+    it('omits the normalized text selector for Unicode line separators', async () => {
+      const {mcpPage, frame} = await createMockWaitForPage();
+
+      await mcpPage.waitForTextOnPage(['Line\u2028break']);
+
+      sinon.assert.calledTwice(frame.locator);
+      sinon.assert.calledWithExactly(
+        frame.locator.firstCall,
+        'aria/Line\u2028break',
+      );
+      sinon.assert.calledWithExactly(
+        frame.locator.secondCall,
+        'text/Line\u2028break',
+      );
+    });
+
+    it('omits the normalized text selector for Unicode paragraph separators', async () => {
+      const {mcpPage, frame} = await createMockWaitForPage();
+
+      await mcpPage.waitForTextOnPage(['Line\u2029break']);
+
+      sinon.assert.calledTwice(frame.locator);
+      sinon.assert.calledWithExactly(
+        frame.locator.firstCall,
+        'aria/Line\u2029break',
+      );
+      sinon.assert.calledWithExactly(
+        frame.locator.secondCall,
+        'text/Line\u2029break',
+      );
+    });
+
+    it('matches text with line breaks in HTML source', async () => {
+      await withMcpContext(async (_response, context) => {
+        const mcpPage = context.getSelectedMcpPage();
+        await mcpPage.pptrPage.setContent('<p>Order\n    confirmed</p>');
+
+        const element = await mcpPage.waitForTextOnPage(['Order confirmed']);
+        assert.ok(element);
+      });
+    });
+
+    it('matches text with repeated spaces in HTML source', async () => {
+      await withMcpContext(async (_response, context) => {
+        const mcpPage = context.getSelectedMcpPage();
+        await mcpPage.pptrPage.setContent('<p>Multi   spaced    words</p>');
+
+        const element = await mcpPage.waitForTextOnPage(['Multi spaced words']);
+        assert.ok(element);
+      });
+    });
+
+    it('times out on hidden text with line breaks when visible is true', async () => {
+      await withMcpContext(async (_response, context) => {
+        const mcpPage = context.getSelectedMcpPage();
+        await mcpPage.pptrPage.setContent(
+          '<p style="display:none">Order\n    confirmed</p>',
+        );
+
+        await assert.rejects(
+          mcpPage.waitForTextOnPage(['Order confirmed'], {
+            timeout: 300,
+            visible: true,
+          }),
+          /Timed out/,
+        );
+      });
     });
   });
 
@@ -1706,6 +1856,152 @@ describe('McpPage', () => {
 
       assert.notStrictEqual(bridge, undefined);
       assert.strictEqual(bridge, mcpPage.commentBridge);
+    });
+
+    it('disposes the bridge and returns undefined when disposed during ensureDevToolsCommentBridge()', async () => {
+      const {mcpPage} = await createMcpPage();
+      const devtoolsPage = createMockPuppeteerPage();
+      const hasBridge = Promise.withResolvers<boolean>();
+      devtoolsPage.evaluate.onFirstCall().returns(hasBridge.promise);
+      devtoolsPage.evaluate.onSecondCall().resolves(true);
+      devtoolsPage.evaluate.onThirdCall().resolves();
+
+      const bridgePromise = mcpPage.ensureDevToolsCommentBridge(devtoolsPage);
+      const bridge = mcpPage.commentBridge;
+      assert.ok(bridge);
+      const disposeSpy = sinon.spy(bridge, 'dispose');
+
+      mcpPage.dispose();
+      hasBridge.resolve(true);
+
+      const result = await bridgePromise;
+
+      assert.strictEqual(result, undefined);
+      assert.strictEqual(mcpPage.commentBridge, undefined);
+      assert.strictEqual(bridge.isAttached(devtoolsPage), false);
+      sinon.assert.calledTwice(disposeSpy);
+    });
+  });
+
+  describe('syncInputVisualization()', () => {
+    it('does nothing before init() and keeps the target lazy', async () => {
+      const config = createMockServerConfig({visualizeClicks: true});
+      const target = createMockPuppeteerTarget();
+      const mcpPage = new McpPage(target, 1, {
+        config,
+        locatorClass: Locator,
+      });
+
+      await mcpPage.syncInputVisualization();
+
+      sinon.assert.notCalled(target.page);
+      sinon.assert.notCalled(target.asPage);
+    });
+
+    it('enables click visualization during init() only when configured', async () => {
+      const defaultPptrPage = createMockPuppeteerPage();
+      const defaultTarget = createMockPuppeteerTarget({page: defaultPptrPage});
+      const defaultPage = new McpPage(defaultTarget, 1, {
+        config: createMockServerConfig(),
+        locatorClass: Locator,
+      });
+      await defaultPage.init();
+      sinon.assert.notCalled(defaultPptrPage.visualizeInput);
+
+      const enabledPptrPage = createMockPuppeteerPage();
+      const enabledTarget = createMockPuppeteerTarget({page: enabledPptrPage});
+      const enabledPage = new McpPage(enabledTarget, 2, {
+        config: createMockServerConfig({visualizeClicks: true}),
+        locatorClass: Locator,
+      });
+      await enabledPage.init();
+      sinon.assert.calledOnceWithExactly(enabledPptrPage.visualizeInput, {
+        clicks: true,
+      });
+    });
+
+    it('toggles click visualization on an initialized page when config changes', async () => {
+      const config = createMockServerConfig();
+      const pptrPage = createMockPuppeteerPage();
+      const target = createMockPuppeteerTarget({page: pptrPage});
+      const mcpPage = new McpPage(target, 1, {
+        config,
+        locatorClass: Locator,
+      });
+      await mcpPage.init();
+
+      config.commit(createMockServerConfig({visualizeClicks: true}));
+      await mcpPage.syncInputVisualization();
+      sinon.assert.calledOnceWithExactly(pptrPage.visualizeInput, {
+        clicks: true,
+      });
+
+      pptrPage.visualizeInput.resetHistory();
+      config.commit(createMockServerConfig({visualizeClicks: false}));
+      await mcpPage.syncInputVisualization();
+      sinon.assert.calledOnceWithExactly(pptrPage.visualizeInput, null);
+    });
+
+    it('reads updated visualizeClicks from config when initialized later', async () => {
+      const config = createMockServerConfig();
+      const pptrPage = createMockPuppeteerPage();
+      const target = createMockPuppeteerTarget({page: pptrPage});
+      const mcpPage = new McpPage(target, 1, {
+        config,
+        locatorClass: Locator,
+      });
+
+      config.commit(createMockServerConfig({visualizeClicks: true}));
+      await mcpPage.init();
+
+      sinon.assert.calledOnceWithExactly(pptrPage.visualizeInput, {
+        clicks: true,
+      });
+    });
+
+    it('resets input visualization on the page when unsupported by Chrome', async () => {
+      const config = createMockServerConfig({visualizeClicks: true});
+      const pptrPage = createMockPuppeteerPage();
+      pptrPage.visualizeInput
+        .onFirstCall()
+        .rejects(
+          new Error(
+            "Protocol error: 'Page.setInputVisualization' wasn't found",
+          ),
+        );
+      pptrPage.visualizeInput.onSecondCall().resolves();
+      const target = createMockPuppeteerTarget({page: pptrPage});
+      const mcpPage = new McpPage(target, 1, {
+        config,
+        locatorClass: Locator,
+      });
+
+      await mcpPage.init();
+
+      sinon.assert.calledTwice(pptrPage.visualizeInput);
+      sinon.assert.calledWithExactly(pptrPage.visualizeInput.firstCall, {
+        clicks: true,
+      });
+      sinon.assert.calledWithExactly(pptrPage.visualizeInput.secondCall, null);
+    });
+
+    it('skips reset when the page closes during visualizeInput', async () => {
+      const config = createMockServerConfig({visualizeClicks: true});
+      const pptrPage = createMockPuppeteerPage();
+      pptrPage.isClosed.onFirstCall().returns(false);
+      pptrPage.isClosed.returns(true);
+      pptrPage.visualizeInput.onFirstCall().rejects(new Error('Target closed'));
+      const target = createMockPuppeteerTarget({page: pptrPage});
+      const mcpPage = new McpPage(target, 1, {
+        config,
+        locatorClass: Locator,
+      });
+
+      await mcpPage.init();
+
+      sinon.assert.calledOnceWithExactly(pptrPage.visualizeInput, {
+        clicks: true,
+      });
     });
   });
 

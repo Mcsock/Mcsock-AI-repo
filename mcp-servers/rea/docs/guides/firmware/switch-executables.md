@@ -23,10 +23,12 @@ records:
 - `bss_size`, and the `embedded`, `dynstr` and `dynsym` offset and size pairs
   as the header declares them.
 - `mod0_offset`: the MOD0 header offset. For NSO it is read from the loaded
-  text at `text+4` and is relative to the start of text; `mod0_present` is
-  `null`. For NRO it is the header field at file offset `0x4`, relative to the
-  start of the file, and `mod0_present` says whether `MOD0` is at that file
-  offset.
+  text at `text+4` and is relative to the start of text, or `null` when the
+  text segment is unavailable or its loaded prefix is shorter than eight
+  bytes; `mod0_present` is `null`. For NRO it is the header field at file
+  offset `0x4`, relative to the start of the file. `mod0_present` reports
+  whether `MOD0` appears at that file offset, and is `null` when the four
+  magic bytes extend past the end of the file.
 - `image_size` (NRO only) and `asset_section`: the `ASET` offset and version,
   or `null` when the NRO has no asset trailer.
 
@@ -35,6 +37,25 @@ its `role` (`text`, `rodata`, `data`, `icon`, `nacp`, `romfs`), file offset,
 memory offset for segments, stored size and whether it is compressed. Entries
 are named `text.bin`, `rodata.bin`, `data.bin`, `assets/icon.jpg`,
 `assets/control.nacp` and `assets/romfs.bin`.
+
+## Locate NRO assets in the original file
+
+Offsets stored in the `ASET` header are relative to the start of the
+asset section. The inventory has already added `asset_section.offset`
+to each of them. Use the member's `format_metadata.file_offset` directly
+when checking extracted bytes against the original NRO.
+
+For example, take a synthetic file with `ASET` at offset 178 and two
+short test payloads immediately after its 56-byte header.
+
+| Member                | Offset stored in `ASET` | `source_location.offset` | Length |
+| --------------------- | ----------------------- | ------------------------ | ------ |
+| `assets/icon.jpg`     | 56                      | 234                      | 4      |
+| `assets/control.nacp` | 60                      | 238                      | 8      |
+
+The eight bytes at file offset 238 are the entire extracted NACP member.
+The member name identifies the declared role. Even complete inventory
+coverage leaves the validity of the NACP contents unconfirmed.
 
 ## Compressed segments and hashes
 
@@ -83,7 +104,12 @@ limitation. Bytes after an NRO image that do not start with `ASET`, and an
 `ASET` header cut short, are reported as uninterpreted; the segments are still
 listed. Bytes beyond the end of a valid ASET header and its declared asset
 ranges also leave coverage `unknown`. The inventory reports that suffix's file
-offset and length while retaining the declared assets. A non-empty asset
+offset and length while retaining the declared assets. [`elf2nro`](https://github.com/switchbrew/switch-tools/blob/16fcc678e27208ec631c9a95e85466a243cc47ae/src/elf2nro.c)
+writes the icon, NACP and RomFS back to back after the ASET header, so an
+ordinary NRO has no bytes between the header and the first asset or between two
+assets. Such bytes leave coverage `unknown`, and the limitation gives their
+count, the number of ranges and the first file offset. Only bytes inside the
+file are counted when a declared asset starts past its end. A non-empty asset
 whose start falls inside the ASET header is omitted and named in a
 limitation. Other assets and executable segments remain available.
 
