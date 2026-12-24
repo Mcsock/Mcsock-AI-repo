@@ -13,3 +13,8 @@
 - Rule templates use `<MCSOCK_REPO>`; `agent-doctor.ps1 -Sync -Install` sets up a new home. 25 tests pass; a throwaway home got 806 files with 0 differences on recheck.
 - Committed with the upstream sync on `fix/rule-paths` and pushed; `main` is untouched. Upstream files matched by nested `.gitignore` files are force-added, so a later sync needs `git add -f` for new ones.
 - Not covered: CLI tools in `~/.local/bin`, MCP servers, a clone on a second machine.
+
+## 2026-12-24 - Docs check and merge
+
+- Corrected the Python and PowerShell requirements, the `tdd` copy path, the `-Install` docs and the skill inventory in the repo's own Markdown files. Vendored files were not edited.
+- Merged `fix/rule-paths` into `main`.

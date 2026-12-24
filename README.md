@@ -62,6 +62,8 @@ Khóa cứng kỷ luật trước khi viết dòng code đầu tiên (xem chi ti
 .\scripts\agent-doctor.ps1 -Check
 ```
 
+Máy chưa có skill nào thì thêm `-Install` vào `-DryRun` và `-Sync`.
+
 ---
 
 ### Bước 3: Cách Combo — Tách riêng 2 Nhánh (Design vs Backend)
@@ -157,7 +159,8 @@ Mcsock-AI-repo/
 │   ├── backend-guide.md        # Nhánh Backend chuyên biệt (Combos B1-B6 & Systems/QA/RE)
 │   ├── synergy-pipelines.md    # Sơ đồ Mermaid tổng thể (ICM -> Rules -> Design | Backend)
 │   ├── routing-matrix.md       # Bảng phân loại project & định tuyến toàn bộ 34 vũ khí
-│   └── agent-install.md        # Hướng dẫn cài đặt chọn lọc & đồng bộ upstream
+│   ├── agent-doctor.md         # Kiểm tra, đồng bộ & hoàn tác cấu hình agent
+│   └── agent-install.md        # Cài trên máy mới, cài chọn lọc & đồng bộ upstream
 ├── _tools/
 │   └── links.py                # Script ICM kiểm tra link & input path
 ├── personal-config/            # [L2 Shelf] Global rules, MCP/runtime templates đã lọc secret
@@ -169,6 +172,7 @@ Mcsock-AI-repo/
     ├── sync-upstream.ps1        # Đồng bộ 34 upstream repos (tự tỉa cache/media nặng qua sparse-checkout)
     ├── sync-personal-config.ps1 # Export/Apply global rules & template cấu hình
     ├── optimize-agent-budget.ps1 # Đóng gói skill dư thành 5 on-demand packs & tách MCP rea
+    ├── agent-doctor.ps1         # Kiểm tra, cài & đồng bộ rules/skills (agent_doctor.py, probe_tools.py)
     └── check-icm.ps1            # Kiểm tra toàn bộ liên kết ICM (bắt buộc 0 broken)
 ```
 

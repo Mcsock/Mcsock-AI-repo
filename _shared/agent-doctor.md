@@ -1,6 +1,6 @@
 # Agent Doctor
 
-Run from the repo root on Windows with PowerShell 7, Git and Python 3.12 or later on PATH. No extra Python packages are needed.
+Run from the repo root on Windows with Windows PowerShell 5.1 or later, Git and Python 3.12 or later on PATH. No extra Python packages are needed.
 
 | Command | Use |
 |---|---|
@@ -8,6 +8,7 @@ Run from the repo root on Windows with PowerShell 7, Git and Python 3.12 or late
 | `./scripts/agent-doctor.ps1 -Check -Online` | Also compare the current commit with the same branch on origin. This does not fetch or push. |
 | `./scripts/agent-doctor.ps1 -DryRun` | List source files that differ, copy counts and any protected destinations. |
 | `./scripts/agent-doctor.ps1 -Sync` | Apply a reviewed checkout to installed profiles. Back up changes first and verify writes. |
+| `./scripts/agent-doctor.ps1 -Sync -Install` | Also create the missing rule and skill folders, for a new profile. Preview with `-DryRun -Install`. See [New Machine](agent-install.md#0-new-machine). |
 | `./scripts/agent-doctor.ps1 -Rollback` | Restore the most recent pending backup in this profile. Each successful invocation consumes one backup. |
 | `./scripts/agent-doctor.ps1 -Benchmark` | Run offline regression tests, including seven routing examples and an isolated sync cycle. Reports elapsed time for the tests. |
 
@@ -37,7 +38,7 @@ Tested with OpenCLI 2.1.0 and Agent Reach 1.6.2. Run `node scripts/test_reddit_s
 
 ## Coverage and recovery
 
-- The registry supplies the 14 core skills and five packs to the doctor and the budget organizer. A null source means external management. Only installed skill folders are targeted under Codex, shared agents, Claude and Antigravity. Files for global rules are included for existing profiles. Existing vault placement is retained. Plugin caches and unrelated folders stay untouched.
+- The registry supplies the 14 core skills and five packs to the doctor and the budget organizer. A null source means external management. Without `-Install`, only installed skill folders are targeted under Codex, shared agents, Claude and Antigravity. `<MCSOCK_REPO>` in the rule templates is replaced with the checkout path on install. Files for global rules are included for existing profiles. Existing vault placement is retained. Plugin caches and unrelated folders stay untouched.
 - Claude Code uses four documents from the installed REA 7.1.0 package when its version matches the repo and the registry pins. The package checks these files byte for byte. A hash mismatch blocks deployment. Other profiles retain the vendored sources. Recheck the pin when updating REA.
 - Compare SHA-256 after normalizing CRLF for text. A different existing file must match an earlier Git blob at the same source path or a verified package digest in the registry. Unknown content blocks the entire sync. Review and merge local edits before retrying. No force option. Extra local files are retained, including stale upstream files.
 - Backups stay in `~/.local/state/mcsock-agent/<id>/`. Keep the checkout that created the backup available. The journal records relative destinations and hashes. Rollback checks content first, refuses edited files, restores prior bytes and removes files created by the sync. It may leave empty directories. After interruption, run rollback before another sync. Preserve the backup and resolve conflicting edits separately.

@@ -14,7 +14,7 @@ tags: [icm, l3, install, sync, setup]
 Provision strictly in order: **1. ICM Workspace** -> **2. Global Rules** -> **3. Single Track (Design OR Backend)** -> **4. Validate**.
 
 ## 0. New Machine
-Needs Git, Python 3.11+ and Windows PowerShell 5.1 or later. Start each agent you use once so `~/.claude`, `~/.codex` or `~/.gemini/config` exists. The repo can sit in any folder; `<MCSOCK_REPO>` in the rule templates is filled in at install time.
+Needs Git, Python 3.12+ and Windows PowerShell 5.1 or later. Start each agent you use once so `~/.claude`, `~/.codex` or `~/.gemini/config` exists. The repo can sit in any folder; `<MCSOCK_REPO>` in the rule templates is filled in at install time.
 
 ```powershell
 git clone https://github.com/Mcsock/Mcsock-AI-repo.git
@@ -75,7 +75,7 @@ Always start with `karpathy-guidelines` (+ needed `fable-5` discipline skills), 
 - **Backend Track** (see [backend-guide.md](backend-guide.md)):
   ```powershell
   Copy-Item -Recurse -Force "<MCSOCK_REPO>\skills\karpathy-skills\skills\karpathy-guidelines" ".agents/skills/"
-  Copy-Item -Recurse -Force "<MCSOCK_REPO>\skills\mattpocock-skills\tdd" ".agents/skills/"
+  Copy-Item -Recurse -Force "<MCSOCK_REPO>\skills\mattpocock-skills\skills\engineering\tdd" ".agents/skills/"
   ```
   Target `.claude/skills/` for Claude Code or `.cursor/rules/<name>.mdc` for Cursor.
 

@@ -7,7 +7,7 @@ tags: [inventory, toolchain, mcp, cli]
 
 # Global Toolchain & Cross-Agent Inventory
 
-Non-secret summary of machine-level CLI wrappers, MCP wiring, plugins, and skill parity installed alongside `Mcsock-AI-repo`.
+Non-secret reference for the full setup of CLI wrappers, MCP wiring, plugins and skills used with `Mcsock-AI-repo`. A new machine does not get all of it automatically; `agent-doctor.ps1 -Check` lists what is missing.
 
 ## 1. Git Global Defaults
 
@@ -41,8 +41,9 @@ Recorded in [antigravity/plugins-and-settings.template.json](antigravity/plugins
 
 ## 5. Cross-Agent Skills & Track Repos Parity
 
-- **Antigravity (`~/.gemini/config/skills/` + `plugins/`):** `15` lean core global skills plus `102` specialized skills partitioned across `5` disabled on-demand plugins (`pack-design`, `pack-game-re`, `pack-replica`, `pack-web-desktop-tools`, `pack-dev-extra`); global rules auto-route to matching `SKILL.md` files and `~/.local/bin` CLIs without manual toggling.
-- **Shared Cross-Agent Root (`~/.agents/skills/` + `skills-vault/`):** `14` shared core skills matching Codex/Antigravity, with `103` duplicated non-core skills archived under `~/.agents/skills-vault/<pack>/` so neither Antigravity nor Codex falls back to bulk skills.
-- **Codex (`~/.codex/skills/` + `skills-vault/`):** `14` core global skills plus `.system` (`ponytail` loaded via `[marketplaces.ponytail]` pointing to `tools/ponytail`), with `96` specialized skills archived by track under `~/.codex/skills-vault/<pack>/` for zero-cost on-demand reading.
-- **Claude Code (`~/.claude/skills/`):** Retains the full standalone global skill tree.
+The [skill registry](skills.json) lists `14` core skills and `102` specialized skills in `5` packs.
+
+- **`agent-doctor.ps1 -Sync -Install`:** installs core skills for each agent already present, the packs into `~/.codex/skills-vault/<pack>/`, and `ui-ux-pro-max`, `tdd`, `research`, `game-recon` into `~/.claude/skills/`.
+- **[optimize-agent-budget.ps1](../scripts/optimize-agent-budget.ps1):** reorganizes existing Antigravity, Codex and `~/.agents` installs into disabled plugins and vaults.
+- **Codex `ponytail`:** loaded through `[marketplaces.ponytail]`, which points to `tools/ponytail`.
 - **Design Track Shelf (`design/` in `Mcsock-AI-repo`):** `13` vendored Design/UI/Motion/3D/Video repos (`impeccable`, `hallmark`, `astryx`, `shadcn-ui`, `tailwindcss`, `magicui`, `motion`, `gsap-skills`, `remotion-skills`, `manim`, `three.js`, `excalidraw`, `rembg`) provisioned per UI project rather than dumped globally.
