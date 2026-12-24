@@ -1,27 +1,22 @@
 ---
-title: mcp-servers Shelf
+title: mcp-servers shelf
 type: shelf
-description: 4 vendored MCP servers split by Design Track (figma-context-mcp, chrome-devtools) and Backend/RE Track (context7, chrome-devtools, rea).
-tags: [icm, shelf, mcp, figma, context7, chrome-devtools, rea]
+description: 4 vendored MCP servers.
 ---
 
-# mcp-servers - Vendored MCP Servers Shelf (4 Servers)
+# mcp-servers shelf
 
 ## Inputs
 - Reference: `../CONTEXT.md`
-- Reference: `../_shared/design-guide.md`
-- Reference: `../_shared/backend-guide.md`
 
-Do NOT load: unused MCP server schemas; enable `figma-context-mcp` only for Figma/UI tasks and `rea` only for reverse engineering.
+Enable only the server the task needs.
 
-## Catalog
-
-| Server | Entrypoint | Track | When to Enable |
-|---|---|---|---|
-| `figma-context-mcp` | [figma-context-mcp](figma-context-mcp/README.md) | **Design** | Extract exact Figma node layout, spacing & tokens for Figma-to-Code UI builds. |
-| `chrome-devtools` | [chrome-devtools](chrome-devtools/README.md) | **Design + Web QA** | Live browser DOM/CSS inspection, network/cookies, LCP, and A11y audits (`chrome-devtools/skills/`). |
-| `context7` | [context7-mcp](context7/skills/context7-mcp/SKILL.md) | **Backend + UI Libs** | Live official API docs for external libraries before calling unfamiliar SDKs. |
-| `rea` | [reverse-engineer-anything](rea/.agents/skills/reverse-engineer-anything/SKILL.md) | **Backend / RE** | Static & dynamic binary/APK/web-bundle reverse engineering ([README](rea/README.md)). |
+| Server | Entry | Enable when |
+|---|---|---|
+| `context7` | [open](context7/skills/context7-mcp/SKILL.md) | Unfamiliar library API |
+| `chrome-devtools` | [open](chrome-devtools/README.md) | Browser debugging, audits |
+| `figma-context-mcp` | [open](figma-context-mcp/README.md) | Figma to code |
+| `rea` | [open](rea/.agents/skills/reverse-engineer-anything/SKILL.md) | Reverse engineering |
 
 ## Client Config Snippets
 
@@ -46,8 +41,5 @@ Design / Figma add-on (`figma-context-mcp`):
 }
 ```
 
-## Naming & Sync Rule
-Keep subfolder names identical to [sync-upstream.ps1](../scripts/sync-upstream.ps1).
-
 ## Check
-Run `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1` from the repo root.
+`scripts/check-icm.ps1` passes.

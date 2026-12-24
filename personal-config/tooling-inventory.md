@@ -36,14 +36,8 @@ Core baseline configured across Codex ([codex/config.template.toml](codex/config
 
 Recorded in [antigravity/plugins-and-settings.template.json](antigravity/plugins-and-settings.template.json):
 
-- Marketplace plugins (`10` tracked in `config.json` plus `data-agent-kit-plugin`, `structural-biology`, and `5` local `pack-*` on-demand track plugins): `android-cli-plugin`, `cloudflare`, `firebase`, `flutter`, `gemini-api`, `google-antigravity-sdk`, `google-cloud-developer`, `google-developer-knowledge`, `google_maps_platform`, `modern-web-guidance-plugin`.
-- Portable settings: `autoExecutionPolicy = CASCADE_COMMANDS_AUTO_EXECUTION_EAGER`, `enableTerminalSandbox = false`, `nonWorkspaceFileAccessPolicy = AGENT_SETTING_POLICY_ALLOW`, `permissionPreset = AGENT_PERMISSION_PRESET_TURBO`.
+- Plugins and preferences are listed in the template above.
 
-## 5. Cross-Agent Skills & Track Repos Parity
+## 5. Skills
 
-The [skill registry](skills.json) lists `14` core skills and `102` specialized skills in `5` packs.
-
-- **`agent-doctor.ps1 -Sync -Install`:** installs core skills for each agent already present, the packs into `~/.codex/skills-vault/<pack>/`, and `ui-ux-pro-max`, `tdd`, `research`, `game-recon` into `~/.claude/skills/`.
-- **[optimize-agent-budget.ps1](../scripts/optimize-agent-budget.ps1):** reorganizes existing Antigravity, Codex and `~/.agents` installs into disabled plugins and vaults.
-- **Codex `ponytail`:** loaded through `[marketplaces.ponytail]`, which points to `tools/ponytail`.
-- **Design Track Shelf (`design/` in `Mcsock-AI-repo`):** `13` vendored Design/UI/Motion/3D/Video repos (`impeccable`, `hallmark`, `astryx`, `shadcn-ui`, `tailwindcss`, `magicui`, `motion`, `gsap-skills`, `remotion-skills`, `manim`, `three.js`, `excalidraw`, `rembg`) provisioned per UI project rather than dumped globally.
+See [skills.json](skills.json) and [install](../_shared/agent-install.md).
