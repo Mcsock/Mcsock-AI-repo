@@ -8,7 +8,7 @@ description: "Select skills by task and verify results."
 ICM when applicable -> Global Rules -> Task Router -> Verification
 
 ## 1. ICM (priority 1)
-- Before designing or restructuring a multi-step workspace, knowledge bundle, context or system map, folder, docs tree or vault, read `~/.gemini/config/skills/icm-architect/SKILL.md`; verify zero broken links with its `scripts/`.
+- Before designing, auditing or restructuring a multi-step workspace, knowledge bundle, context or system map, folder, docs tree or vault, read `~/.gemini/config/skills/icm-architect/SKILL.md`; verify zero broken links with its `scripts/`.
 - Not for single-file tasks or standard framework source trees.
 
 ## 3. Task Router
@@ -29,7 +29,7 @@ Reference budgets per step: question 500–1,500 tokens, small edit 2,000–4,00
 
 ### Skills & CLIs
 - Disabled pack skills: read `~/.gemini/config/plugins/<pack>/skills/<skill>/SKILL.md` on demand. Names and packs: `<MCSOCK_REPO>/personal-config/skills.json`. Design assets: `<MCSOCK_REPO>/design/`.
-- Prefer `~/.local/bin` CLIs when present (also `agent-desktop`, `ctx7`, `wrangler`, `firebase`, `gcloud`, `android`). If a disabled plugin MCP is required, emit `` `[<Name>](customization://<dir>)` ``.
+- Prefer `~/.local/bin` CLIs when present (`rea`, `adb`, `apktool`, `rizin`, `objdump`, `graphify`, `um`, `specify`, `skillspector`, `agent-reach`, `cli-hub`; also `agent-desktop`, `ctx7`, `wrangler`, `firebase`, `gcloud`, `android`). If a disabled plugin MCP is required, emit `` `[<Name>](customization://<dir>)` ``.
 
 ## 6. Verification & Checkpoints
 - Check the result against the request. Keep a short `PROGRESS.md` checkpoint (reuse the file) after major steps, before compaction or at handoff: verified results, open uncertainties, next actions. No credentials. Avoid unrelated tools while measuring performance.

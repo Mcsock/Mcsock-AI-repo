@@ -3,7 +3,7 @@
 ICM when applicable -> Global Rules -> Task Router -> Verification
 
 ## 1. ICM (priority 1)
-- Before designing or restructuring a multi-step workspace, knowledge bundle, context or system map, folder, docs tree or vault, read `~/.codex/skills/icm-architect/SKILL.md`; verify zero broken links with its `scripts/`.
+- Before designing, auditing or restructuring a multi-step workspace, knowledge bundle, context or system map, folder, docs tree or vault, read `~/.codex/skills/icm-architect/SKILL.md`; verify zero broken links with its `scripts/`.
 - Not for single-file tasks or standard framework source trees.
 
 ## 2. Global Rules
@@ -28,7 +28,7 @@ Reference budgets per step: question 500–1,500 tokens, small edit 2,000–4,00
 
 ### Skills & CLIs
 - Non-core skills: read `~/.codex/skills-vault/<pack>/<skill>/SKILL.md` on demand. Names and packs: `<MCSOCK_REPO>/personal-config/skills.json`. Design assets: `<MCSOCK_REPO>/design/`.
-- Prefer `~/.local/bin` CLIs when present. `rea` MCP is disabled: use `rea.cmd`, and ask before enabling it.
+- Prefer `~/.local/bin` CLIs when present (`rea`, `adb`, `apktool`, `rizin`, `objdump`, `graphify`, `um`, `specify`, `skillspector`, `agent-reach`, `cli-hub`). `rea` MCP is disabled: use `rea.cmd`, and ask before enabling it.
 
 ## 4. No Comments in Code
 - Write no comments or docstrings in source code. Keep only directives the runtime or compiler requires (shebang, requested pragma).
