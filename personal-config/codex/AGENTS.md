@@ -28,7 +28,7 @@ Select one row per step from the task goal and stack. Prefer the smallest useful
 Reference budgets per step range from 500–1,500 tokens for a question to 2,000–4,000 for a small edit and up to 8,000 for complex work. These are targets. Split broad investigations by phase.
 
 ### On-Demand Packs & CLI Auto-Routing
-- **Auto-Load Vault Skills:** Read non-core `SKILL.md` directly from `~/.codex/skills-vault/<pack>/<skill>/SKILL.md` (+ `~/Downloads/code/Mcsock-AI-repo/design/` for Design):
+- **Auto-Load Vault Skills:** Read non-core `SKILL.md` directly from `~/.codex/skills-vault/<pack>/<skill>/SKILL.md` (+ `<MCSOCK_REPO>/design/` for Design):
   - `pack-design`: `ui-ux-pro-max`, `ui-styling`, `design`, `design-system`, `brand`, `banner-design`, `fal-assets`.
   - `pack-game-re`: `mod-any-game`, `port-a-mod`, `mashup-mods`, `publish-mod`, `game-*`, `asset-pipeline`, `blitz3d-decomp`, `showcase-video`, `share-field-notes`, `reverse-engineering*`, `rea-*`.
   - `pack-replica`: `replica-*` (`recon`, `architect`, `design`, `build`, `backend`, `test`, `diff`, `entrepreneur`, `brand`, `launch`, `deploy`).

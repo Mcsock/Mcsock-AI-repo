@@ -10,6 +10,8 @@
 
 ## Đồng bộ agent trên máy
 
+Cài trên máy mới: làm theo [mục New Machine](./_shared/agent-install.md#0-new-machine).
+
 Dùng `-Check` để đối chiếu cấu hình và `-Probe` để chạy thử 22 lệnh. `-Probe -Registry` đối chiếu thêm 6 gói với bản `latest` trên npm. `-Probe -Online` kiểm tra cả npm và 5 kênh công khai của Agent Reach. Mỗi kết quả đối chiếu phiên bản ghi rõ nguồn. Agent Doctor không tự nâng hay hạ phiên bản.
 
 Chọn một trong [7 nhóm công việc](./_shared/routing-matrix.md) rồi kiểm chứng kết quả. Xem [hướng dẫn Agent Doctor](./_shared/agent-doctor.md) để kiểm tra phiên bản, xem trước thay đổi, đồng bộ và hoàn tác.

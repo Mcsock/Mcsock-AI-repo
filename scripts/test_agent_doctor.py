@@ -13,6 +13,7 @@ SPEC.loader.exec_module(doctor)
 PROBE_SPEC = importlib.util.spec_from_file_location('probes', Path(__file__).with_name('probe_tools.py'))
 probes = importlib.util.module_from_spec(PROBE_SPEC)
 PROBE_SPEC.loader.exec_module(probes)
+SHELL = shutil.which('pwsh') or 'powershell'
 
 
 class DoctorTests(unittest.TestCase):
@@ -27,7 +28,7 @@ class DoctorTests(unittest.TestCase):
         self.file.parent.mkdir()
         self.old = b'previous version\n'
         self.file.write_bytes(self.old)
-        self.new = (doctor.ROOT / self.key).read_bytes()
+        self.new = doctor.render(self.key, (doctor.ROOT / self.key).read_bytes(), self.home)
         self.batch = {self.dst: (self.key, self.old, self.new),
                       '.codex/skills/test/ref.md': ('example', None, b'data')}
 
@@ -118,6 +119,21 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(pairs['tools/graphify/skills/graphify/SKILL.md'], ['.codex/skills/graphify/SKILL.md'])
         self.assertNotIn('.claude/CLAUDE.md', sum(pairs.values(), []))
 
+    def test_rules_render_repo_path(self):
+        data = doctor.render(self.key, b'<MCSOCK_REPO>/design', self.home)
+        self.assertNotIn(doctor.REPO_TOKEN, data)
+        self.assertTrue(data.startswith(doctor.repo_label(self.home)))
+        self.assertEqual(doctor.render('skills/x', doctor.REPO_TOKEN, self.home), doctor.REPO_TOKEN)
+
+    def test_install_targets_only_present_agents(self):
+        (self.home / '.claude').mkdir()
+        dests = sum(dict(doctor.sources(self.home, True)).values(), [])
+        self.assertIn('.claude/skills/tdd/SKILL.md', dests)
+        self.assertIn('.codex/skills/icm-architect/SKILL.md', dests)
+        self.assertFalse([d for d in dests if d.startswith(('.gemini', '.agents'))])
+        self.assertNotIn('.claude/skills/brand/SKILL.md', dests)
+        self.assertNotIn('.claude/skills/tdd/SKILL.md', sum(dict(doctor.sources(self.home)).values(), []))
+
     def test_release_docs_are_pinned_and_scoped(self):
         root = self.home / '.local/share/codex-tools/rea/node_modules/rea-agents'
         key = 'skills/reverse-engineer-anything/SKILL.md'
@@ -137,7 +153,7 @@ class DoctorTests(unittest.TestCase):
         home = self.home / 'Windows User'
         home.mkdir()
         script = doctor.ROOT / 'scripts/sync-personal-config.ps1'
-        cmd = ['pwsh', '-NoProfile', '-File', str(script), '-Mode', 'Apply',
+        cmd = [SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-Mode', 'Apply',
                '-HomeDir', str(home), '-IncludeTemplates']
         subprocess.run(cmd, capture_output=True, check=True, timeout=40)
         codex = home / '.codex/config.toml'
@@ -284,7 +300,7 @@ class DoctorTests(unittest.TestCase):
         for mode in ('DryRun', 'Sync', 'Check', 'Rollback'):
             if mode == 'DryRun':
                 self.file.unlink()
-            run = subprocess.run(['pwsh', '-NoProfile', '-File', str(wrapper), '-' + mode,
+            run = subprocess.run([SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(wrapper), '-' + mode,
                                   '-HomeDir', str(self.home)], capture_output=True, timeout=90)
             self.assertEqual(run.returncode, 0, run.stdout[-600:] + run.stderr[-600:])
             self.assertEqual(self.file.exists(), mode in ('Sync', 'Check'))

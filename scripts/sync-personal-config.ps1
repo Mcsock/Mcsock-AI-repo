@@ -54,6 +54,37 @@ function Copy-FileSafe {
     Write-Host "[OK] Copied $Destination" -ForegroundColor Green
 }
 
+function Get-RepoLabel {
+    param([string]$UserHome)
+    $repo = $repoRoot.Replace('\', '/')
+    $base = $UserHome.Replace('\', '/').TrimEnd('/') + '/'
+    if ($repo.StartsWith($base, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return '~/' + $repo.Substring($base.Length)
+    }
+    return $repo
+}
+
+function Copy-Rule {
+    param(
+        [string]$Source,
+        [string]$Destination,
+        [switch]$Reverse
+    )
+    if (-not (Test-Path -LiteralPath $Source)) {
+        Write-Warning "Missing source file: $Source"
+        return
+    }
+    $text = [System.IO.File]::ReadAllText($Source, $utf8NoBom)
+    $label = Get-RepoLabel -UserHome $homeDir
+    if ($Reverse) {
+        $text = $text.Replace($label, '<MCSOCK_REPO>')
+    }
+    else {
+        $text = $text.Replace('<MCSOCK_REPO>', $label)
+    }
+    Write-Utf8File -Path $Destination -Content $text
+}
+
 function Sanitize-PathString {
     param(
         [string]$Text,
@@ -62,6 +93,7 @@ function Sanitize-PathString {
     if ([string]::IsNullOrEmpty($Text)) {
         return $Text
     }
+    $Text = [regex]::Replace($Text, [regex]::Escape($repoRoot), '<MCSOCK_REPO>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
     $homeSlash = $UserHome.Replace('\', '/')
     $out = [regex]::Replace($Text, [regex]::Escape($UserHome), '<USERPROFILE>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
     $out = [regex]::Replace($out, [regex]::Escape($homeSlash), '<USERPROFILE>', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
@@ -327,11 +359,11 @@ $repoClaudeFile = Join-Path $personalRoot 'claude\CLAUDE.md'
 if ($Mode -eq 'Export') {
     if (Test-Path -LiteralPath $geminiRulesDir) {
         Get-ChildItem -LiteralPath $geminiRulesDir -Filter '*.md' -File | ForEach-Object {
-            Copy-FileSafe -Source $_.FullName -Destination (Join-Path $repoAgyRulesDir $_.Name)
+            Copy-Rule -Source $_.FullName -Destination (Join-Path $repoAgyRulesDir $_.Name) -Reverse
         }
     }
-    Copy-FileSafe -Source $codexAgentsFile -Destination $repoCodexAgentsFile
-    Copy-FileSafe -Source $claudeFile -Destination $repoClaudeFile
+    Copy-Rule -Source $codexAgentsFile -Destination $repoCodexAgentsFile -Reverse
+    Copy-Rule -Source $claudeFile -Destination $repoClaudeFile -Reverse
     Export-SanitizedCodexConfig -SourcePath $codexCfgFile -DestPath $repoCodexCfgFile -UserHome $homeDir
     Export-SanitizedAntigravityConfigs `
         -McpSourcePath $geminiMcpFile `
@@ -343,11 +375,11 @@ if ($Mode -eq 'Export') {
 else {
     if (Test-Path -LiteralPath $repoAgyRulesDir) {
         Get-ChildItem -LiteralPath $repoAgyRulesDir -Filter '*.md' -File | ForEach-Object {
-            Copy-FileSafe -Source $_.FullName -Destination (Join-Path $geminiRulesDir $_.Name)
+            Copy-Rule -Source $_.FullName -Destination (Join-Path $geminiRulesDir $_.Name)
         }
     }
-    Copy-FileSafe -Source $repoCodexAgentsFile -Destination $codexAgentsFile
-    Copy-FileSafe -Source $repoClaudeFile -Destination $claudeFile
+    Copy-Rule -Source $repoCodexAgentsFile -Destination $codexAgentsFile
+    Copy-Rule -Source $repoClaudeFile -Destination $claudeFile
 
     if ($IncludeTemplates) {
         if (Test-Path -LiteralPath $repoAgyMcpFile) {
@@ -358,7 +390,7 @@ else {
         }
         if (Test-Path -LiteralPath $repoCodexCfgFile) {
             $rawToml = [System.IO.File]::ReadAllText($repoCodexCfgFile, $utf8NoBom)
-            $expandedToml = $rawToml.Replace('<USERPROFILE>/', $homeDir.Replace('\', '/') + '/').Replace('<USERPROFILE>', $homeDir)
+            $expandedToml = $rawToml.Replace('<MCSOCK_REPO>', $repoRoot).Replace('<USERPROFILE>/', $homeDir.Replace('\', '/') + '/').Replace('<USERPROFILE>', $homeDir)
             $targetToml = if (Test-Path -LiteralPath $codexCfgFile) { "$codexCfgFile.from-repo" } else { $codexCfgFile }
             Write-Utf8File -Path $targetToml -Content $expandedToml
         }

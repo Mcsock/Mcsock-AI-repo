@@ -30,7 +30,7 @@ Reference budgets per step range from 500–1,500 tokens for a question to 2,000
 
 ### Auto-Routing On-Demand Packs & CLIs
 - **Auto-Load Disabled Skills:** Read `SKILL.md` directly via `read_file` from `~/.gemini/config/plugins/<pack>/skills/<skill>/SKILL.md`:
-  - `pack-design`: `ui-ux-pro-max`, `ui-styling`, `design*`, `brand`, `banner-design`, `slides`, `fal-assets` (+ `~/Downloads/code/Mcsock-AI-repo/design/`).
+  - `pack-design`: `ui-ux-pro-max`, `ui-styling`, `design*`, `brand`, `banner-design`, `slides`, `fal-assets` (+ `<MCSOCK_REPO>/design/`).
   - `pack-game-re`: `mod-any-game`, `port-a-mod`, `mashup-mods`, `publish-mod`, `game-*`, `asset-pipeline`, `blitz3d-decomp`, `showcase-video`, `share-field-notes`, `reverse-engineering*`, `rea-*`.
   - `pack-replica`: `replica-*` (`recon`, `architect`, `design`, `build`, `backend`, `test`, `diff`, `entrepreneur`, `brand`, `launch`, `deploy`).
   - `pack-web-desktop-tools`: Chrome audits (`a11y`, `cookie`, `lcp`, `inspect`, `memory-leak`, `troubleshooting`), `agent-desktop*`/`jev-desktop`, `android-cli`, `cli-anything`, `agent-reach`, `context7-cli`, `find-docs`, `nvidia-ontology-*`.

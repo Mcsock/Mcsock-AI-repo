@@ -17,7 +17,7 @@ show-context-window-usage = true
 
 [marketplaces.ponytail]
 source_type = "local"
-source = '\\?\<USERPROFILE>\Downloads\code\Mcsock-AI-repo\tools\ponytail'
+source = '\\?\<MCSOCK_REPO>\tools\ponytail'
 
 [plugins."ponytail@ponytail"]
 enabled = true

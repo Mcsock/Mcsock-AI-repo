@@ -1,0 +1,7 @@
+/scripts/** text eol=lf
+/personal-config/** text eol=lf
+/_shared/** text eol=lf
+/_tools/** text eol=lf
+/*.md text eol=lf
+/.gitignore text eol=lf
+/.gitattributes text eol=lf

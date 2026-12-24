@@ -13,6 +13,22 @@ tags: [icm, l3, install, sync, setup]
 
 Provision strictly in order: **1. ICM Workspace** -> **2. Global Rules** -> **3. Single Track (Design OR Backend)** -> **4. Validate**.
 
+## 0. New Machine
+Needs Git, Python 3.11+ and Windows PowerShell 5.1 or later. Start each agent you use once so `~/.claude`, `~/.codex` or `~/.gemini/config` exists. The repo can sit in any folder; `<MCSOCK_REPO>` in the rule templates is filled in at install time.
+
+```powershell
+git clone https://github.com/Mcsock/Mcsock-AI-repo.git
+```
+
+Run the next two from the repo root. Read the preview before applying it.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -DryRun -Install
+powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -Sync -Install
+```
+
+This installs the global rules, the core skills, the Codex skill vault and the pack skills the Claude rules name. It does not install the CLI tools in `~/.local/bin` or the MCP servers; `-Check` lists what is missing. After moving the repo, run `-Sync` again.
+
 ## 1. Setup ICM Workspace Skeleton
 When a target workspace runs repeatable multi-step workflows or holds structured knowledge:
 

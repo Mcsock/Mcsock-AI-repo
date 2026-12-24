@@ -8,7 +8,8 @@ param(
     [Parameter(ParameterSetName='Benchmark', Mandatory)][switch]$Benchmark,
     [string]$HomeDir = [Environment]::GetFolderPath('UserProfile'),
     [Parameter(ParameterSetName='Probe')][switch]$Registry,
-    [switch]$Online
+    [switch]$Online,
+    [switch]$Install
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,6 +29,7 @@ if ($Benchmark) {
 $mode = $PSCmdlet.ParameterSetName.ToLowerInvariant()
 $parameters = @('-I','-X','utf8',(Join-Path $PSScriptRoot 'agent_doctor.py'),$mode,'--home',$HomeDir)
 if ($Online) { $parameters += '--online' }
+if ($Install) { $parameters += '--install' }
 if (-not $Rollback) {
     & (Join-Path $PSScriptRoot 'check-icm.ps1')
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

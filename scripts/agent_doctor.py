@@ -23,6 +23,8 @@ RULES = {
 ORDER = 'ICM when applicable -> Global Rules -> Task Router -> Verification'
 CLI = 'uv.exe uvx.exe uvw.exe auto-ontology-mcp.exe rea.cmd adb.cmd apktool.cmd rizin.cmd objdump.cmd graphify.cmd um.exe specify.exe skillspector.exe agent-reach.exe cli-hub.exe'.split()
 STATE = '.local/state/mcsock-agent'
+REPO_TOKEN = b'<MCSOCK_REPO>'
+CLAUDE_PACK_SKILLS = {'ui-ux-pro-max', 'tdd', 'research', 'game-recon'}
 SKIP = {'.git', '.venv', 'node_modules', '__pycache__'}
 
 
@@ -100,7 +102,26 @@ def folders(pack, name):
             f'.claude/skills/{name}', f'.gemini/config/plugins/{pack}/skills/{name}']
 
 
-def sources(home):
+def repo_label(home):
+    try:
+        return ('~/' + ROOT.relative_to(home).as_posix()).encode()
+    except ValueError:
+        return ROOT.as_posix().encode()
+
+
+def render(key, data, home):
+    return data.replace(REPO_TOKEN, repo_label(home)) if key in RULES else data
+
+
+def installable(home, pack, name, folder):
+    if not at(home, folder.split('/')[0]).is_dir():
+        return False
+    if pack == 'core' or folder.startswith('.codex/skills-vault/'):
+        return True
+    return folder.startswith('.claude/') and name in CLAUDE_PACK_SKILLS
+
+
+def sources(home, install=False):
     for key, dst in RULES.items():
         if at(home, dst.split('/')[0]).is_dir():
             yield key, [dst]
@@ -124,7 +145,8 @@ def sources(home):
             continue
         if src + '/SKILL.md' not in tree[src]:
             raise ValueError(f'Missing tracked entry for {name} in {src}')
-        targets = [d for d in folders(pack, name) if at(home, d).is_dir()]
+        targets = [d for d in folders(pack, name)
+                   if at(home, d).is_dir() or install and installable(home, pack, name, d)]
         if not targets:
             absent.append(name)
             continue
@@ -175,7 +197,7 @@ def plan(home, pairs):
     for key, destinations in pairs:
         source = at(ROOT, key).read_bytes()
         for dst in destinations:
-            data = releases.get(dst, source)
+            data = releases.get(dst, render(key, source, home))
             old = read(at(home, dst))
             checked += 1
             if old == data or dst not in releases and old is not None and normalized(old) == normalized(data):
@@ -189,7 +211,7 @@ def plan(home, pairs):
     packages = registry()['previousPackages']
     conflicts = []
     for dst, (key, old, new) in changes.items():
-        if old is not None and blob(old) not in known[key]:
+        if old is not None and not {blob(old), blob(old.replace(repo_label(home), REPO_TOKEN))} & known[key]:
             if digest(normalized(old)) != packages.get(key, {}).get('sha256'):
                 conflicts.append(dst)
     print(f'[INFO] Checked {checked} files, {len(changes)} differences, {len(conflicts)} protected')
@@ -331,6 +353,7 @@ def main():
     parser.add_argument('mode', choices=['check', 'dryrun', 'sync', 'rollback'])
     parser.add_argument('--home', type=Path, default=Path.home())
     parser.add_argument('--online', action='store_true')
+    parser.add_argument('--install', action='store_true')
     args = parser.parse_args()
     home = args.home.resolve(strict=True)
     state = at(home, STATE)
@@ -338,14 +361,14 @@ def main():
     if args.mode == 'rollback':
         if not previous:
             raise ValueError('No pending backup')
-        allowed = {dst for key, dests in sources(home) for dst in dests}
+        allowed = {dst for key, dests in sources(home, True) for dst in dests}
         restore(home, previous, allowed, not (previous / 'complete').exists() or (previous / 'restoring').exists())
         return 0
     if previous and (not (previous / 'complete').exists() or (previous / 'restoring').exists()):
         raise ValueError('Incomplete deployment. Run -Rollback before continuing.')
     checks(home, args.online)
     check_versions(home)
-    changes, conflicts = plan(home, sources(home))
+    changes, conflicts = plan(home, sources(home, args.install))
     for dst in conflicts:
         print('[PROTECTED]', dst)
     if args.mode == 'dryrun':

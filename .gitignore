@@ -32,3 +32,7 @@ temp/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+!/design/**/build/
+!/design/**/env/
+!/tools/**/env/

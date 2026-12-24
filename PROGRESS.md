@@ -5,5 +5,11 @@
 - Branch `fix/rule-paths`. The repo part of this change is committed there; upstream sync changes in the working tree are not.
 - Fixed `Downloads/code` to `Downloads/coding` in `personal-config/claude/CLAUDE.md` and `~/.claude/CLAUDE.md`.
 - Copied 18 skills (14 core, `ui-ux-pro-max`, `tdd`, `research`, `game-recon`) into `~/.claude/skills`; 152 files, 0 mismatches.
-- Open: the same wrong path remains in `personal-config/codex/AGENTS.md`, `~/.codex/AGENTS.md`, `personal-config/antigravity/rules/icm-workspace-routing.md`, `personal-config/codex/config.template.toml`.
+- Open: the installed `~/.codex/AGENTS.md` and Antigravity routing rule on this machine still hold the old path until the next sync.
 - Open: most CLIs listed in the rules are not in `~/.local/bin`; one protected file blocks `agent-doctor.ps1 -Sync`.
+
+## 2026-12-24 - Portable install
+
+- Rule templates use `<MCSOCK_REPO>`; `agent-doctor.ps1 -Sync -Install` sets up a new home. 25 tests pass; a throwaway home got 806 files with 0 differences on recheck.
+- Committed with the upstream sync on `fix/rule-paths` and pushed; `main` is untouched. Upstream files matched by nested `.gitignore` files are force-added, so a later sync needs `git add -f` for new ones.
+- Not covered: CLI tools in `~/.local/bin`, MCP servers, a clone on a second machine.
