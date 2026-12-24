@@ -18,7 +18,7 @@ Do NOT load: `design-md` during headless backend tasks, or `auto-ontology` / `cl
 
 | Tool | Entrypoint | Track | Quick Command / Role |
 |---|---|---|---|
-| `skill-autopilot` | [skill-autopilot](skill-autopilot/skill-autopilot/SKILL.md) | **Core Router** | Intent classification, deduplication & workflow chaining |
+| `skill-autopilot` | [skill-autopilot](skill-autopilot/skill-autopilot/SKILL.md) | **On demand** | Intent classification & workflow chaining; [routing matrix](../_shared/routing-matrix.md) still decides what to load |
 | `design-md` | [design-md](design-md/README.md) | **Design** | `npx @google/design.md lint` / `export --format css-tailwind` (cross-ref: [design/CONTEXT.md](../design/CONTEXT.md)) |
 | `graphify` | [graphify](graphify/graphify/skill.md) | **Backend** | `graphify update .`, `graphify query` (AST codebase knowledge graph) |
 | `auto-ontology` | [auto-ontology](auto-ontology/README.md) | **Backend / DB** | Semantic DB graph & MCP (`uv sync` in `tools/auto-ontology/mcp`) |

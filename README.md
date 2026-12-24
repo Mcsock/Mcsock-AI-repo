@@ -1,16 +1,41 @@
 # ⚡ Mcsock AI Arsenal — Ultimate Vibe Coding Monorepo 🚀
 
 > *"Every repo I need to vibe code"*  
-> Kho hợp nhất **34 Upstream Repositories** (`8` Skill packs, `13` Design/Media repos, `4` MCP Servers, `9` Tools & Frameworks) + `personal-config/` dùng cho Google Antigravity, Codex CLI, Claude Code và Cursor.
+> Kho hợp nhất **34 Upstream Repositories** (`8` Skill packs, `13` Design/Media repos, `4` MCP Servers, `9` Tools & Frameworks) + `personal-config/` dùng cho Google Antigravity, Codex CLI và Claude Code. Cursor không được cài tự động, cần tự copy rule.
 >
 > 🤖 **Dành cho AI Agent:** Bắt đầu từ [**`AGENTS.md`**](./AGENTS.md) -> [**`CONTEXT.md`**](./CONTEXT.md) và tuân theo đúng thứ tự ưu tiên: **1. ICM Architect** -> **2. Global Rules** -> **3. Combo theo nhánh (Design riêng | Backend riêng)**.
 
 ---
 
 
+## Cài nhanh trên máy mới
+
+Cần Git, Python 3.12+ và Windows PowerShell 5.1+. Mở mỗi agent bạn dùng ít nhất một lần trước khi cài.
+
+```powershell
+git clone https://github.com/Mcsock/Mcsock-AI-repo.git
+Set-Location Mcsock-AI-repo
+powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -DryRun -Install
+powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -Sync -Install
+```
+
+Lệnh cài không gồm CLI trong `~/.local/bin` và MCP server. `-Check` liệt kê những thứ còn thiếu.
+
+## Agent tìm skill và tool ở đâu
+
+| Cần gì | Chỗ đọc |
+|---|---|
+| Chọn skill cho việc đang làm | [routing-matrix.md](./_shared/routing-matrix.md) |
+| Skill đã cài | `~/.claude/skills/`, `~/.codex/skills/` và `~/.codex/skills-vault/<pack>/` |
+| Skill chưa cài | Tra đường dẫn trong [skills.json](./personal-config/skills.json), đọc thẳng `SKILL.md` trong repo |
+| Lệnh CLI | Kiểm tra lệnh có trên máy trước khi gọi; `-Check` báo lệnh còn thiếu |
+| Cấu hình MCP | [mcp-servers/CONTEXT.md](./mcp-servers/CONTEXT.md) |
+
+Claude Code chỉ được cài core cùng `ui-ux-pro-max`, `tdd`, `research`, `game-recon`. Các skill khác như `grill-me`, `codebase-design`, `ponytail-audit` đọc từ repo.
+
 ## Đồng bộ agent trên máy
 
-Cài trên máy mới: làm theo [mục New Machine](./_shared/agent-install.md#0-new-machine).
+Chi tiết cài đặt: [mục New Machine](./_shared/agent-install.md#0-new-machine).
 
 Dùng `-Check` để đối chiếu cấu hình và `-Probe` để chạy thử 22 lệnh. `-Probe -Registry` đối chiếu thêm 6 gói với bản `latest` trên npm. `-Probe -Online` kiểm tra cả npm và 5 kênh công khai của Agent Reach. Mỗi kết quả đối chiếu phiên bản ghi rõ nguồn. Agent Doctor không tự nâng hay hạ phiên bản.
 
@@ -23,6 +48,9 @@ Chọn một trong [7 nhóm công việc](./_shared/routing-matrix.md) rồi ki�
 ```
 
 ## 🧭 Mục lục
+
+- [Cài nhanh trên máy mới](#cài-nhanh-trên-máy-mới)
+- [Agent tìm skill và tool ở đâu](#agent-tìm-skill-và-tool-ở-đâu)
 
 1. [Thứ tự sử dụng ưu tiên (ICM -> Rules -> Design | Backend)](#-thứ-tự-sử-dụng-ưu-tiên-icm---rules---design--backend)
    - [Bước 1: Kiến trúc ngữ cảnh ICM (`icm-architect`)](#bước-1-kiến-trúc-ngữ-cảnh-icm-icm-architect)
@@ -62,8 +90,6 @@ Khóa cứng kỷ luật trước khi viết dòng code đầu tiên (xem chi ti
 .\scripts\agent-doctor.ps1 -Check
 ```
 
-Máy chưa có skill nào thì thêm `-Install` vào `-DryRun` và `-Sync`.
-
 ---
 
 ### Bước 3: Cách Combo — Tách riêng 2 Nhánh (Design vs Backend)
@@ -99,7 +125,7 @@ Chỉ nạp cho API, Database, Architecture, Kiểm toán code, Desktop/CLI auto
 | **`personal-config`** | [`personal-config`](./personal-config/CONTEXT.md) | Nội bộ | Global rules cá nhân, template đã lọc secret cho Antigravity/Codex/Claude & 1-click sync. |
 | **`karpathy-skills`** | [`skills/karpathy-skills`](./skills/karpathy-skills/skills/karpathy-guidelines/SKILL.md) | [multica-ai/andrej-karpathy-skills](https://github.com/multica-ai/andrej-karpathy-skills) | Kỷ luật viết code tối giản, surgical edits, không sửa lan và luôn verify. |
 | **`fable-5-skills`** | [`skills/fable-5-skills`](./skills/fable-5-skills/SKILL.md) | [kpab/claude-fable-5-skills](https://github.com/kpab/claude-fable-5-skills) | 10 skills kiểm soát hành vi Agent (`act-when-ready`, `no-gold-plating`, `grounded-progress`, `scope-guard`). |
-| **`skill-autopilot`** | [`tools/skill-autopilot`](./tools/skill-autopilot/skill-autopilot/SKILL.md) | [deepshal99/skill-autopilot](https://github.com/deepshal99/skill-autopilot) | Bộ định tuyến & xâu chuỗi skill tự động theo ý định người dùng. |
+| **`skill-autopilot`** | [`tools/skill-autopilot`](./tools/skill-autopilot/skill-autopilot/SKILL.md) | [deepshal99/skill-autopilot](https://github.com/deepshal99/skill-autopilot) | Router skill tự động, nạp theo nhu cầu (`pack-dev-extra`), không thay cho routing matrix. |
 
 ---
 

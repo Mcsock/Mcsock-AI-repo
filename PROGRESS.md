@@ -18,3 +18,8 @@
 
 - Corrected the Python and PowerShell requirements, the `tdd` copy path, the `-Install` docs and the skill inventory in the repo's own Markdown files. Vendored files were not edited.
 - Merged `fix/rule-paths` into `main`.
+
+## 2026-12-24 - Agent guidance check
+
+- README gained quick-install and skill-lookup sections; rules now point to `personal-config/skills.json` for skills that are not installed; Figma key moved to an environment variable.
+- CLI names were checked against vendored source only, not run.

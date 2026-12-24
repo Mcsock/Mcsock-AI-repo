@@ -28,7 +28,7 @@ Select one row per step from the task goal and stack. Prefer the smallest useful
 Reference budgets per step range from 500–1,500 tokens for a question to 2,000–4,000 for a small edit and up to 8,000 for complex work. These are targets. Split broad investigations by phase.
 
 ### On-Demand Packs & CLI Auto-Routing
-- **Auto-Load Track Skills Directly:** Read `~/.claude/skills/<skill>/SKILL.md` (and `<MCSOCK_REPO>/design/` for Design tasks) strictly on demand once the task track is identified instead of preloading unrelated bundles.
+- **Auto-Load Track Skills Directly:** Read `~/.claude/skills/<skill>/SKILL.md` (and `<MCSOCK_REPO>/design/` for Design tasks) strictly on demand once the task track is identified instead of preloading unrelated bundles. If a skill is not installed, find its path in `<MCSOCK_REPO>/personal-config/skills.json`.
 - **CLI-First Execution:** Prefer `~/.local/bin` CLIs (`rea.cmd`, `adb.cmd`, `apktool.cmd`, `rizin.cmd`, `objdump.cmd`, `graphify.cmd`, `um.exe`, `specify.exe`, `skillspector.exe`, `agent-reach.exe`, `cli-hub.exe`) before requesting heavy optional MCPs.
 
 ## 4. No Comments in Code

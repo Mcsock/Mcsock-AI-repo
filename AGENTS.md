@@ -19,4 +19,5 @@ Monorepo holding 34 vendored AI repositories across four shelves (`skills/`, `de
 2. Keep upstream folders (`skills/*`, `design/*`, `mcp-servers/*`, `tools/*`) immutable so `sync-upstream.ps1` and `~/.codex/config.toml` stay intact.
 3. Verify edits with `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1` (`0 broken` links and passing token budgets).
 
-4. Check installed rules and skills with [Agent Doctor](scripts/agent-doctor.ps1) `-Check`.
+4. A named skill that is not installed: look up its path in [skills.json](personal-config/skills.json). Check a CLI exists before calling it.
+5. Check installed rules and skills with [Agent Doctor](scripts/agent-doctor.ps1) `-Check`.

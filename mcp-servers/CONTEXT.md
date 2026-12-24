@@ -25,6 +25,8 @@ Do NOT load: unused MCP server schemas; enable `figma-context-mcp` only for Figm
 
 ## Client Config Snippets
 
+On Windows, if the client cannot start `npx`, set `"command": "cmd"` and put `"/c", "npx"` at the start of `args`.
+
 Core baseline (`context7` + `chrome-devtools`):
 ```json
 {
@@ -39,7 +41,7 @@ Design / Figma add-on (`figma-context-mcp`):
 ```json
 {
   "mcpServers": {
-    "figma-context-mcp": { "command": "npx", "args": ["-y", "figma-developer-mcp", "--figma-api-key=<FIGMA_API_KEY>", "--stdio"] }
+    "figma-context-mcp": { "command": "npx", "args": ["-y", "figma-developer-mcp", "--stdio"], "env": { "FIGMA_API_KEY": "<FIGMA_API_KEY>" } }
   }
 }
 ```
