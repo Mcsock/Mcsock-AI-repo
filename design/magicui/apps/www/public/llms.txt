@@ -14,7 +14,7 @@ This file provides LLM-friendly entry points to documentation and examples.
 
 ## Components
 
-- [Android](https://magicui.design/docs/components/android): A mockup of an Android device.
+- [Android](https://magicui.design/docs/components/android): A responsive Android frame for screenshots, videos and live React content.
 - [Animated Beam](https://magicui.design/docs/components/animated-beam): An animated beam of light which travels along a path. Useful for showcasing the integration features of a website.
 - [Animated Circular Progress Bar](https://magicui.design/docs/components/animated-circular-progress-bar): Animated Circular Progress Bar is a component that displays a circular gauge with a percentage value.
 - [Animated Gradient Text](https://magicui.design/docs/components/animated-gradient-text): An animated gradient background which transitions between colors for text.
@@ -52,7 +52,7 @@ This file provides LLM-friendly entry points to documentation and examples.
 - [Icon Cloud](https://magicui.design/docs/components/icon-cloud): An interactive 3D tag cloud component
 - [Interactive Grid Pattern](https://magicui.design/docs/components/interactive-grid-pattern): A interactive background grid pattern made with SVGs, fully customizable using Tailwind CSS.
 - [interactive-hover-button](https://magicui.design/docs/components/interactive-hover-button): The interactive-hover-button component.
-- [iPhone](https://magicui.design/docs/components/iphone): A mockup of the iPhone
+- [iPhone](https://magicui.design/docs/components/iphone): A responsive iPhone frame for screenshots, videos and live React content.
 - [Kinetic Text](https://magicui.design/docs/components/kinetic-text): A text component that animates font weight of characters on hover.
 - [Lens](https://magicui.design/docs/components/lens): A interactive component that enables zooming into images, videos and other elements.
 - [Light Rays](https://magicui.design/docs/components/light-rays): A component with animated light rays which shine down from above.
@@ -99,9 +99,9 @@ This file provides LLM-friendly entry points to documentation and examples.
 
 - [Magic Card Demo](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/magic-card-demo.tsx): Example usage
 - [Magic Card Demo 2](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/magic-card-demo2.tsx): Example usage
-- [Android Demo](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/android-demo.tsx): Example usage
-- [Android Demo 2](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/android-demo-2.tsx): Example usage
-- [Android Demo 3](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/android-demo-3.tsx): Example usage
+- [Android Lock Screen](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/android-demo.tsx): Example usage
+- [Android Image](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/android-demo-2.tsx): Example usage
+- [Android Video](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/android-demo-3.tsx): Example usage
 - [Warp Background Demo](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/warp-background-demo.tsx): Example usage
 - [Line Shadow Text Demo](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/line-shadow-text-demo.tsx): Example usage
 - [Aurora Text Demo](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/aurora-text-demo.tsx): Example usage
@@ -141,7 +141,17 @@ This file provides LLM-friendly entry points to documentation and examples.
 - [Marquee Vertical Demo](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/marquee-demo-vertical.tsx): Example usage
 - [Marquee Logos](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/marquee-logos.tsx): Example usage
 - [Marquee 3D](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/marquee-3d.tsx): Example usage
+- [Lens Marquee](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/marquee-lens.tsx): Example usage
+- [Scanner Marquee](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/marquee-scanner.tsx): Example usage
+- [Prompts Marquee](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/marquee-prompts.tsx): Example usage
+- [Drum Marquee](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/marquee-drum.tsx): Example usage
+- [Reviews Marquee](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/marquee-reviews.tsx): Example usage
+- [Integrations Marquee](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/marquee-integrations.tsx): Example usage
+- [Captions Marquee](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/marquee-captions.tsx): Example usage
 - [Globe Demo](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/globe-demo.tsx): Example usage
+- [Horizon Globe](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/globe-horizon.tsx): Example usage
+- [Payments Globe](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/globe-payments.tsx): Example usage
+- [Destinations Globe](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/globe-destinations.tsx): Example usage
 - [Glyph Matrix Demo](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/glyph-matrix-demo.tsx): Example usage
 - [Glare Hover Demo](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/glare-hover-demo.tsx): Example usage
 - [Glare Hover Demo — CTA](https://github.com/magicuidesign/magicui/blob/main/apps/www/registry/example/glare-hover-demo-cta.tsx): Example usage

@@ -128,6 +128,14 @@ pub(super) fn left_line(need: &Need, now: i64) -> Option<String> {
     Some(format!("{} left to {to}.", time_left(ends - now)))
 }
 
+/// "About 29 minutes left to answer." above the prompt for a plan held for
+/// its yes, from the service's `plan.until`, at `now` (seconds since 1970).
+/// `None` from a service that sends none, which asks as before.
+pub(super) fn plan_left_line(plan: &Value, now: i64) -> Option<String> {
+    let ends = plan["until"].as_str().and_then(unix)?;
+    Some(format!("{} left to answer.", time_left(ends - now)))
+}
+
 /// The time left until an ISO time from the service, lower case: "about 30
 /// minutes". `None` for one this version can't read.
 pub(super) fn left_until(iso: &str) -> Option<String> {
@@ -519,6 +527,8 @@ fn taken(answer: &Value, sent: &Value) -> String {
         ("plan", _) => "Said no. Nothing ran.".into(),
         (_, "continue") => "Going on.".into(),
         (_, "yes") => "Said yes. The journey goes on.".into(),
+        // Going to another site: the journey ends there rather than carry on without it.
+        _ if answer["answered"]["ask"] == "go" => "Said no. The journey ends here.".into(),
         _ => "Said no. The journey goes on without it.".into(),
     }
 }
@@ -677,6 +687,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_no_says_the_journey_goes_on_only_when_it_does() {
+        // Catches: a journey said to go on after a no to another site, which ends it, or said to end after any other no.
+        let said = |ask: Value| taken(&json!({ "answered": ask }), &json!({ "answer": "no" }));
+        let (go, step) = (said(json!({ "kind": "answer", "value": "no", "ask": "go" })), said(json!({ "kind": "answer", "value": "no" })));
+        assert_eq!([go.contains("goes on"), step.contains("goes on")], [false, true]);
+    }
+
+    #[test]
     fn the_time_left_is_said_from_the_earliest_deadline_the_service_sent() {
         // Catches: the question's own five minutes said when the journey's waiting time runs out first, a limit
         // typed into the line instead of read from the deadline, and a line from a service that sends none.
@@ -700,6 +718,22 @@ mod tests {
                 Some("About 1 minute left to answer.".into()),
                 None,
             ]
+        );
+    }
+
+    #[test]
+    fn a_plan_asked_before_it_starts_says_its_time_left() {
+        // Catches: the prompt for a plan held for its yes saying nothing of the time its id still works, a limit
+        // typed in where the service sent `plan.until`, and a line from a service that sends none.
+        let plan = json!({ "id": "plan-7", "until": "2026-12-21T10:30:00.000Z" });
+        let at = |iso: &str| unix(iso).unwrap();
+        assert_eq!(
+            [
+                plan_left_line(&plan, at("2026-12-21T10:01:10Z")),
+                plan_left_line(&plan, at("2026-12-21T10:29:40Z")),
+                plan_left_line(&json!({ "id": "plan-7" }), at("2026-12-21T10:01:10Z")),
+            ],
+            [Some("About 29 minutes left to answer.".into()), Some("Less than a minute left to answer.".into()), None]
         );
     }
 

@@ -1193,6 +1193,11 @@ function BaseTableInner<T extends Record<string, unknown>>({
           // An active module has no caller role, but `role={undefined}` in
           // `rest` would remove the module's role.
           role: tableRenderProps.htmlProps.role,
+          // A plugin whose rows allow more than one selection says so to the
+          // active module's widget.
+          ...(plugins.some(
+            plugin => plugin.accessibility?.multiselectable === true,
+          ) && {'aria-multiselectable': true}),
         })}
         {...(columnFocusProps && {
           onFocus: chainEventHandlers(
@@ -1410,13 +1415,21 @@ function BaseTableInner<T extends Record<string, unknown>>({
       parentAppearance == null ? null : {...parentAppearance, textOverflow},
     [parentAppearance, textOverflow],
   );
+  // The box does not depend on whether the rows window, so a fallback costs
+  // rendering time, not layout.
+  const isBlockViewport =
+    mode === 'data' &&
+    config != null &&
+    ScrollWrapper != null &&
+    isTableScrollWrapperOwned(ScrollWrapper);
   const runtimeValue = useMemo(
     () => ({
       ...runtime,
-      isBlockViewport: windowPlan.isWindowed,
+      isBlockViewport,
+      hasWindowedRows: windowPlan.isWindowed,
       isLoadingAdmitted,
     }),
-    [runtime, windowPlan.isWindowed, isLoadingAdmitted],
+    [runtime, isBlockViewport, windowPlan.isWindowed, isLoadingAdmitted],
   );
   return (
     <TableRuntimeContext value={runtimeValue}>

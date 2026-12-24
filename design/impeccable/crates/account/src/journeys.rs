@@ -125,13 +125,13 @@ const USAGE: &str = "Usage:
       outside a repository, your own
   impeccable journeys list [--repo <owner/name>] [--app <key>] [--pr <n>] [--state <state>]
                            [--after <time>] [--before <time>] [--limit <n>] [--json]
-      your journeys, newest first, with the id to read each one by and its
-      repository; with --pr, everyone's journeys Impeccable ran on that pull
-      request
+      your journeys in every repository, newest first, with the id to read
+      each one by and its repository; with --pr, everyone's journeys
+      Impeccable ran on that pull request
   impeccable journeys status <id | run id | link> [--wait <seconds>] [--steps] [--json]
-      how a journey went, or where it stands: the result and the things to
-      fix; with --steps or --json, everything its replay shows; with --wait,
-      follow it for at most that long first
+      how a journey went, or where it stands: the result and the issues
+      they hit; with --steps or --json, everything its replay shows; with
+      --wait, follow it for at most that long first
   impeccable journeys stop <id> [--json]
       call a journey off
   impeccable journeys answer <id> yes|no|continue [--json]
@@ -179,8 +179,11 @@ Options:
                        failed or cancelled
   --repo <owner/name>  the repository (default: this checkout's origin).
                        Outside a checkout, a journey with --url runs in your
-                       own space, with your own personas
-  --app <key>          the app (default main, or the repository's only app)
+                       own space, with your own personas. journeys list
+                       covers every repository, unless --repo, --app or --pr
+                       picks one
+  --app <key>          the app (default main, or the repository's only app;
+                       journeys list: every app)
   --json               print only the result, as one JSON object with
                        everything Impeccable sent, every step included
   -h, --help           show this help
@@ -356,9 +359,14 @@ fn not_pro(env: &HashMap<String, String>) -> String {
 
 /// The line for a refusal whose service said which of its code's cases it
 /// was (`why`). A `why` this version has no line for keeps the code's own.
-fn because_line(code: &str, why: &str) -> Option<String> {
+fn because_line(code: &str, why: &str, c: &Ctx) -> Option<String> {
     const AGAIN: &str = "Run the same command without --plan for a new plan.";
+    let no_access = |key: &str| {
+        lines::line("refused", "no-access", key, &[("repo", &c.repo), ("owner", c.repo.split('/').next().unwrap_or(""))])
+    };
     Some(match (code, why) {
+        ("no-access", "no-workspace") => no_access("cli-no-workspace")?,
+        ("no-access", "moved") => no_access("cli-moved")?,
         ("bad-plan", "expired") => format!("That plan is more than 30 minutes old. {AGAIN}"),
         ("bad-plan", "other-journey") => {
             format!("That plan was made for another goal, address, persona, device, repository or app. {AGAIN}")
@@ -442,7 +450,7 @@ impl Stop {
             Stop::NoApp(keys) if keys.is_empty() => refusal_line("no-app", c).unwrap_or_default(),
             Stop::NoApp(keys) => format!("{} has no app called {}. Its apps are {}: pick one with --app <key>.", c.repo, c.app, keys.join(", ")),
             Stop::Usage(line) | Stop::SignIn(line) | Stop::Said(_, line) => line.clone(),
-            Stop::Because(code, why) => because_line(code, why).unwrap_or_else(|| Stop::Refusal(code.clone()).line(c)),
+            Stop::Because(code, why) => because_line(code, why, c).unwrap_or_else(|| Stop::Refusal(code.clone()).line(c)),
         }
     }
 
@@ -462,7 +470,7 @@ impl Stop {
 fn stop_of(e: SessionError, env: &HashMap<String, String>) -> Stop {
     // A refusal the service said which case of it was, with a line for that case.
     if let SessionError::Api(ApiError::Status { code: Some(code), why: Some(why), .. }) = &e {
-        if because_line(code, why).is_some() {
+        if because_line(code, why, &Ctx::default()).is_some() {
             return Stop::Because(code.clone(), why.clone());
         }
     }
@@ -1061,10 +1069,13 @@ fn parse_args(args: &[String]) -> Option<Args> {
 
 /// What one journey answers with: its exit code, and the object `--json`
 /// prints for it.
+#[derive(Default)]
 struct Done {
     code: i32,
     json: Value,
     device: Option<String>,
+    /// The replay's own address, to open; `json` says it once, as `page`.
+    replay: Option<String>,
 }
 
 /// `--save`: the goal saved as a workflow, once, before any journey; what
@@ -1190,10 +1201,13 @@ fn journey(
             if let Some(device) = device {
                 json["device"] = device.into();
             }
-            return Ok(Done { code: 3, json, device: device.map(str::to_string) });
+            return Ok(Done { code: 3, json, device: device.map(str::to_string), ..Done::default() });
         }
         // Only a reply typed once the plan shows is its yes.
         approve::forget();
+        if let Some(line) = approve::plan_left_line(&plan, approve::now()) {
+            say.info(io, &line);
+        }
         io.out("Start it? [y/n]: ");
         let _ = io.stdout.flush();
         let reply = approve::next_line(ctrl_c);
@@ -1335,14 +1349,16 @@ fn journey(
             code: 0,
             json,
             device: ctx.device.clone(),
+            ..Done::default()
         });
     }
 
     match watch(&id, chrome, None, door, ctx, say, io) {
         Ok(done) => {
             // The result's page opens in the Chrome that ran it, beside the line that links it.
-            if let Some(replay) = done.json["replayUrl"]
-                .as_str()
+            if let Some(replay) = done
+                .replay
+                .as_deref()
                 .filter(|_| chrome)
                 .and_then(|u| own_page(&door.account.issuer, u))
             {
@@ -1447,6 +1463,7 @@ fn journeys(
                 code: 2,
                 json: json!({ "error": "not-run", "device": device }),
                 device: Some(device.clone()),
+                ..Done::default()
             });
             continue;
         }
@@ -1493,6 +1510,7 @@ fn journeys(
                     code: stop.exit(),
                     json,
                     device: Some(device.clone()),
+                    ..Done::default()
                 });
                 ended = true;
             }
@@ -1784,7 +1802,8 @@ fn result(status: &Status, ctx: &Ctx, printed: bool, say: &Say, io: &mut Io) -> 
         };
         report::print(status, &outcome, end, ctx, say, io);
     }
-    Done { code, json, device }
+    let replay = outcome.get("replayUrl").and_then(Value::as_str).map(str::to_string);
+    Done { code, json, device, replay }
 }
 
 /// Whether a failed journey never began: Chrome never took it (the service
@@ -1835,6 +1854,7 @@ fn going(status: &Status, ctx: &Ctx, say: &Say, io: &mut Io) -> Done {
         code: 3,
         json,
         device,
+        ..Done::default()
     };
     if say.json {
         // The one line that says how to answer, beside the object.
@@ -2146,6 +2166,7 @@ fn saved(door: &mut Door, ctx: &Ctx, say: &Say, io: &mut Io) -> Result<i32, Stop
 
 /// A list refused `no-access` says what the person can't see, never that a
 /// journey can't start: nothing was being started. The code stays `no-access`.
+/// One whose `why` has a line of its own ([`because_line`]) keeps that line.
 fn read_refused(stop: Stop, key: &str, c: &Ctx) -> Stop {
     if !matches!(&stop, Stop::Refusal(code) if code == "no-access") {
         return stop;

@@ -109,7 +109,6 @@ import {
   type FieldInputBaseProps,
   type FieldPartStyleProps,
 } from '../Field/fieldParts';
-import {useDevWarning} from '../hooks/useDevWarning';
 import {composeEventHandlers} from '../utils/composeEventHandlers';
 import {mergeRefs} from '../utils/mergeRefs';
 import {useMergedRefs} from '../hooks/useMergedRefs';
@@ -155,12 +154,6 @@ const CREATE_VALUE_PREFIX = '__astryx_multi_selector_create__';
 function isCreateValue(value: string): boolean {
   return value.startsWith(CREATE_VALUE_PREFIX);
 }
-
-/**
- * The trigger's own list is open. A press does not scale the box then, so the
- * list anchors to the box at rest.
- */
-const LAYER_OPEN: string = ':has([aria-expanded="true"])';
 
 const styles = stylex.create({
   // Trigger container — the enhanced click target wrapping the combobox button and clear button as siblings
@@ -286,37 +279,7 @@ const styles = stylex.create({
       ':focus-within': 'none',
     },
     fontWeight: fontWeightVars['--font-weight-medium'],
-    transitionProperty: {
-      default: 'background-image, background-color, color, opacity, transform',
-      // The press scale goes at once as the list opens.
-      [LAYER_OPEN]: 'background-image, background-color, color, opacity',
-    },
-    // An open layer that names this trigger as an anchor apart from its
-    // own trigger sets the factor to 1 on the box (Popover/usePopover.tsx).
-    // `initial` here keeps the factor of a control around the box out.
-    '--_astryx-press-scale': 'initial',
-    transform: {
-      default: 'scale(1)',
-      // A mouse press; under a coarse pointer the touch press model writes
-      // `data-astryx-press` instead (see interactionOverlay.stylex.ts).
-      [`:active:not(${LAYER_OPEN})`]: {
-        default: reducedMotionTransform.pressScale,
-        '@media (pointer: coarse)': 'scale(1)',
-        // Under reduced motion a press never scales the trigger, as with
-        // Button. The overlay alone shows the press.
-        '@media (prefers-reduced-motion: reduce) and (pointer: coarse)':
-          'scale(1)',
-        '@media (prefers-reduced-motion: reduce) and (not (pointer: coarse))':
-          'scale(1)',
-      },
-      [`[data-astryx-press="on"]:not(${LAYER_OPEN})`]: {
-        default: reducedMotionTransform.pressScale,
-        '@media (prefers-reduced-motion: reduce) and (pointer: coarse)':
-          'scale(1)',
-        '@media (prefers-reduced-motion: reduce) and (not (pointer: coarse))':
-          'scale(1)',
-      },
-    },
+    transitionProperty: 'background-image, background-color, color, opacity',
   },
   // Keep the input-family width contract while reusing ghost's borderless paint
   // and the neutral resting fill used by secondary buttons.
@@ -332,51 +295,16 @@ const styles = stylex.create({
       ':focus-within': 'none',
     },
     fontWeight: fontWeightVars['--font-weight-medium'],
-    transitionProperty: {
-      default: 'background-image, background-color, color, opacity, transform',
-      // The press scale goes at once as the list opens.
-      [LAYER_OPEN]: 'background-image, background-color, color, opacity',
-    },
-    '--_astryx-press-scale': 'initial',
-    transform: {
-      default: 'scale(1)',
-      [`:active:not(${LAYER_OPEN})`]: {
-        default: reducedMotionTransform.pressScale,
-        '@media (pointer: coarse)': 'scale(1)',
-        // Under reduced motion a press never scales the trigger, as with
-        // Button. The overlay alone shows the press.
-        '@media (prefers-reduced-motion: reduce) and (pointer: coarse)':
-          'scale(1)',
-        '@media (prefers-reduced-motion: reduce) and (not (pointer: coarse))':
-          'scale(1)',
-      },
-      [`[data-astryx-press="on"]:not(${LAYER_OPEN})`]: {
-        default: reducedMotionTransform.pressScale,
-        '@media (prefers-reduced-motion: reduce) and (pointer: coarse)':
-          'scale(1)',
-        '@media (prefers-reduced-motion: reduce) and (not (pointer: coarse))':
-          'scale(1)',
-      },
-    },
+    transitionProperty: 'background-image, background-color, color, opacity',
   },
   triggerGhostDisabled: {
     backgroundImage: 'none',
-    transform: {
-      default: 'none',
-      ':active': 'none',
-      '[data-astryx-press="on"]': 'none',
-    },
   },
   triggerReadOnly: {
     cursor: 'default',
   },
   triggerGhostReadOnly: {
     backgroundImage: 'none',
-    transform: {
-      default: 'none',
-      ':active': 'none',
-      '[data-astryx-press="on"]': 'none',
-    },
   },
 
   // Clear button
@@ -613,10 +541,6 @@ const selectAllSizeStyles = stylex.create({
     paddingBlock: spacingVars['--spacing-1'],
   },
 });
-
-const RENDER_TRIGGER_PARTS_MESSAGE =
-  '`container*` and `control*` styling props have no effect with `renderTrigger`: ' +
-  'no Field box or control box renders. Style the control you render instead.';
 
 const STATUS_ICON_MAP: Record<MultiSelectorStatusType, IconName> = {
   warning: 'warning',
@@ -1243,21 +1167,21 @@ export function MultiSelector<T extends MultiSelectorOptionType>({
   const inputGroup = useInputGroup();
   const inputGroupState = use(InputGroupInternalContext);
   const isDisabled = isDisabledProp || inputGroupState.isDisabled;
-  const {rest, container} = useFieldInputStyling('MultiSelector', restProps, {
-    containerXstyle,
-    containerClassName,
-    containerStyle,
-  });
-  useDevWarning(
+  const {rest, container} = useFieldInputStyling(
     'MultiSelector',
-    RENDER_TRIGGER_PARTS_MESSAGE,
-    renderTrigger != null &&
-      (containerXstyle != null ||
-        containerClassName != null ||
-        containerStyle != null ||
-        controlXstyle != null ||
-        controlClassName != null ||
-        controlStyle != null),
+    restProps,
+    {
+      containerXstyle,
+      containerClassName,
+      containerStyle,
+      controlXstyle,
+      controlClassName,
+      controlStyle,
+    },
+    // The caller-control check runs only in development.
+    process.env.NODE_ENV !== 'production'
+      ? {hasCallerControl: renderTrigger != null}
+      : undefined,
   );
   const t = useComponentTranslator();
   const formatListParts = useListPartsFormatter();
@@ -1635,9 +1559,12 @@ export function MultiSelector<T extends MultiSelectorOptionType>({
     // eslint-disable-next-line @eslint-react/exhaustive-deps -- mount-only: isDefaultOpen is not reactive
   }, []);
 
-  // Read-only is controlled by caller policy, so an already-open surface must
-  // close when that policy changes. The presentation controller keeps a sheet
-  // mounted through its exit and lets BottomSheet return final focus.
+  // Syncs the layer runtime's logical open state and the browser top layer
+  // with the caller's read-only policy. A read-only render already removes the
+  // popover. This close also ends the open state, so a later editable render
+  // does not show the list again. The hide does nothing once the surface is
+  // closed. The presentation controller keeps a sheet mounted through its
+  // exit, and BottomSheet returns final focus.
   useEffect(() => {
     if (isEffectivelyReadOnly && isSurfaceOpen) {
       hideSurface();

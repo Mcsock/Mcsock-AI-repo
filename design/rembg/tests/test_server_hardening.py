@@ -1,6 +1,11 @@
 import importlib
 import io
 import json
+import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 import pytest
@@ -81,6 +86,61 @@ def test_session_cache_is_bounded(png, built):
     # "a" was evicted, so asking for it again builds a new session.
     post(client, png, extras=json.dumps({"model_path": "a"}))
     assert [s.kwargs["model_path"] for s in built] == ["a", "b", "c", "a"]
+
+
+@pytest.mark.parametrize("threads", [1, 2])
+def test_threads_bounds_parallel_requests(png, threads):
+    """Every image in progress is held in memory, so --threads has to bound them."""
+    lock = threading.Lock()
+    in_progress = 0
+    counts = []
+
+    class SlowSession(FakeSession):
+        def predict(self, img, *args, **kwargs):
+            nonlocal in_progress
+            with lock:
+                in_progress += 1
+                counts.append(in_progress)
+            time.sleep(0.1)
+            with lock:
+                in_progress -= 1
+            return super().predict(img)
+
+    sessions = mock.patch.object(s_command, "new_session", SlowSession)
+    browser = mock.patch.object(s_command.webbrowser, "open")
+    # As a context manager, the client runs the startup handler too.
+    with sessions, browser, make_client("--threads", str(threads)) as client:
+        with ThreadPoolExecutor(6) as pool:
+            codes = list(pool.map(lambda _: post(client, png).status_code, range(6)))
+
+    assert codes == [200] * 6
+    assert max(counts) == threads
+
+
+@pytest.mark.parametrize(
+    "args, opened",
+    [
+        (["--no-ui"], []),
+        ([], ["http://localhost:7000"]),
+        (["--host", "192.168.1.5", "--port", "80"], ["http://192.168.1.5:80"]),
+        (["--host", "::"], ["http://localhost:7000"]),
+        (["--host", "::1"], ["http://[::1]:7000"]),
+    ],
+)
+def test_browser_opens_the_ui_if_there_is_one(args, opened):
+    """Without the UI, the page at / is only a 404."""
+    captured = {}
+    gradio = mock.MagicMock(mount_gradio_app=lambda app, *_, **__: app)
+    run = mock.patch.object(
+        s_command.uvicorn, "run", lambda app, **kw: captured.update(app=app)
+    )
+    open_page = mock.patch.object(s_command.webbrowser, "open")
+    with mock.patch.dict(sys.modules, gradio=gradio), run, open_page as browser:
+        s_command.s_command.main(args, standalone_mode=False)
+        # As a context manager, the client runs the startup handler too.
+        with TestClient(captured["app"]):
+            pass
+    assert [call.args[0] for call in browser.call_args_list] == opened
 
 
 def test_predict_extras_reuse_the_cached_session(png, built):
@@ -183,3 +243,81 @@ def test_oversized_chunked_upload_is_rejected(built, small_upload_limit):
     )
     assert r.status_code == 413
     assert built == []
+
+
+@pytest.fixture
+def image_host():
+    """A local web server. `image_host(body, send_length)` returns a URL whose body
+    comes in two parts with a pause between them, like a photo over a network."""
+    served = {}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body, send_length = served[self.path]
+            self.send_response(200)
+            if send_length:
+                self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            middle = len(body) // 2
+            self.wfile.write(body[:middle])
+            time.sleep(0.1)
+            self.wfile.write(body[middle:])
+
+        def log_message(self, *args):
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+    def serve(body, send_length):
+        served["/image"] = (body, send_length)
+        return f"http://127.0.0.1:{httpd.server_address[1]}/image"
+
+    # /api/remove refuses to fetch from internal addresses like this one.
+    with mock.patch.object(s_command, "_is_blocked_ip", return_value=False):
+        yield serve
+
+    httpd.shutdown()
+    httpd.server_close()
+
+
+@pytest.mark.parametrize("send_length", [True, False])
+def test_image_from_url_is_read_to_the_end(png, built, image_host, send_length):
+    url = image_host(png, send_length)
+    r = make_client().get("/api/remove", params={"url": url})
+    assert r.status_code == 200
+    assert Image.open(io.BytesIO(r.content)).size == (4, 4)
+
+
+def test_oversized_image_from_url_is_rejected(built, image_host, small_upload_limit):
+    """A body without Content-Length is counted as it streams in."""
+    url = image_host(b"\0" * (small_upload_limit + 1), send_length=False)
+    r = make_client().get("/api/remove", params={"url": url})
+    assert r.status_code == 400
+    assert r.json() == {"detail": "Image exceeds maximum size."}
+    assert built == []
+
+
+NOT_AN_IMAGE = "The file is not an image or its format is not supported."
+
+
+@pytest.mark.parametrize("body", [b"<html>a web page</html>", b"<svg></svg>", b""])
+def test_upload_of_another_file_is_a_client_error(built, body):
+    r = post(make_client(), body)
+    assert r.status_code == 400
+    assert r.json() == {"detail": NOT_AN_IMAGE}
+
+
+def test_url_of_a_web_page_is_a_client_error(built, image_host):
+    url = image_host(b"<html>a page with the photo</html>", send_length=True)
+    r = make_client().get("/api/remove", params={"url": url})
+    assert r.status_code == 400
+    assert r.json() == {"detail": NOT_AN_IMAGE}
+
+
+def test_heic_upload_without_pillow_heif_says_what_is_missing(built):
+    heic = b"\0\0\0\x18ftypheic" + b"\0" * 12
+    with mock.patch("rembg.bg.register_heif_support", return_value=False):
+        r = post(make_client(), heic)
+    assert r.status_code == 400
+    assert 'pip install "rembg[heif]"' in r.json()["detail"]
