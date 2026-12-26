@@ -207,7 +207,7 @@ class CodexTests(unittest.TestCase):
         cases += [(tool, given, {'content': [{'type': 'text', 'text': 'x'}]}, True) for tool, given in (
             ('mcp__codex_apps__search_service_web_run', {'search_query': [{'q': 'x'}]}), ('mcp__context7__query_docs', {}),
             ('mcp__context7__query-docs', {}), ('mcp__codex_apps__github_search_repositories', {}),
-            ('mcp__codex_apps__github_search', {}), ('mcp__codex_apps__github_search_prs', {}),
+            ('mcp__codex_apps__github_search', {}), ('mcp__codex_apps__github__fetch_file', {}), ('mcp__codex_apps__github__search_commits', {}), ('mcp__codex_apps__github_search_prs', {}),
             ('mcp__chrome_devtools__navigate_page', outside), ('mcp__chrome_devtools__new_page', outside))]
         page = {'command': 'curl -si https://docs.python.org/3/'}
         cases += [('Bash', page, text, True) for text in (
@@ -316,6 +316,80 @@ class CodexTests(unittest.TestCase):
         self.post(tool=name)
         self.post(tool='view_image')
         self.assertIsNone(self.call('Stop'))
+
+    def given(self, event, tool, given, response=None):
+        return self.call(event, tool=tool, response=response, tool_input=given)
+
+    def test_design_connectors(self):
+        canva, drive = 'mcp__codex_apps__canva_', 'mcp__codex_apps__google_drive_batch_update_'
+        move = {'operations': [{'type': 'replace_text'}, {'type': 'position_element'}]}
+        style = {'requests': [{'insertText': {}}, {'updateParagraphStyle': {}}]}
+        looks = [(canva + 'edit_design', move), (canva + 'create_design', {'brief': 'x'}), (canva + 'generate_image', {}),
+                 (canva + 'resize_design', {}), ('mcp__codex_apps__canva__edit_design', move), ('image_genimagegen', {'prompt': 'x'}),
+                 (drive + 'presentation', style), (drive + 'document', style),
+                 ('mcp__codex_apps__google_drive__batch_update_presentation', style),
+                 (drive + 'spreadsheet', {'requests': [{'repeatCell': {'fields': '*'}}]})]
+        text = [(canva + 'edit_design', {'operations': [{'type': 'replace_text'}, {'type': 'replace_speaker_notes'}]}),
+                (canva + 'edit_design', {'finalize': 'commit'}), (drive + 'document', {'requests': [{'insertText': {}}]}),
+                (drive + 'presentation', {'requests': [{'updatePageElementAltText': {'title': 'Cat'}}]})]
+        for tool, given in looks + text:
+            with self.subTest(tool=tool, given=given):
+                self.assertRegex(tool, hooks.WATCH)
+                self.assertRegex(tool, hooks.WATCH_POST)
+                result = self.given('PreToolUse', tool, given)
+                if (tool, given) in text:
+                    self.assertIsNone(result)
+                else:
+                    self.assertIn('craft-floor', result['hookSpecificOutput']['permissionDecisionReason'])
+        self.assertNotRegex(canva + 'read_design', hooks.WATCH)
+
+    def test_artifact_tool_is_design(self):
+        load = "const { Presentation } = await import('@oai/artifact-tool');"
+        for tool in ('mcp__node_repl__js', 'mcp__cua_repl__js'):
+            self.assertRegex(tool, hooks.WATCH)
+            self.assertIsNone(self.given('PreToolUse', tool, {'code': "await page.click('a')"}))
+            self.assertIsNone(self.given('PreToolUse', tool, {'code': load + ' await workbook.render({scale: 2})'}))
+            reason = self.given('PreToolUse', tool, {'code': load + ' deck.slides.add()'})
+            self.assertIn('craft-floor', reason['hookSpecificOutput']['permissionDecisionReason'])
+            self.assertIsNone(self.given('PreToolUse', tool, {'code': load + ' console.log(range.format.columnWidth)'}))
+            later = self.given('PreToolUse', tool, {'code': 'deck.slides.add()'})
+            self.assertIn('craft-floor', later['hookSpecificOutput']['permissionDecisionReason'])
+        self.assertIsNone(self.call('PreToolUse', tool=tool, session_id='other', tool_input={'code': 'deck.slides.add()'}))
+        self.ready()
+        (self.cwd / 'build.mjs').write_text('const x = 1\n')
+        patch_text = ("*** Begin Patch\n*** Update File: build.mjs\n@@\n+import { Workbook } from '@oai/artifact-tool'\n"
+                      '+sheet.getRange("A1").format.columnWidth = 20\n*** End Patch')
+        self.assertIn('craft-floor', self.deny(patch_text))
+        self.post('Get-Content C:/x/skills/spreadsheets/style_guidelines.md')
+        self.assertIsNone(self.call('PreToolUse', patch_text, 'apply_patch'))
+
+    def test_only_a_returned_image_counts_as_viewing(self):
+        image = {'type': 'image', 'data': 'AA', 'mimeType': 'image/png'}
+        wrapped = {'content': [{'type': 'text', 'text': json.dumps({'content': [image]})}]}
+        link = {'content': [{'type': 'text', 'text': '{"thumbnail_urls": ["https://x/a.png"]}'}]}
+        quoted = {'content': [{'type': 'text', 'text': '{"type": "image"}'}]}
+        ordered = {'content': [dict(sorted(image.items()))]}
+        edit = 'mcp__codex_apps__canva_edit_design'
+        move = {'operations': [{'type': 'position_element'}]}
+        shots = ('mcp__chrome_devtools__take_screenshot', 'mcp__agent_desktop__desktop_screenshot', 'mcp__node_repl__js',
+                 'mcp__cua_repl__js', 'mcp__codex_apps__canva_read_design', 'mcp__codex_apps__canva__get_design_pages',
+                 'mcp__codex_apps__google_drive_get_slide_thumbnail', edit)
+        for tool in shots:
+            for response, seen in ((link, False), (quoted, False), (ordered, True), ({**wrapped, 'isError': True}, False), (wrapped, True), ({'content': [image]}, True)):
+                with self.subTest(tool=tool, seen=seen):
+                    self.assertRegex(tool, hooks.WATCH_POST)
+                    self.given('PostToolUse', edit, move, link)
+                    self.given('PostToolUse', tool, {}, response)
+                    self.assertEqual(seen, self.call('Stop') is None)
+        self.given('PostToolUse', edit, move, link)
+        self.post('cat log.json', response=json.dumps(image))
+        self.assertIn('view_image', self.call('Stop')['reason'])
+        self.given('PostToolUse', 'image_genimagegen', {}, [{'type': 'input_image', 'image_url': 'data:image/png;base64,AA'}])
+        self.assertIsNone(self.call('Stop'))
+
+    def test_ui_refusal_names_the_skill_file(self):
+        self.ready()
+        self.assertIn('skills/ui-ux-pro-max/.claude/skills/ui-ux-pro-max/SKILL.md', self.deny(self.edit.replace('src/a.py', 'main.css')))
 
     def test_install_preserves_existing_and_runs(self):
         file = self.home / 'hooks.json'

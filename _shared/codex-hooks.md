@@ -52,6 +52,21 @@ WebSearch dựng sẵn của Codex không đi qua hook công cụ, nên hook ghi
 
 OpenAI không cam kết giữ định dạng transcript. Nếu Codex đổi định dạng, hook chuyển sang chặn một lần. Hook chỉ biết đã search, không biết nguồn có tốt hay liên quan không.
 
+## Design
+
+Trước khi đổi giao diện phải đọc một hướng dẫn design, và `DESIGN.md` hoặc `MASTER.md` nếu dự án có. Sau khi đổi, `Stop` nhắc một lần nếu chưa xem ảnh kết quả.
+
+| Nơi sửa | Tính là design khi |
+|---|---|
+| Code giao diện (CSS, HTML, JSX, theme) | Dòng thay đổi ảnh hưởng giao diện. Cần đọc `ui-ux-pro-max` |
+| Canva `edit_design` | Có thao tác khác ngoài sửa chữ, tiêu đề và ghi chú. Chỉ lưu (`finalize`) thì không tính |
+| Canva `create_design`, `generate_image`, `resize_design`; tạo ảnh dựng sẵn; Figma | Luôn tính |
+| Google Slides, Docs, Sheets (`google_drive_batch_update_*`) | Có yêu cầu đổi định dạng hoặc bố cục, không chỉ nhập chữ hay số liệu |
+| Script tạo slide, Word, Excel, PDF, biểu đồ, kể cả `@oai/artifact-tool` trong file hoặc trong `node_repl`, `cua_repl` | Gọi thư viện và có lệnh định dạng hoặc thêm hình |
+
+- **Hướng dẫn được tính:** craft floor của impeccable, các skill design của repo, và `style_guidelines.md` trong plugin presentations, documents, spreadsheets của OpenAI.
+- **Đã xem ảnh:** `view_image`, hoặc kết quả có chứa ảnh từ Chrome DevTools, agent-desktop, `node_repl`, `cua_repl`, thumbnail của Google Slides và công cụ tạo ảnh. Canva thường chỉ trả link thumbnail và mô tả bố cục, nên phải mở ảnh ra xem.
+
 ## Bàn giao cho Claude
 
 **Đã sửa ngày 26/12/2026**
@@ -65,7 +80,7 @@ OpenAI không cam kết giữ định dạng transcript. Nếu Codex đổi đ�
 2. **Nhận diện thao tác.** Regex ghi nhận tên skill trong lệnh đọc thành công. Nó có thể tính cả lệnh đọc một phần hoặc bỏ qua alias, đường dẫn qua biến, skill tự nạp và thao tác bằng giao diện. Hook kiểm tra theo phiên. Chưa tách riêng các tác vụ hay subagent cùng session ID. Nếu bật một nửa các hook, kiểm tra trước khi sửa có thể lặp.
 3. **Patch và shell.** Kiểm tra patch nhiều hunk, code Python không đủ ngữ cảnh, shell lồng nhau, chuyển thư mục và đường dẫn động. Phần so comment chỉ dùng dòng thêm/xóa. Các lệnh ghi gián tiếp hoặc thay đổi hàng loạt có thể lọt hoặc bị báo nhầm. Quy tắc code bỏ qua thư mục tạm theo Claude. Khi gặp comment bắt buộc hoặc báo nhầm, gửi lại đúng patch một lần. Không dùng hook này làm ranh giới bảo mật.
 4. **Graphify và Spec Kit.** Dùng cách tìm project và đếm file của Claude. Thời gian quét đầu phiên phụ thuộc repo. Chỉ yêu cầu query trước sửa code khi nhận ra project lớn, skill và CLI có sẵn. Chưa chặn tìm kiếm diện rộng. Kiểm tra thêm trường hợp có CLI nhưng thiếu graph hoặc query lỗi. Spec Kit chỉ áp dụng khi tìm thấy feature, không tự khởi tạo.
-5. **Design.** Thử Canva, Figma, Google Slides và UI trong phiên thật. Chỉ một số tên MCP được theo dõi. Ảnh xem trong trình duyệt hoặc ứng dụng có thể không sinh `view_image`. Một lần xem ảnh khác cũng có thể làm mất lời nhắc. Cần kiểm tra output bằng mắt.
+5. **Design.** Phiên `codex exec` thật ngày 26/12/2026 đã chạy đúng với CSS (chặn, cho qua, nhắc xem ảnh, nhận ảnh chụp Chrome DevTools) và bước chặn Canva. Tên hook nhận được là `mcp__codex_apps__canva__edit_design`. Chưa thử sửa Canva thành công, Google Slides và tạo ảnh. Chưa bắt Canva `merge_designs`, điều khiển Office trực tiếp và thao tác design bằng chuột. Một ảnh không liên quan vẫn làm mất lời nhắc. Cần kiểm tra output bằng mắt.
 6. **Phạm vi triển khai.** Chưa kiểm chứng trên máy thứ hai, thư mục Python có dấu cách hoặc sau khi di chuyển repo. Nếu sửa code dùng chung, chạy cả hai bộ test rồi cài lại bản Codex. Giữ nguyên hook Claude và plugin Ponytail.
 
 ## Check

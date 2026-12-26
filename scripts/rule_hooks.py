@@ -79,13 +79,14 @@ LIBRARY = re.compile(r'[\\/](?:site-packages|node_modules|c?python[\w.-]*[\\/]li
 DESIGN_TOOL = re.compile(r'__(edit-design[\w-]*|create-design(?:-from-brand-template)?|generate-image|use_figma|html_to_figma'
                          r'|generate_(?:figma_design|diagram|image|vector_illustration)|update_(?:presentation|doc|spreadsheet))$')
 TEXT_REQUEST = re.compile(r'insertText|deleteText|replaceAllText|deleteContentRange|findReplace|sortRange|trimWhitespace'
-                          r'|deleteDuplicates|textToColumns|pasteData|randomizeRange|(?:insert|delete|append|move)(?:Dimension|Range)'
+                          r'|updatePageElementAltText|deleteDuplicates|textToColumns|pasteData|randomizeRange|(?:insert|delete|append|move)(?:Dimension|Range)'
                           r'|\w*(?:NamedRange|DeveloperMetadata|ProtectedRange|FilterView|BasicFilter)')
 CELL_REQUEST = ('updateCells', 'repeatCell', 'appendCells')
 DOC_LIB = re.compile(r'''\b(?:from|import)\s+(?:pptx|docx|openpyxl\.(?:styles|chart)|reportlab|matplotlib|seaborn|plotly)\b'''
                      r'''|\bfrom\s+PIL\s+import\s[^\n]*\bImageDraw\b'''
-                     r'''|(?:\brequire\(|\bfrom\s+)['"](?:pptxgenjs|docx|pdfkit|jspdf)['"]''')
+                     r'''|(?:\b(?:require|import)\(|\bfrom\s+)['"](?:pptxgenjs|docx|pdfkit|jspdf|@oai/artifact-tool)['"]''')
 DOC_STYLE = re.compile(r'\b(?:Inches|Pt|RGBColor|Font|PatternFill|Alignment|Border|TextRun)\(|\.(?:font|fill)\.'
+                       r'|\.(?:slides|shapes|images|charts|tables)\.add\(|\.format\.(?:[\w.]+\s*=(?![=>])|autofit\w*\()'
                        r'|\.(?:add_(?:slide|shape|textbox|picture|chart|table|heading|trace)|add(?:Slide|Text|Shape|Image|Chart)'
                        r'|draw(?:String|Image)|set(?:Font|FillColor)|rectangle|ellipse|polygon|subplots|figure|bar|plot|scatter'
                        r'|pie|imshow|savefig|write_image|update_layout|heatmap|lineplot|barplot)\(')
@@ -409,7 +410,7 @@ def visual(tool, given, cwd):
             continue
         before = path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
         content = given.get('content', '') if tool == 'Write' else ''
-        if DOC_LIB.search(f'{before}\n{content}') and DOC_STYLE.search(changed_lines(tool, given)):
+        if DOC_LIB.search(f'{before}\n{changed_lines(tool, given)}') and DOC_STYLE.search(changed_lines(tool, given)):
             return 'other'
         if scratch(path):
             continue

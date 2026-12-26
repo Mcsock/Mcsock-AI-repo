@@ -34,3 +34,9 @@
 ## 2026-12-26 Codex collab
 - Added `_shared/codex-collab.md` (setup and use of OpenAI's Codex plugin in Claude Code), its links, the Codex model rule in `personal-config/claude/CLAUDE.md`, and Astra 6.3 medium as the Codex template default. On this machine Codex CLI 0.180.0 and plugin 1.0.6 answered test tasks with the default and with Sol 6.2 high. ICM check, 0 Doctor differences and Doctor tests passed.
 - Open: Astra 6.3 high through the plugin and the `/codex:` commands typed in the app are untried. From 2027-01-01 Fast costs 2x; ask the owner whether to keep it.
+
+## 2026-12-26 Codex design hooks
+- The design hook never matched real Codex connector names: 33 Canva design calls in past sessions went unchecked. It now covers Canva, Google Slides, Docs and Sheets, built-in image generation and `@oai/artifact-tool` (files, `node_repl`, `cua_repl`), and counts a returned image from screenshot tools as viewing. Details in [_shared/codex-hooks.md](_shared/codex-hooks.md).
+- Codex analysed the gaps and reviewed the fix, both read-only. Four of its seven findings were fixed with tests. Skipped: malformed connector input, text-only `view_image` success, a rare Sheets field mask. Verified: 29 Codex and 47 Claude tests, ICM check, replay of real past calls.
+- Approved by the owner. Two real `codex exec` sessions: a CSS edit was refused, passed after the guide was read, and Stop held until a Chrome DevTools screenshot was viewed; a Canva `edit_design` call with a fake transaction was refused, then passed the hook (exec mode cancelled it, no design touched).
+- Open: no successful Canva edit, Google or image generation call seen live; `merge_designs` and live Office control are not covered. The research gate missed `github__fetch_file` and `github__search_commits` (real names use a double underscore); fixed with tests, reinstalled and approved again by the owner.

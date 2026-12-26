@@ -23,11 +23,19 @@ rules.SKILLS = HOME / 'skills'
 rules.STATE = HOME / 'mcsock-hooks/state'
 rules.SETTINGS = HOME / 'config.toml'
 EVENTS = ('SessionStart', 'PreToolUse', 'PostToolUse', 'Stop')
-WATCH = r'^(Bash|apply_patch|view_image|read_file|Skill|mcp__.*' + rules.DESIGN_TOOL.pattern.rstrip('$') + ')$'
-RESEARCH_TOOL = re.compile(r'^mcp__.*(?:web_run|web_?search\w*|(?:query|search)[-_]docs|get[-_]doc|github_(?:fetch_file|search\w*)'
+CANVA = re.compile(r'^mcp__.*canva_+(edit_design|create_design(?:_from_brand_template)?|generate_image|resize_design)$')
+DRIVE = re.compile(r'^mcp__.*google_drive_+batch_(update_(?:presentation|document|spreadsheet))$')
+IMAGE_GEN = re.compile(r'^image_gen\w*$')
+REPL = re.compile(r'^mcp__(?:node|cua)_repl__js$')
+VIEWER = re.compile(r'^mcp__.*(?:__take_screenshot|__desktop_screenshot|canva_+(?:read_design|get_design_pages)|_get_slide_thumbnail)$')
+IMAGE_TYPE, IMAGE_DATA = r'"type\\*":\s*\\*"(?:input_)?image\\*"', r'"(?:data|image_url)\\*":\s*\\*"[^"\\]'
+IMAGE = re.compile(f'{IMAGE_TYPE}[^{{}}]*{IMAGE_DATA}|{IMAGE_DATA}[^{{}}]*{IMAGE_TYPE}')
+WATCH = '|'.join((r'^(Bash|apply_patch|view_image|read_file|Skill|mcp__.*' + rules.DESIGN_TOOL.pattern.rstrip('$') + ')$',
+                  *(tool.pattern for tool in (CANVA, DRIVE, IMAGE_GEN, REPL))))
+RESEARCH_TOOL = re.compile(r'^mcp__.*(?:web_run|web_?search\w*|(?:query|search)[-_]docs|get[-_]doc|github_+(?:fetch_file|search\w*)'
                            r'|search_(?:code|repositories|issues|pull_requests))$')
 BROWSE_TOOL = re.compile(r'^mcp__.*(?:new_page|navigate(?:_page)?|tab_new)$')
-WATCH_POST = '|'.join((WATCH, RESEARCH_TOOL.pattern, BROWSE_TOOL.pattern))
+WATCH_POST = '|'.join((WATCH, VIEWER.pattern, RESEARCH_TOOL.pattern, BROWSE_TOOL.pattern))
 WEB_FETCH = re.compile(r'(?i)(?:^|[;&|(\n])\s*(?:\$\w+\s*=\s*)?(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b[^\n;|]*https?://(?!localhost|127\.)')
 SEARCH_FAILED = re.compile(r"(?im)^curl: \(\d+\)|^error connecting to|^gh: |^HTTP(?:/[\d.]+)? [45]\d\d\b|: command not found\s*$"
                            r"|^(?:\x1b\[[\d;]*m)*(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm) ?: "
@@ -46,6 +54,9 @@ PS_PATH = re.compile(r'''(?i)(?:^|[;|\n])\s*(?:Set-Content|Add-Content|Out-File|
 
 RESEARCH = ('research a reference first (built-in web search, Context7, gh search, official docs, or for an offline task the '
             'installed library source)')
+
+UI_SKILL = 'skills/ui-ux-pro-max/.claude/skills/ui-ux-pro-max/SKILL.md'
+STYLE_GUIDE = re.compile(r'/(?:presentations|documents|spreadsheets)/style_guidelines\.md')
 
 
 def installed_skill(name):
@@ -85,6 +96,24 @@ def comment_tokens(text, ext):
     return found
 
 
+def look(tool, given, cwd, session):
+    if match := CANVA.search(tool):
+        if match[1] != 'edit_design':
+            return 'other'
+        return 'other' if any(not rules.DESIGN_TEXT.search(str(step.get('type'))) for step in given.get('operations') or []) else None
+    if match := DRIVE.search(tool):
+        return 'other' if rules.design_call(match[1], given) else None
+    if IMAGE_GEN.search(tool):
+        return 'other'
+    if REPL.search(tool):
+        code = str(given.get('code', ''))
+        loaded = rules.mark(session, f'library:{tool}')
+        if rules.DOC_LIB.search(code):
+            rules.set_mark(loaded)
+        return 'other' if loaded.is_file() and rules.DOC_STYLE.search(code) else None
+    return rules.visual(tool, given, cwd)
+
+
 def changes(data):
     tool, cwd = data['tool_name'], data['cwd']
     given = data.get('tool_input') or {}
@@ -111,8 +140,8 @@ def changes(data):
         if paths or rules.DOC_LIB.search(command):
             looks.add(rules.visual(tool, given, cwd))
             comments.extend(rules.heredoc_comments(command))
-    elif rules.DESIGN_TOOL.search(tool):
-        looks.add(rules.visual(tool, given, cwd))
+    else:
+        looks.add(look(tool, given, cwd, data['session_id']))
     return paths, looks - {None}, comments
 
 
@@ -269,7 +298,7 @@ class Session:
             missing.append(RESEARCH)
         if looks:
             if 'ui' in looks and not self.seen('ui-ux-pro-max'):
-                missing.append('read ui-ux-pro-max/SKILL.md')
+                missing.append(f'read {(REPO / UI_SKILL).as_posix()}')
             elif not self.seen('design'):
                 missing.append(f'read {(REPO / rules.CRAFT).as_posix()} or a design SKILL.md')
             doc = rules.design_doc(self.cwd)
@@ -298,7 +327,7 @@ class Session:
                 self.save(name)
                 if name in rules.DESIGN_SKILLS:
                     self.save('design')
-        if rules.DESIGN_GUIDE.search(text) or rules.CRAFT in text:
+        if rules.DESIGN_GUIDE.search(text) or STYLE_GUIDE.search(text) or rules.CRAFT in text:
             self.save('design')
         if 'spec.md' in text and (feature := rules.spec(self.cwd)):
             if f'{feature.name.lower()}/spec.md' in text or feature == self.cwd:
@@ -322,7 +351,8 @@ class Session:
                 self.save(f'edited|{feature}')
         if looks:
             self.save('visual')
-        if tool == 'view_image':
+        shows = any(kind.search(tool) for kind in (VIEWER, CANVA, IMAGE_GEN, REPL))
+        if tool == 'view_image' or shows and IMAGE.search(json.dumps(self.data.get('tool_response'))):
             self.clear('visual')
         if tool == 'Bash':
             command = given.get('command', '')
@@ -358,7 +388,7 @@ class Session:
                 problems.append('Review the final diff with git diff.')
             self.clear('edited')
         if self.seen('visual'):
-            problems.append('View the rendered design with view_image.')
+            problems.append('View an image of the rendered design (view_image or a screenshot).')
             self.clear('visual')
         problems.extend(rules.repo_problems(self.data))
         if problems:
