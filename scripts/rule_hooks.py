@@ -600,7 +600,7 @@ def start(data):
         set_mark(mark(data.get('session_id'), 'compacted'))
         if skills:
             notes.append(f'The conversation was compacted: load {skills} again before the next code edit, even if they were loaded before.')
-    if data.get('source') in ('compact', 'resume') and (cwd / 'PROGRESS.md').is_file():
+    if data.get('source') in ('compact', 'resume', 'fork') and (cwd / 'PROGRESS.md').is_file():
         notes.append('PROGRESS.md holds the last checkpoint. Read its end if the next step is unclear.')
     graph, feature = large(cwd, data.get('session_id')), spec(cwd)
     if graph:
@@ -676,7 +676,7 @@ def configure(add):
         script, python = Path(__file__).resolve().as_posix(), Path(sys.executable).as_posix()
         watched = f'^(Edit|Write|NotebookEdit|Bash|PowerShell|mcp__.*{DESIGN_TOOL.pattern.rstrip("$")})$'
         for event, mode, matcher, seconds in (('PreToolUse', 'pre', watched, 20),
-                                              ('SessionStart', 'start', 'startup|clear|compact|resume', 20),
+                                              ('SessionStart', 'start', 'startup|clear|compact|resume|fork', 20),
                                               ('Stop', 'stop', None, 60)):
             command = f'[ ! -f "{script}" ] || "{python}" "{script}" {mode}'
             group = {'hooks': [{'type': 'command', 'shell': 'bash', 'command': command, 'timeout': seconds}]}

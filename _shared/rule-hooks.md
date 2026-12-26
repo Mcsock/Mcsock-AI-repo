@@ -21,7 +21,7 @@ One script, [rule_hooks.py](../scripts/rule_hooks.py). It adds about 80 tokens a
 | PreToolUse | Never edit upstream | Edits inside `skills/*/`, `design/*/`, `mcp-servers/*/`, `tools/*/` of this repo are refused |
 | PreToolUse | No comments in code | An edit or a shell heredoc that adds a comment (whole line or end of line, in every language watched) or a docstring is refused once. The same call sent again passes, for comments the user asked for or the runtime needs |
 | SessionStart | Code steps | One line names the two skills and the research step, so fewer edits are refused and sent twice |
-| SessionStart | Checkpoints | After compaction or resume, one line points to `PROGRESS.md` if it exists |
+| SessionStart | Checkpoints | After compaction, resume or fork, one line points to `PROGRESS.md` if it exists |
 | SessionStart | Large project, Spec Kit | One line each, only when they apply |
 | SessionStart | Design | One line in a project with a design document, or with a Canva, Figma, Google Slides, Docs or Sheets link in `PROGRESS.md`, `README.md` or `CLAUDE.md` |
 | Stop | Spec Kit tasks | If code changed after the last `tasks.md` update and tasks are open, reminds once |
@@ -56,7 +56,9 @@ python scripts/rule_hooks.py report
 - The design rule covers any task that needs design; the hook sees only the tools and libraries listed above. Work by mouse in a desktop app (Figma, Word, PowerPoint), Claude Docs and inline widgets are not seen. The rest relies on the rule files.
 - Styling is found by pattern (`className=`, `fg_color=`, `padx=`, `.grid(`, `add_slide(`, `Inches(`). Every `use_figma`, `create-design` and image generation call counts as design, a read-only `use_figma` script too.
 - An image viewed by a subagent does not count for the main session, and design edits by a subagent are not checked at Stop.
-- Run `install` again after an update that changes which tools are watched.
+- Run `install` again after an update that changes which tools or session events are watched.
+- A shell script that names a code file and writes any file can count as a code edit, even from the temp folder. The Stop reminder then does not apply; say so.
+- The first code check of a session counts the project's files. In this repo that takes about 5 seconds.
 - Comments written by a Python script, `echo` or a PowerShell here-string are not checked.
 - Test runs are found by command name (`pytest`, `npm test`, `go test`, `python test_x.py`). Code edited by a subagent is not checked at Stop.
 - Files in the temp folder are exempt from the skill and comment rules.

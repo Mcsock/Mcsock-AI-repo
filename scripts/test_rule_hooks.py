@@ -317,9 +317,16 @@ class HookTests(unittest.TestCase):
         first = self.hook('start', source='startup')['hookSpecificOutput']['additionalContext']
         self.assertIn('ponytail', first)
         self.assertNotIn('PROGRESS.md', first)
-        out = self.hook('start', source='compact')['hookSpecificOutput']
-        self.assertEqual('SessionStart', out['hookEventName'])
-        self.assertIn('PROGRESS.md', out['additionalContext'])
+        for source in ('compact', 'resume', 'fork'):
+            out = self.hook('start', source=source)['hookSpecificOutput']
+            self.assertEqual('SessionStart', out['hookEventName'])
+            self.assertIn('PROGRESS.md', out['additionalContext'], source)
+
+    def test_install_watches_every_session_source(self):
+        self.run_script('install')
+        settings = json.loads((self.home / '.claude/settings.json').read_text(encoding='utf-8'))
+        self.assertEqual({'startup', 'resume', 'clear', 'compact', 'fork'},
+                         set(settings['hooks']['SessionStart'][0]['matcher'].split('|')))
 
     def test_stop(self):
         repo = self.home / 'repo'
