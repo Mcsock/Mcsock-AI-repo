@@ -124,7 +124,7 @@ def untokenized(key, data, home):
 def installable(home, pack, name, folder):
     if not at(home, folder.split('/')[0]).is_dir():
         return False
-    if pack == 'core' or folder.startswith('.codex/skills-vault/'):
+    if pack == 'core' or folder.startswith(('.codex/skills-vault/', '.gemini/config/plugins/')):
         return True
     return folder.startswith('.claude/') and name in CLAUDE_PACK_SKILLS
 
@@ -177,6 +177,15 @@ def history(keys):
     return known
 
 
+def manifests(targets):
+    for name, pack in registry()['packs'].items():
+        folder = f'.gemini/config/plugins/{name}/'
+        if any(dst.startswith(folder + 'skills/') for dst in targets):
+            value = {'name': name, 'displayName': pack['displayName'], 'version': '1.0.0',
+                     'description': pack['description'], 'disabled': True}
+            yield folder + 'plugin.json', (json.dumps(value, indent=2) + '\n').encode()
+
+
 def release_docs(home):
     package = '.local/share/codex-tools/rea/node_modules/rea-agents'
     manifest = at(home, package + '/package.json')
@@ -201,10 +210,12 @@ def plan(home, pairs):
     checked = 0
     changes = {}
     wanted = set()
+    targets = set()
     releases = release_docs(home)
     for key, destinations in pairs:
         source = at(ROOT, key).read_bytes()
         for dst in destinations:
+            targets.add(dst)
             data = releases.get(dst, render(key, source, home))
             old = read(at(home, dst))
             checked += 1
@@ -215,6 +226,10 @@ def plan(home, pairs):
             changes[dst] = (key, old, data)
             if old is not None:
                 wanted.add(key)
+    for dst, data in manifests(targets):
+        checked += 1
+        if not at(home, dst).exists():
+            changes[dst] = ('personal-config/skills.json', None, data)
     known = history(wanted)
     packages = registry()['previousPackages']
     conflicts = []
@@ -391,6 +406,7 @@ def main():
         if not previous:
             raise ValueError('No pending backup')
         allowed = {dst for key, dests in sources(home, True) for dst in dests}
+        allowed.update(dst for dst, data in manifests(allowed))
         restore(home, previous, allowed, not (previous / 'complete').exists() or (previous / 'restoring').exists())
         return 0
     if previous and (not (previous / 'complete').exists() or (previous / 'restoring').exists()):

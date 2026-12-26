@@ -19,7 +19,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -DryRun -Ins
 powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -Sync -Install
 ```
 
-Installs rules, core skills, the Codex vault and the pack skills the Claude rules name. CLI tools and MCP servers are not installed; `-Check` lists what is missing. Run `-Sync` again after moving the repo.
+Installs rules, core skills, the Codex vault, the five Antigravity packs (`~/.gemini/config/plugins/pack-*`, switched off until you enable them) and the pack skills the Claude rules name. CLI tools and MCP servers are not installed; `-Check` lists what is missing. Run `-Sync` again after moving the repo.
 
 ## Optional
 - Enforce the coding rules in Claude Code: `python scripts/rule_hooks.py install`. See [rule-hooks.md](rule-hooks.md). Agent Doctor does not install or check it.

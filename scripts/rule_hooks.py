@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -138,6 +139,11 @@ def missing(data, needs):
 
 def installed(skill):
     return (SKILLS / skill / 'SKILL.md').is_file()
+
+
+def graphify_cli():
+    return shutil.which('graphify') or any((Path.home() / '.local/bin' / name).is_file()
+                                           for name in ('graphify', 'graphify.cmd', 'graphify.exe'))
 
 
 def above(path, name):
@@ -372,7 +378,7 @@ def refusal(data):
         needs = {skill: f'load the {skill} skill' for skill in CODE_SKILLS if installed(skill)}
         needs['research'] = ('research a reference for this task on GitHub, Stack Overflow, YouTube or official docs '
                              '(WebSearch, Context7, gh search, agent-reach); if the task must stay offline, read the installed library source instead')
-        graph = large(code[0], session)
+        graph = large(code[0], session) if graphify_cli() else None
         if graph:
             needs['graphify'] = graph
     if feature:
@@ -428,7 +434,9 @@ def start(data):
     if data.get('source') in ('compact', 'resume') and (cwd / 'PROGRESS.md').is_file():
         notes.append('PROGRESS.md holds the last checkpoint. Read its end if the next step is unclear.')
     graph, feature = large(cwd, data.get('session_id')), spec(cwd)
-    notes += [graph] if graph else []
+    if graph:
+        notes.append(graph if graphify_cli() else 'This is a large project, but the graphify command is not installed here. '
+                     'Tell the user once, search without it, and do not install it unasked.')
     notes += [spec_note(feature)] if feature else []
     if design_doc(cwd):
         notes.append('Before the first code edit that changes how the UI looks: ' + '; '.join(design_needs(cwd, False).values()))

@@ -11,7 +11,7 @@ One script, [rule_hooks.py](../scripts/rule_hooks.py). It adds about 80 tokens a
 | Event | Rule | What happens |
 |---|---|---|
 | PreToolUse | Every code task: `karpathy-guidelines`, `ponytail`, research | A code edit is refused until both skills are loaded and a source was searched in the session (web search or fetch, Context7, `gh search`, `yt-dlp`, Agent Reach tools, an outside page in the browser) |
-| PreToolUse | Large project (50 code files, 5,000 lines of code, or a graph already built; git not needed): `graphify` | Also asks for one `graphify query`. Smaller projects are never asked |
+| PreToolUse | Large project (50 code files, 5,000 lines of code, or a graph already built; git not needed): `graphify` | Also asks for one `graphify query`. Smaller projects are never asked. Without the `graphify` command nothing is refused: SessionStart says it is missing |
 | PreToolUse | Spec Kit already in use (`.specify/` and a feature folder) | Also asks to read the active feature's `spec.md`, `plan.md` or `tasks.md`. Projects without it are never asked |
 | PreToolUse | UI look: `ui-ux-pro-max` | An edit that changes how a UI looks (CSS, HTML, theme JSON, styling or layout lines in other code; Python only in files that import a GUI toolkit) is refused until a design skill is loaded and the project's `DESIGN.md` or `design-system/**/MASTER.md`, if any, is read. Logic edits in the same file are not asked |
 | PreToolUse | Canva look: design guide | A Canva edit that moves, resizes, recolours or removes something is refused until impeccable's [craft floor](../design/impeccable/.agents/skills/impeccable/reference/craft-floor.md) or a design skill is read. Text and notes edits are not asked, and the code rules do not apply |

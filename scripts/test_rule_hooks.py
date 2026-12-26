@@ -40,6 +40,11 @@ class HookTests(unittest.TestCase):
             folder = self.home / '.claude/skills' / name
             folder.mkdir(parents=True)
             (folder / 'SKILL.md').write_text('x', encoding='utf-8')
+        cli = self.home / '.local/bin/graphify.cmd'
+        cli.parent.mkdir(parents=True)
+        cli.touch()
+        self.path = os.pathsep.join(folder for folder in os.environ['PATH'].split(os.pathsep)
+                                    if not shutil.which('graphify', path=folder))
         self.log = self.home / 'session.jsonl'
         self.write_log()
 
@@ -47,7 +52,7 @@ class HookTests(unittest.TestCase):
         self.log.write_text(lines(rows, error), encoding='utf-8')
 
     def run_script(self, *args, data=None):
-        env = {**os.environ, 'USERPROFILE': str(self.home), 'HOME': str(self.home)}
+        env = {**os.environ, 'USERPROFILE': str(self.home), 'HOME': str(self.home), 'PATH': self.path}
         return subprocess.run([sys.executable, str(SCRIPT), *args], input=json.dumps(data or {}), text=True,
                               encoding='utf-8', capture_output=True, env=env)
 
@@ -192,6 +197,18 @@ class HookTests(unittest.TestCase):
         (self.project / 'graphify-out').mkdir()
         (self.project / 'graphify-out/graph.json').write_text('{}', encoding='utf-8')
         self.assertIn('graphify query', self.pre('Write', file_path=str(self.project / 'a.py'), content='x = 1'))
+
+    def test_missing_graphify_command_never_blocks(self):
+        (self.project / 'graphify-out').mkdir()
+        (self.project / 'graphify-out/graph.json').write_text('{}', encoding='utf-8')
+        given = {'file_path': str(self.project / 'a.py'), 'content': 'x = 1'}
+        self.load_skill()
+        self.assertIn('graphify query', self.pre('Write', **given))
+        (self.home / '.local/bin/graphify.cmd').unlink()
+        self.assertIsNone(self.pre('Write', **given))
+        note = self.hook('start', source='startup')['hookSpecificOutput']['additionalContext']
+        self.assertIn('graphify command is not installed', note)
+        self.assertNotIn('graphify query', note)
 
     def test_small_project_skips_graphify(self):
         self.load_skill()

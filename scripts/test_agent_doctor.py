@@ -175,6 +175,31 @@ class DoctorTests(unittest.TestCase):
         self.assertNotIn('.claude/skills/brand/SKILL.md', dests)
         self.assertNotIn('.claude/skills/tdd/SKILL.md', sum(dict(doctor.sources(self.home)).values(), []))
 
+    def test_install_fills_antigravity_packs(self):
+        (self.home / '.gemini').mkdir()
+        kept = self.home / '.gemini/config/plugins/pack-design/plugin.json'
+        kept.parent.mkdir(parents=True)
+        kept.write_text('{"disabled": false}', encoding='utf-8')
+        pairs = list(doctor.sources(self.home, True))
+        dests = {dst for key, items in pairs for dst in items}
+        packs = doctor.registry()['packs']
+        for pack, cfg in packs.items():
+            for name in [name for name, src in cfg['skills'].items() if src]:
+                self.assertIn(f'.gemini/config/plugins/{pack}/skills/{name}/SKILL.md', dests)
+        made = [(key, [dst for dst in items if '/plugins/' in dst]) for key, items in pairs]
+        changes, conflicts = doctor.plan(self.home, made)
+        self.assertEqual(conflicts, [])
+        self.assertNotIn('.gemini/config/plugins/pack-design/plugin.json', changes)
+        written = {pack: changes[f'.gemini/config/plugins/{pack}/plugin.json'][2] for pack in packs if pack != 'pack-design'}
+        for pack, data in written.items():
+            value = doctor.json.loads(data)
+            self.assertEqual((pack, True), (value['name'], value['disabled']))
+        doctor.deploy(self.home, self.state, changes)
+        self.assertEqual(doctor.plan(self.home, made)[0], {})
+        with patch.object(doctor.sys, 'argv', ['doctor', 'rollback', '--home', str(self.home)]):
+            self.assertEqual(doctor.main(), 0)
+        self.assertEqual([kept], [path for path in (self.home / '.gemini').rglob('*') if path.is_file()])
+
     def test_release_docs_are_pinned_and_scoped(self):
         root = self.home / '.local/share/codex-tools/rea/node_modules/rea-agents'
         key = 'skills/reverse-engineer-anything/SKILL.md'
