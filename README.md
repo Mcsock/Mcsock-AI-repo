@@ -17,10 +17,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -Sync -Insta
 
 5 gói skill Antigravity được cài sẵn nhưng tắt; cần gói nào thì bật gói đó. CLI, MCP server và plugin chính thức của Antigravity phải cài riêng.
 
-Hook (rule code, backend và mọi loại thiết kế: UI, Canva, Figma, Slides, Word, Excel, PDF, biểu đồ) cũng cài riêng, chỉ cho Claude Code. Cài lại sau mỗi lần cập nhật hook, rồi mở chat mới:
+Hook (rule code, backend và mọi loại thiết kế: UI, Canva, Figma, Slides, Word, Excel, PDF, biểu đồ) cũng cài riêng. Cài lại sau mỗi lần cập nhật hook, rồi mở chat mới. Claude Code:
 
 ```powershell
 python scripts/rule_hooks.py install
+```
+
+Codex (cài xong phải duyệt bốn hook trong `/hooks`, nếu không Codex bỏ qua chúng):
+
+```powershell
+python -I -B scripts/codex_hooks.py install
 ```
 
 `graphify` chỉ cần cho dự án lớn; thiếu thì hook chỉ nhắc, không chặn:
@@ -36,7 +42,7 @@ uv tool install graphifyy
 | Cài đặt, đồng bộ upstream | [agent-install.md](./_shared/agent-install.md) |
 | Kiểm tra, đồng bộ, hoàn tác | [agent-doctor.md](./_shared/agent-doctor.md) |
 | Chọn skill theo việc | [routing-matrix.md](./_shared/routing-matrix.md) |
-| Hook bắt agent theo rule code và thiết kế (Claude Code) | [rule-hooks.md](./_shared/rule-hooks.md) |
+| Hook bắt agent theo rule code và thiết kế | [Claude Code](./_shared/rule-hooks.md), [Codex](./_shared/codex-hooks.md) |
 | Skill chưa cài | [skills.json](./personal-config/skills.json) |
 | MCP server | [mcp-servers](./mcp-servers/CONTEXT.md) |
 

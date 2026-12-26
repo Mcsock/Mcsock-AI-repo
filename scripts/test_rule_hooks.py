@@ -312,6 +312,27 @@ class HookTests(unittest.TestCase):
                               ('f.ts', '// @ts-expect-error\nlet a = "http://x"\n')):
             self.assertIsNone(self.pre('Write', file_path=str(self.project / name), content=content), name)
 
+    def test_script_targets_follow_variables(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        self.addCleanup(sys.path.remove, str(SCRIPT.parent))
+        import rule_hooks
+        for command, expected in (
+                ("$f = 'a.md'\n[IO.File]::WriteAllText($f, 'see x.py')", False),
+                ("$f = Join-Path $PWD 'a.md'\n[IO.File]::WriteAllText($f, 'see x.py')", False),
+                ("p = 'a.md'\nopen(p, 'w').write('see x.py')", False),
+                ("const p = 'a.md';\nfs.writeFileSync(p, 'see x.py')", False),
+                ("$f = 'x.py'\n[IO.File]::WriteAllText($f, 'a')", True),
+                ("p = 'x.py'\nopen(p, 'w').write('a')", True),
+                ("p = 'a.md'\np = 'x.py'\nopen(p, 'w').write('a')", True),
+                ("p = 'a.md'\np = pick('x.py')\nopen(p, 'w').write('a')", True),
+                ("p = 'x'\np += '.py'\nopen(p, 'w').write('x.py')", True),
+                ("p = 'a.md'\nopen(p, 'w').write('a')\nopen(q, 'w').write('x.py')", True),
+                ("$t='scripts/x.py'; $f=\"$t\"; [IO.File]::WriteAllText($f,'x')", True),
+                ("$f=\"$PWD/a.md\"; [IO.File]::WriteAllText($f,'see x.py')", False),
+                ("$file='note.md'; $File='x.py'; [IO.File]::WriteAllText($file,'x')", True),
+                ("open(sys.argv[1], 'w').write('x.py')", True)):
+            self.assertEqual(expected, bool(rule_hooks.script_targets(command)), command)
+
     def test_start_points_to_checkpoint(self):
         (self.project / 'PROGRESS.md').write_text('x', encoding='utf-8')
         first = self.hook('start', source='startup')['hookSpecificOutput']['additionalContext']

@@ -63,7 +63,7 @@ python scripts/rule_hooks.py report
 - Test runs are found by command name (`pytest`, `npm test`, `go test`, `python test_x.py`). Code edited by a subagent is not checked at Stop.
 - Files in the temp folder are exempt from the skill and comment rules.
 - Token budgets and "fewest skills" cannot be checked by a hook.
-- Claude Code only. Codex and Antigravity still rely on their rule files.
+- This installer targets Claude Code. [Codex hooks](codex-hooks.md) use a separate installer and share this script's checks; research is recorded in another way there. Antigravity relies on its rules.
 
 ## Check
 

@@ -1,0 +1,351 @@
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import codex_hooks as hooks
+
+
+class CodexTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.home = self.root / 'profile'
+        self.cwd = self.root / 'project'
+        self.cwd.mkdir()
+        (self.cwd / 'README.md').touch()
+        self.enterContext(patch.object(hooks, 'HOME', self.home))
+        self.enterContext(patch.multiple(hooks.rules, STATE=self.home / 'state', SKILLS=self.home / 'skills', REPO=self.root / 'repo'))
+        self.enterContext(patch.object(hooks.rules, 'scratch', return_value=False))
+        self.large = self.enterContext(patch.object(hooks.rules, 'large', return_value=None))
+        self.enterContext(patch.object(hooks.rules, 'graphify_cli', return_value=True))
+        for name in ('skills/karpathy-guidelines', 'plugins/cache/ponytail/ponytail/5.4/skills/ponytail'):
+            folder = self.home / name
+            folder.mkdir(parents=True)
+            (folder / 'SKILL.md').touch()
+        self.edit = '*** Begin Patch\n*** Add File: src/a.py\n+x = 1\n*** End Patch'
+
+    def call(self, event, command='', tool='Bash', response=None, **kw):
+        data = dict(cwd=str(self.cwd), session_id='case', hook_event_name=event, tool_name=tool,
+                    tool_input={'command': command}, tool_response=response if response is not None else {'exit_code': 0})
+        return hooks.Session({**data, **kw}).handle()
+
+    def deny(self, command, tool='apply_patch', **kw):
+        result = self.call('PreToolUse', command, tool, **kw)['hookSpecificOutput']
+        self.assertEqual(result['permissionDecision'], 'deny')
+        return result['permissionDecisionReason']
+
+    def post(self, *args, **kw):
+        self.call('PostToolUse', *args, **kw)
+
+    def ready(self):
+        self.post(r'Get-Content "$HOME\.codex\skills\karpathy-guidelines\SKILL.md", "$HOME/.codex/plugins/cache/ponytail/ponytail/5.4/skills/ponytail/SKILL.md"')
+        self.post('gh search code "x"', response='openai/codex: x')
+
+    def skills(self):
+        self.post('cat x/karpathy-guidelines/SKILL.md x/ponytail/SKILL.md')
+
+    def transcript(self, *searches, meta=True, **extra):
+        rows = [{'type': 'session_meta', 'payload': {'id': 'case'}}] if meta else []
+        for turn, item in searches:
+            rows.append({'type': 'event_msg', 'payload': {'type': 'item_completed', 'turn_id': turn, 'item': item}})
+        rows += extra.get('rows', [])
+        path = self.root / 'rollout.jsonl'
+        path.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
+        return str(path)
+
+    def test_start_note_and_reload(self):
+        (self.cwd / 'PROGRESS.md').touch()
+        note = self.call('SessionStart', source='fork')['hookSpecificOutput']['additionalContext']
+        self.assertIn('PROGRESS.md', note)
+        self.assertIn('research', note.lower())
+        self.assertIn('ponytail', self.deny(self.edit))
+        self.ready()
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch'))
+        self.call('SessionStart', source='compact')
+        self.assertIn('karpathy', self.deny(self.edit))
+        self.assertIn('ponytail', self.deny(self.edit))
+
+    def test_failed_reads_and_isolation(self):
+        self.post('cat a/ponytail/SKILL.md', response='Process exited with code 1\n')
+        self.post('echo a/ponytail/SKILL.md')
+        self.assertIn('ponytail', self.deny(self.edit))
+        self.ready()
+        self.assertIn('ponytail', self.deny(self.edit, session_id='different'))
+
+    def test_upstream_move_delete_and_multiple_files(self):
+        self.ready()
+        for line in ('*** Delete File: ../repo/tools/foo/doc.md','*** Move to: ../repo/design/foo/bar.txt',
+                     '*** Add File: ../repo/skills/foo/note.md'):
+            command = '*** Begin Patch\n*** Update File: a.py\n' + line + '\n*** End Patch'
+            self.assertIn('upstream', self.deny(command))
+        self.assertIn('upstream', self.deny('Set-Content ../repo/tools/vendor/a.py x', 'Bash'))
+        self.assertIn('upstream', self.deny("Set-Content -LiteralPath '../repo/TOOLS/foo a/doc.md' x", 'Bash'))
+        self.assertIsNone(self.call('PreToolUse', 'Get-Content ../repo/tools/foo/doc.md', 'Bash'))
+
+    def test_partial_python_patch(self):
+        self.ready()
+        change = '*** Begin Patch\n*** Update File: a.py\n@@\n+def f():  # explanation\n*** End Patch'
+        self.assertIn('comment', self.deny(change))
+
+    def test_command_results(self):
+        for response in ('Exit code: 1\n', {'metadata': {'exit_code': 2}}, {'session_id': 17},
+                         [{'text': 'Process exited with code 1'}], {'output': 'Exit code: 3'}, {'isError': True}):
+            self.assertFalse(hooks.success(response))
+        for response in ('Exit code: 0\n', {'metadata': {'exit_code': 0}}, '{"exit_code": 0}'):
+            self.assertTrue(hooks.success(response))
+
+    def test_post_edit_resets_verification(self):
+        self.post('pytest')
+        self.post('git diff')
+        self.post(self.edit, 'apply_patch', {'success': False})
+        self.assertIsNone(self.call('Stop'))
+        self.post(self.edit, 'apply_patch')
+        self.assertIn('tests', self.call('Stop')['reason'])
+
+    def test_comment_retry(self):
+        self.ready()
+        for code in ('# extra', '"""doc"""', 'x = 1  # extra'):
+            command = self.edit.replace('x = 1', code)
+            self.assertIn('comment', self.deny(command))
+            self.assertIsNone(self.call('PreToolUse', command, 'apply_patch'))
+        clean = self.edit.replace('x = 1', 'print("# ok")')
+        self.assertIsNone(self.call('PreToolUse', clean, 'apply_patch'))
+
+    def test_large_project_and_graphify_missing(self):
+        self.ready()
+        self.large.return_value = 'graphify query'
+        self.assertIn('graphify', self.deny('Set-Content src/a.py value', 'Bash'))
+        with patch.object(hooks.rules, 'graphify_cli', return_value=False):
+            self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch'))
+        self.post('graphify.cmd query "find callers"')
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch'))
+
+    def test_tasks(self):
+        self.ready()
+        (self.cwd / '.specify').mkdir()
+        feature = self.cwd / 'specs/001-a'
+        feature.mkdir(parents=True)
+        (feature / 'spec.md').touch()
+        (feature / 'tasks.md').write_text('- [ ] Run')
+        self.assertIn('spec.md', self.deny(self.edit))
+        self.post('cat specs/001-a/spec.md')
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch'))
+        self.post(self.edit, 'apply_patch')
+        self.assertIn('tasks.md', self.call('Stop')['reason'])
+
+    def test_failed_test_is_not_credit_and_no_stop_loop(self):
+        self.post(self.edit, 'apply_patch')
+        self.post('pytest', response={'exit_code': 1})
+        self.post('git diff')
+        why = self.call('Stop')['reason']
+        self.assertIn('tests', why)
+        self.assertNotIn('diff', why)
+        self.assertIsNone(self.call('Stop'))
+        self.post(self.edit, 'apply_patch')
+        self.assertIsNone(self.call('Stop', stop_hook_active=True))
+        self.post('python -I scripts/test_x.py')
+        self.post('git diff --stat')
+        self.assertIsNone(self.call('Stop'))
+
+    def test_failure_without_exit_code(self):
+        for output in ('===== 1 failed, 3 passed in 0.12s =====', 'Ran 2 tests in 0.1s\n\nFAILED (failures=1)', '--- FAIL: TestA (0.00s)\nFAIL',
+                       'test result: FAILED. 1 passed; 1 failed;', 'Tests:       2 failed, 5 total', 'pytest: command not found',
+                       'not ok 1 - bad\n# fail 1', '\u2139 pass 2\n\u2139 fail 1', 'no tests ran in 0.01s',
+                       "npm error Missing script: test", 'Traceback (most recent call last):\n  File "a.py"\nValueError: x'):
+            self.post(self.edit, 'apply_patch')
+            self.post('pytest; git diff', response=output)
+            reason = self.call('Stop')['reason']
+            self.assertIn('tests', reason, output)
+            self.assertNotIn('diff', reason, output)
+        for output in ('5 passed, 1 xfailed in 0.10s', 'Ran 46 tests in 9.1s\n\nOK', 'test result: ok. 3 passed; 0 failed;', '',
+                       'Ran 3 tests in 0.1s\n\nOK (expected failures=1)', '# pass 3\n# fail 0'):
+            self.post(self.edit, 'apply_patch')
+            self.post('pytest; git diff', response=output)
+            self.assertIsNone(self.call('Stop'), output)
+
+    def test_missing_skill_file_is_not_a_read(self):
+        self.post('gh search code "x"', response='openai/codex: x')
+        for output in ("Get-Content: Cannot find path 'C:\\x\\ponytail\\SKILL.md' because it does not exist.",
+                       'cat: x/ponytail/SKILL.md: No such file or directory'):
+            self.post('cat x/ponytail/SKILL.md x/karpathy-guidelines/SKILL.md', response=output)
+            reason = self.deny(self.edit)
+            self.assertIn('ponytail', reason)
+            self.assertNotIn('karpathy', reason)
+        self.post('cat x/ponytail/SKILL.md x/karpathy-guidelines/SKILL.md missing.txt',
+                  response='name: ponytail\nAn error: 1 failed test\ncat: missing.txt: No such file or directory')
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch'))
+
+    def test_markdown_through_a_variable_is_not_code(self):
+        write = "$file = Join-Path (Get-Location) '{}'\n$content = @'\nsee scripts/x.py\n'@\n[System.IO.File]::WriteAllText($file, $content)"
+        self.assertIsNone(self.call('PreToolUse', write.format('_shared/a.md')))
+        self.assertIn('ponytail', self.deny(write.format('src/a.py'), 'Bash'))
+
+    def test_research_is_required_when_the_transcript_shows_none(self):
+        self.skills()
+        log = self.transcript()
+        for _ in range(2):
+            self.assertIn('research', self.deny(self.edit, turn_id='t1', transcript_path=log))
+        self.assertIsNone(self.call('PreToolUse', self.edit.replace('a.py', 'a.md'), 'apply_patch', turn_id='t1', transcript_path=log))
+
+    def test_research_sources(self):
+        log = self.transcript()
+        library = 'Get-Content C:/Python314/Lib/site-packages/requests/api.py'
+        outside, local = {'url': 'https://docs.python.org/3/'}, {'url': 'http://localhost:3000'}
+        cases = [('Bash', {'command': command}, 'text', True) for command in
+                 ('gh search code "x"', 'curl -s https://docs.python.org/3/', 'Invoke-WebRequest https://docs.python.org/3/', library,
+                  'Get-Content node_modules/pkg/index.js', 'rg -n retry .venv/Lib/site-packages/requests',
+                  'Get-Content node_modules/pkg/*.js')]
+        cases += [(tool, given, {'content': [{'type': 'text', 'text': 'x'}]}, True) for tool, given in (
+            ('mcp__codex_apps__search_service_web_run', {'search_query': [{'q': 'x'}]}), ('mcp__context7__query_docs', {}),
+            ('mcp__context7__query-docs', {}), ('mcp__codex_apps__github_search_repositories', {}),
+            ('mcp__codex_apps__github_search', {}), ('mcp__codex_apps__github_search_prs', {}),
+            ('mcp__chrome_devtools__navigate_page', outside), ('mcp__chrome_devtools__new_page', outside))]
+        page = {'command': 'curl -si https://docs.python.org/3/'}
+        cases += [('Bash', page, text, True) for text in (
+            'HTTP/2 200\n\nA name that is not recognized raises an error.', 'If you see "command not found", check PATH.',
+            'npm could not resolve the dependency tree', 'It says the remote server returned an error when offline.')]
+        cases += [('Bash', page, text, False) for text in (
+            'HTTP/2 404\n\nmissing', 'HTTP/1.1 503 Service Unavailable', 'bash: line 1: curl: command not found',
+            "curl : The term 'curl' is not recognized as the name of a cmdlet", "'curl' is not recognized as an internal or external command,",
+            'Invoke-WebRequest: Response status code does not indicate success: 404 (Not Found).')]
+        cases += [('mcp__context7__query_docs', {}, {'isError': True}, False), ('mcp__chrome_devtools__navigate_page', local, {}, False),
+                  ('mcp__context7__resolve_library_id', {}, {}, False), ('Bash', {'command': 'echo gh search'}, 'text', False),
+                  ('Bash', {'command': "rg -g '!**/node_modules/**' TODO src"}, 'src/a.py: TODO', False),
+                  ('Bash', {'command': 'rg --files node_modules/pkg'}, 'node_modules/pkg/index.js', False),
+                  ('Bash', {'command': 'Invoke-WebRequest https://example.org/x'},
+                   'Invoke-WebRequest : The remote server returned an error: (404) Not Found.', False),
+                  ('Bash', {'command': 'curl -s https://example.org/x'}, {'output': 'curl: (22) The requested URL returned error: 404'}, False),
+                  ('Bash', {'command': 'curl -s https://docs.python.org/3/'}, 'curl: (6) Could not resolve host: docs.python.org', False),
+                  ('Bash', {'command': 'gh search code "x"'}, 'error connecting to api.github.com', False),
+                  ('Bash', {'command': library}, "Cannot find path 'C:/Python314/Lib/site-packages/requests/api.py' because it does not exist.", False)]
+        for number, (tool, given, response, counts) in enumerate(cases):
+            with self.subTest(tool=tool, given=given, response=response):
+                about = {'session_id': f's{number}', 'turn_id': 't1', 'transcript_path': log}
+                self.post('cat x/karpathy-guidelines/SKILL.md x/ponytail/SKILL.md', **about)
+                if counts:
+                    self.assertRegex(tool, hooks.WATCH_POST)
+                self.call('PostToolUse', tool=tool, response=response, **{**about, 'tool_input': given})
+                result = self.call('PreToolUse', self.edit, 'apply_patch', **about)
+                self.assertEqual(counts, result is None)
+
+    def test_hosted_search_in_the_transcript_counts(self):
+        self.skills()
+        found = {'type': 'Extension', 'kind': 'web.search', 'action': {'type': 'search', 'query': 'x'}, 'results': [{'title': 'x'}]}
+        empty = {**found, 'results': []}
+        self.assertIn('research', self.deny(self.edit, turn_id='t1', transcript_path=self.transcript(('t1', empty))))
+        log = self.transcript(('t1', found))
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch', turn_id='t1', transcript_path=log))
+        self.assertIn('new request', self.deny(self.edit, turn_id='t2', transcript_path=log))
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch', turn_id='t2', transcript_path=log))
+        log = self.transcript(('t1', found), ('t3', found))
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch', turn_id='t3', transcript_path=log))
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch', turn_id='t4', transcript_path=log, agent_id='a'))
+
+    def test_quoted_search_record_is_not_research(self):
+        self.skills()
+        quoted = json.dumps({'type': 'item_completed', 'item': {'type': 'Extension', 'kind': 'web.search', 'results': [1]}})
+        log = self.transcript(rows=[{'type': 'response_item', 'payload': {'type': 'message', 'content': [{'text': quoted}]}}])
+        for _ in range(2):
+            self.assertIn('research', self.deny(self.edit, turn_id='t1', transcript_path=log))
+
+    def test_unknown_transcript_refuses_once(self):
+        odd = {'type': 'event_msg', 'payload': {'type': 'web_search_finished_v9'}}
+        flat = {'type': 'event_msg', 'payload': {'type': 'item_completed', 'kind': 'web.search', 'results': [1]}}
+        old = {'type': 'WebSearch', 'query': 'x', 'action': {'type': 'search'}}
+        logs = (lambda: None, lambda: str(self.root / 'gone.jsonl'), lambda: {'filepath': 'x'}, lambda: str(self.root),
+                lambda: self.transcript(meta=False), lambda: self.transcript(rows=[odd]), lambda: self.transcript(rows=[flat]), lambda: self.transcript(('t1', old)),
+                lambda: self.transcript(('t1', {'type': 'Extension', 'kind': 'web.search'})),
+                lambda: self.transcript(('t1', {'type': 'Other', 'kind': 'web.search', 'results': [1]})))
+        for number, make in enumerate(logs):
+            log = make()
+            about = {'session_id': f'u{number}', 'turn_id': 't1', 'transcript_path': log}
+            self.post('cat x/karpathy-guidelines/SKILL.md x/ponytail/SKILL.md', **about)
+            self.assertIn('research', self.deny(self.edit, **about))
+            self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch', **about))
+
+    def test_unreadable_transcript_refuses_once(self):
+        self.skills()
+        log = self.transcript()
+        with patch('builtins.open', side_effect=PermissionError):
+            self.assertEqual('unknown', hooks.hosted_search(log, 't1'))
+
+    def test_later_turn_never_blocks_for_good(self):
+        self.skills()
+        self.assertIn('research', self.deny(self.edit, turn_id='t1'))
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch', turn_id='t1'))
+        self.post(self.edit, 'apply_patch', turn_id='t1')
+        self.call('Stop')
+        log = self.transcript()
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch', turn_id='s1', transcript_path=log, agent_id='a'))
+        self.assertIn('new request', self.deny(self.edit, turn_id='t2', transcript_path=log))
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch', turn_id='t2', transcript_path=log))
+
+    def test_icm(self):
+        create = self.edit.replace('src/a.py', 'CONTEXT.md')
+        self.assertIn('icm-architect', self.deny(create))
+        self.post('cat skills/icm-architect/SKILL.md')
+        self.assertIsNone(self.call('PreToolUse', create, 'apply_patch'))
+
+    def test_design(self):
+        self.ready()
+        (self.cwd / 'DESIGN.md').touch()
+        css = self.edit.replace('src/a.py', 'main.css')
+        self.assertIn('ui-ux-pro-max', self.deny(css))
+        self.post('cat pack-design/ui-ux-pro-max/SKILL.md')
+        self.assertIn('DESIGN.md', self.deny(css))
+        self.post('Get-Content DESIGN.md')
+        self.assertIsNone(self.call('PreToolUse', css, 'apply_patch'))
+        self.post(css, 'apply_patch')
+        self.assertIn('view_image', self.call('Stop')['reason'])
+
+    def test_design_mcp(self):
+        name = 'mcp__figma__use_figma'
+        self.assertRegex(name, hooks.WATCH)
+        self.assertIn('craft-floor', self.deny('', name))
+        self.post('cat design/impeccable/.agents/skills/impeccable/reference/craft-floor.md')
+        self.assertIsNone(self.call('PreToolUse', tool=name))
+        self.post(tool=name)
+        self.post(tool='view_image')
+        self.assertIsNone(self.call('Stop'))
+
+    def test_install_preserves_existing_and_runs(self):
+        file = self.home / 'hooks.json'
+        original = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'echo existing'}]}]}, 'description': 'other'}
+        file.write_text(json.dumps(original))
+        hooks.configure(True)
+        once = file.read_bytes()
+        hooks.configure(True)
+        self.assertEqual(once, file.read_bytes())
+        config = json.loads(once)['hooks']
+        self.assertEqual(set(config), set(hooks.EVENTS))
+        self.assertEqual(2, len(config['Stop']))
+        self.assertTrue(re.fullmatch(config['PreToolUse'][0]['matcher'], 'apply_patch'))
+        command = config['SessionStart'][0]['hooks'][0]['command']
+        payload = dict(hook_event_name='SessionStart', session_id='test', cwd=str(self.cwd), source='startup')
+        result = subprocess.run(command if os.name == 'nt' else shlex.split(command),
+                                input=json.dumps(payload), text=True, cwd=self.cwd, timeout=15, capture_output=True,
+                                env=dict(os.environ, CODEX_HOME=str(self.home)))
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn('karpathy', json.loads(result.stdout)['hookSpecificOutput']['additionalContext'])
+        hooks.configure(False)
+        self.assertEqual(original, json.loads(file.read_bytes()))
+
+    def test_invalid_settings(self):
+        path = self.home / 'hooks.json'
+        path.write_text('{')
+        with self.assertRaises(ValueError):
+            hooks.configure(True)
+        self.assertEqual('{', path.read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()

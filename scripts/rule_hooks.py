@@ -45,6 +45,9 @@ SCRIPT_WRITE = re.compile(r'''\.write_(?:text|bytes)\(|\bopen\([^)\n]*,\s*['"][w
 LITERAL_WRITE = re.compile(r'''(?:\bopen\(\s*(?=['"][^'"\n]*['"]\s*,\s*['"][wa])|\bPath\((?=[^)\n]*\)\.write_)'''
                            r'''|WriteAllText\(\s*|writeFileSync\(\s*)['"]([^'"\n]+)['"]''')
 PATH_NAME = re.compile(r'''\b(\w+)\s*=\s*(?:pathlib\.)?Path\(\s*['"]([^'"\n]+)['"]\s*\)''')
+VARIABLE_WRITE = re.compile(r'''\bopen\(\s*(\w+)\s*,\s*['"][wa]|(?:WriteAllText|writeFileSync)\(\s*\$?(\w+)\s*,''')
+VARIABLE_VALUE = re.compile(r'''\b(\w+)\s*(?:\+=|=(?!=)[ \t]*(?:Join-Path\s+(?:\([^)\n]*\)|\S+)\s+)?'''
+                            r'''(?:(['"])([^'"\n]+)\2[ \t]*(?=$|[;\r\n)]))?)''', re.M)
 NAMED_CODE = re.compile(TARGET, re.I)
 
 KEEP_HASH = re.compile(r'#(?:!|\s*(?:type:|noqa|pragma|pylint:|mypy:|ruff:|fmt:|isort:|nosec|-\*-|requires\b|shellcheck|region|endregion'
@@ -340,7 +343,15 @@ def script_targets(command):
     literal = LITERAL_WRITE.findall(command)
     for name, path in PATH_NAME.findall(command):
         literal += [path] * len(re.findall(rf'\b{name}\.write_(?:text|bytes)\(', command))
-    if len(literal) >= total:
+    resolved, values = len(literal), {}
+    for name, _, value in VARIABLE_VALUE.findall(command):
+        values.setdefault(name.lower(), []).append(value if '$' not in value or re.search(r'\.\w+$', value) else '')
+    for names in VARIABLE_WRITE.findall(command):
+        found = values.get((names[0] or names[1]).lower(), [])
+        if found and all(found):
+            literal += found
+            resolved += 1
+    if resolved >= total:
         return [path for path in literal if language(Path(path)) in CODE]
     return NAMED_CODE.findall(command)
 
