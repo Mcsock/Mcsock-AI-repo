@@ -32,6 +32,47 @@ class DoctorTests(unittest.TestCase):
         self.batch = {self.dst: (self.key, self.old, self.new),
                       '.codex/skills/test/ref.md': ('example', None, b'data')}
 
+    def test_rollback_removes_created_folders(self):
+        doctor.deploy(self.home, self.state, self.batch)
+        doctor.restore(self.home, doctor.latest(self.state), self.batch)
+        self.assertFalse((self.home / '.codex/skills').exists())
+        self.assertTrue((self.home / '.codex').is_dir())
+
+    def test_rollback_keeps_folders_with_user_files(self):
+        doctor.deploy(self.home, self.state, self.batch)
+        extra = self.home / '.codex/skills/test/mine.md'
+        extra.write_bytes(b'mine')
+        doctor.restore(self.home, doctor.latest(self.state), self.batch)
+        self.assertEqual(extra.read_bytes(), b'mine')
+
+    def test_moved_repo_updates_unedited_rules(self):
+        source = (doctor.ROOT / self.key).read_bytes()
+        installed = source.replace(doctor.REPO_TOKEN, b'D:/old/repo')
+        with patch.object(doctor, 'history', return_value={self.key: {doctor.blob(source)}}):
+            self.file.write_bytes(installed)
+            self.assertEqual(doctor.plan(self.home, [(self.key, [self.dst])])[1], [])
+            self.file.write_bytes(installed + b'local edit')
+            self.assertEqual(doctor.plan(self.home, [(self.key, [self.dst])])[1], [self.dst])
+
+    def test_antigravity_rule_has_uninstalled_skill_fallback(self):
+        rule = (doctor.ROOT / 'personal-config/antigravity/rules/icm-workspace-routing.md').read_text(encoding='utf-8')
+        self.assertIn('`<MCSOCK_REPO>/<path>/SKILL.md`', rule)
+
+    def test_mcp_template_expands_repo_token(self):
+        repo = self.home / 'moved repo'
+        (repo / 'scripts').mkdir(parents=True)
+        script = repo / 'scripts/sync-personal-config.ps1'
+        shutil.copy(doctor.ROOT / 'scripts/sync-personal-config.ps1', script)
+        template = repo / 'personal-config/antigravity/mcp_config.template.json'
+        template.parent.mkdir(parents=True)
+        template.write_text('{"mcpServers":{"x":{"command":"<MCSOCK_REPO>\\\\tools"}}}', encoding='utf-8')
+        home = self.home / 'user'
+        home.mkdir()
+        subprocess.run([SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-Mode', 'Apply',
+                        '-HomeDir', str(home), '-IncludeTemplates'], capture_output=True, check=True, timeout=40)
+        config = doctor.json.loads((home / '.gemini/config/mcp_config.json').read_text(encoding='utf-8'))
+        self.assertEqual(config['mcpServers']['x']['command'], str(repo / 'tools'))
+
     def test_protect_local_edit(self):
         changes, conflicts = doctor.plan(self.home, [(self.key, [self.dst])])
         self.assertEqual(conflicts, [self.dst])

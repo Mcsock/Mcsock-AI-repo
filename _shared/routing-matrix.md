@@ -29,7 +29,7 @@ Reference budgets per step range from 500–1,500 tokens for a question to 2,000
 
 ## Extra picks by project
 
-Add only what the active step needs.
+Add only what the active step needs. A single-track task loads only its Design or Backend side. Quick fixes skip `spec-kit` and `icm-architect`. Keep standard framework layouts.
 
 | Project | Add |
 |---|---|

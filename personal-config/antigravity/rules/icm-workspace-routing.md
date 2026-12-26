@@ -25,11 +25,11 @@ One row per step. Use the fewest skills (usually 1–3) and load only needed ref
 | Research | research, first-party sources, relevant community evidence | Separate verified facts from hypotheses |
 | Desktop automation | agent-desktop-windows or chrome-devtools for browser tasks | Observe current state and confirm the result |
 
-Reference budgets per step: question 500–1,500 tokens, small edit 2,000–4,000, complex work up to 8,000.
+Reference budgets per step: question 500–1,500 tokens, small edit 2,000–4,000, complex work up to 8,000. These are targets; split broad investigations by phase.
 
 ### Skills & CLIs
-- Disabled pack skills: read `~/.gemini/config/plugins/<pack>/skills/<skill>/SKILL.md` on demand. Names and packs: `<MCSOCK_REPO>/personal-config/skills.json`. Design assets: `<MCSOCK_REPO>/design/`.
+- Disabled pack skills: read `~/.gemini/config/plugins/<pack>/skills/<skill>/SKILL.md` on demand. Names and packs: `<MCSOCK_REPO>/personal-config/skills.json`. If that file is not installed, read `<MCSOCK_REPO>/<path>/SKILL.md` with the path listed there. Packs: design (UI, brand, media), game-re (modding, reverse engineering), replica (clone apps), web-desktop-tools (browser audits, desktop, CLIs), dev-extra (TDD, research, planning, review). Design assets: `<MCSOCK_REPO>/design/`.
 - Prefer `~/.local/bin` CLIs when present (`rea`, `adb`, `apktool`, `rizin`, `objdump`, `graphify`, `um`, `specify`, `skillspector`, `agent-reach`, `cli-hub`; also `agent-desktop`, `ctx7`, `wrangler`, `firebase`, `gcloud`, `android`). If a disabled plugin MCP is required, emit `` `[<Name>](customization://<dir>)` ``.
 
 ## 6. Verification & Checkpoints
-- Check the result against the request. Keep a short `PROGRESS.md` checkpoint (reuse the file) after major steps, before compaction or at handoff: verified results, open uncertainties, next actions. No credentials. Avoid unrelated tools while measuring performance.
+- Check the result against the request. Keep a short `PROGRESS.md` checkpoint (reuse the file) after major steps, before compaction or at handoff: verified results, open uncertainties (kept apart from plans), next actions. No credentials. Avoid unrelated tools while measuring performance.

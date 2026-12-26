@@ -384,7 +384,7 @@ else {
     if ($IncludeTemplates) {
         if (Test-Path -LiteralPath $repoAgyMcpFile) {
             $rawJson = [System.IO.File]::ReadAllText($repoAgyMcpFile, $utf8NoBom)
-            $expandedJson = $rawJson.Replace('<USERPROFILE>', $homeDir.Replace('\', '\\'))
+            $expandedJson = $rawJson.Replace('<MCSOCK_REPO>', $repoRoot.Replace('\', '\\')).Replace('<USERPROFILE>', $homeDir.Replace('\', '\\'))
             $targetMcp = if (Test-Path -LiteralPath $geminiMcpFile) { "$geminiMcpFile.from-repo" } else { $geminiMcpFile }
             Write-Utf8File -Path $targetMcp -Content $expandedJson
         }

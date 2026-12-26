@@ -18,7 +18,10 @@ Run from the repo root. Needs Windows PowerShell 5.1+, Git and Python 3.12+.
 - Backups: `~/.local/state/mcsock-agent/<id>/`. Keep the checkout that made them. After an interrupted sync, roll back first.
 - Claude gets four REA 7.1.0 documents from the installed package when version and hashes match; a mismatch blocks.
 - `-Probe` success covers only the probed operation, not devices, logins or running MCP servers. `-Online` contacts third-party services. Nothing is upgraded.
-- `-HomeDir <folder>` targets a disposable profile.
+- Each `-Rollback` consumes one backup and removes the folders that sync created if they are still empty.
+- `-Check` finding a CLI file does not prove it runs; use `-Probe`. `-Benchmark` tests deployment mechanics, not model quality.
+- `sync-personal-config.ps1 -Mode Apply` bypasses these protections and replaces rule files.
+- `-HomeDir <folder>` targets a disposable profile. Try deployment changes there first.
 
 ## Reddit search
 `-Sync` installs the [adapter](../personal-config/opencli/clis/reddit/search.js) when `~/.opencli` exists; it overrides OpenCLI's search command. Offline test: `node scripts/test_reddit_search.mjs`. After updates run `agent-reach check reddit`.

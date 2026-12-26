@@ -24,6 +24,7 @@ ORDER = 'ICM when applicable -> Global Rules -> Task Router -> Verification'
 CLI = 'uv.exe uvx.exe uvw.exe auto-ontology-mcp.exe rea.cmd adb.cmd apktool.cmd rizin.cmd objdump.cmd graphify.cmd um.exe specify.exe skillspector.exe agent-reach.exe cli-hub.exe'.split()
 STATE = '.local/state/mcsock-agent'
 REPO_TOKEN = b'<MCSOCK_REPO>'
+INSTALLED_LABEL = re.compile(rb'`([^`\r\n]+)/personal-config/skills\.json`')
 CLAUDE_PACK_SKILLS = {'ui-ux-pro-max', 'tdd', 'research', 'game-recon'}
 SKIP = {'.git', '.venv', 'node_modules', '__pycache__'}
 
@@ -111,6 +112,13 @@ def repo_label(home):
 
 def render(key, data, home):
     return data.replace(REPO_TOKEN, repo_label(home)) if key in RULES else data
+
+
+def untokenized(key, data, home):
+    labels = {repo_label(home)}
+    if key in RULES:
+        labels.update(INSTALLED_LABEL.findall(data))
+    return {data, *(data.replace(label, REPO_TOKEN) for label in labels)}
 
 
 def installable(home, pack, name, folder):
@@ -211,7 +219,7 @@ def plan(home, pairs):
     packages = registry()['previousPackages']
     conflicts = []
     for dst, (key, old, new) in changes.items():
-        if old is not None and not {blob(old), blob(old.replace(repo_label(home), REPO_TOKEN))} & known[key]:
+        if old is not None and not {blob(x) for x in untokenized(key, old, home)} & known[key]:
             if digest(normalized(old)) != packages.get(key, {}).get('sha256'):
                 conflicts.append(dst)
     print(f'[INFO] Checked {checked} files, {len(changes)} differences, {len(conflicts)} protected')
@@ -239,6 +247,11 @@ def restore(home, folder, allowed, resume=False):
         if digest(data) != before:
             raise ValueError(f'Backup integrity failed: {key}')
         pending.append((key, after, data))
+    created = read(at(folder, 'dirs.json'))
+    created = json.loads(created) if created else []
+    for key in created:
+        if not any(dst.startswith(key + '/') for dst in allowed):
+            raise ValueError(f'Unmanaged rollback folder {key}')
     replace(folder / 'restoring', b'')
     for key, after, data in reversed(pending):
         path = at(home, key)
@@ -247,6 +260,10 @@ def restore(home, folder, allowed, resume=False):
         replace(path, data)
         if digest(read(path)) != digest(data):
             raise ValueError(f'Restore failed: {key}')
+    for key in sorted(created, key=lambda k: k.count('/'), reverse=True):
+        path = at(home, key)
+        if path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
     replace(folder / 'restored', b'')
     print(f'[PASS] Restored {len(pending)} files from {folder.name}')
 
@@ -258,6 +275,17 @@ def latest(state):
                 folder = at(state, path.name)
                 if (folder / 'journal.json').exists() and not (folder / 'restored').exists():
                     return folder
+
+
+def missing_folders(home, keys):
+    found = set()
+    for key in keys:
+        parts = key.split('/')[:-1]
+        for i in range(1, len(parts) + 1):
+            parent = '/'.join(parts[:i])
+            if not at(home, parent).is_dir():
+                found.add(parent)
+    return sorted(found)
 
 
 def deploy(home, state, changes):
@@ -273,6 +301,7 @@ def deploy(home, state, changes):
             if digest((folder / str(i)).read_bytes()) != digest(old):
                 raise ValueError(f'Backup failed: {dst}')
         records.append([dst, digest(old), digest(data)])
+    save_json(folder / 'dirs.json', missing_folders(home, [k for k, v in changes.items() if v[2] is not None]))
     save_json(folder / 'journal.json', records)
     print('[INFO] Backup:', folder)
     try:
