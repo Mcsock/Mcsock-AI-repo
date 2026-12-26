@@ -40,7 +40,7 @@ The sync leaves commits to you and keeps the previous folders in the temp path i
 powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -DryRun
 powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -Sync
 ```
-`-Rollback` restores the last backup. `-Check` warns when the `graphify` command is older than the repo copy.
+`-Rollback` restores the last backup. `-Check` warns when `graphify` installed with `uv` or `pip install --user` differs from the repo version. It does not look in a custom `UV_TOOL_DIR` or a system-wide pip install.
 
 ## Check
 `scripts/agent-doctor.ps1 -Check` matches the installed files.

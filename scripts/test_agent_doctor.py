@@ -200,6 +200,17 @@ class DoctorTests(unittest.TestCase):
             self.assertEqual(doctor.main(), 0)
         self.assertEqual([kept], [path for path in (self.home / '.gemini').rglob('*') if path.is_file()])
 
+    def test_graphify_version_is_checked_for_pip_and_uv(self):
+        version = doctor.tomllib.loads((doctor.ROOT / 'tools/graphify/pyproject.toml').read_text(encoding='utf-8'))['project']['version']
+        for folder in ('Python/Python314/site-packages', 'uv/tools/graphifyy/Lib/site-packages'):
+            for installed, warnings in (('0.0.1', 1), (version, 0)):
+                info = self.home / 'AppData/Roaming' / folder / f'graphifyy-{installed}.dist-info'
+                info.mkdir(parents=True)
+                with self.subTest(folder=folder, installed=installed), patch('builtins.print') as shown:
+                    doctor.check_versions(self.home)
+                    self.assertEqual(warnings, shown.call_count)
+                info.rmdir()
+
     def test_release_docs_are_pinned_and_scoped(self):
         root = self.home / '.local/share/codex-tools/rea/node_modules/rea-agents'
         key = 'skills/reverse-engineer-anything/SKILL.md'

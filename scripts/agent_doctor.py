@@ -386,10 +386,11 @@ def check_versions(home):
             if installed != expected:
                 print('[WARN]', label, 'installed', installed, 'repo', expected, 'verify CLI flags')
     version = tomllib.loads((ROOT / 'tools/graphify/pyproject.toml').read_text(encoding='utf-8'))['project']['version']
-    for info in (home / 'AppData/Roaming/Python').glob('Python*/site-packages/graphifyy-*.dist-info'):
-        installed = info.name.removeprefix('graphifyy-').removesuffix('.dist-info')
-        if version != installed:
-            print('[WARN] graphify package', installed, 'repo', version, 'verify CLI flags')
+    for folder in ('Python/Python*/site-packages', 'uv/tools/graphifyy/Lib/site-packages'):
+        for info in (home / 'AppData/Roaming').glob(folder + '/graphifyy-*.dist-info'):
+            installed = info.name.removeprefix('graphifyy-').removesuffix('.dist-info')
+            if version != installed:
+                print('[WARN] graphify package', installed, 'repo', version, 'verify CLI flags')
 
 
 def main():
