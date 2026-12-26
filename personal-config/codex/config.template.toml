@@ -1,6 +1,6 @@
-model = "gpt-6.1-sol"
+model = "gpt-6.3-astra"
 model_auto_compact_token_limit = 400000
-model_reasoning_effort = "high"
+model_reasoning_effort = "medium"
 service_tier = "priority"
 web_search = "live"
 sandbox_mode = "workspace-write"

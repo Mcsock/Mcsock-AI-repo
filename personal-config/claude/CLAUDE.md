@@ -30,6 +30,10 @@ Reference budgets per step: question 500–1,500 tokens, small edit 2,000–4,00
 - Read `~/.claude/skills/<skill>/SKILL.md` only when the task needs it. Not installed: find its path in `<MCSOCK_REPO>/personal-config/skills.json`. Design assets: `<MCSOCK_REPO>/design/`.
 - Prefer `~/.local/bin` CLIs when present (`rea`, `adb`, `apktool`, `rizin`, `objdump`, `graphify`, `um`, `specify`, `skillspector`, `agent-reach`, `cli-hub`) before heavy optional MCPs.
 
+### Delegating from Claude Code to Codex
+- Light work (small edits, lookups, quick checks): `--model gpt-6.2-sol --effort high`. Normal work: no model flags (default Astra 6.3 medium). Heavier work, such as both agents coding on one task: consider `--model gpt-6.3-astra --effort high`. These count as my explicit model choice; a model I name in a request wins.
+- Fast mode stays on (`service_tier` in `~/.codex/config.toml`). It has no surcharge through 2026-12-31, then costs 2x: from 2027-01-01, ask me once whether to keep it.
+
 ## 4. No Comments in Code
 - Write no comments or docstrings in source code. Keep only directives the runtime or compiler requires (shebang, requested pragma).
 

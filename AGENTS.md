@@ -12,6 +12,7 @@
 | Design, UI, motion, media | [design-guide.md](_shared/design-guide.md) |
 | Backend, data, QA, automation, RE | [backend-guide.md](_shared/backend-guide.md) |
 | Rule hooks | [Claude Code](_shared/rule-hooks.md) or [Codex](_shared/codex-hooks.md) |
+| Codex from Claude Code | [codex-collab.md](_shared/codex-collab.md) |
 | MCP servers | [mcp-servers](mcp-servers/CONTEXT.md) |
 | Install, upstream sync | [agent-install.md](_shared/agent-install.md) |
 
