@@ -33,6 +33,8 @@ Reference budgets per step: question 500–1,500 tokens, small edit 2,000–4,00
 ### Delegating from Claude Code to Codex
 - Light work (small edits, lookups, quick checks): `--model gpt-6.2-sol --effort high`. Normal work: no model flags (default Astra 6.3 medium). Heavier work, such as both agents coding on one task: consider `--model gpt-6.3-astra --effort high`. These count as my explicit model choice; a model I name in a request wins.
 - Fast mode stays on (`service_tier` in `~/.codex/config.toml`). It has no surcharge through 2026-12-31, then costs 2x: from 2027-01-01, ask me once whether to keep it.
+- You lead; Codex reviews or takes delegated work in the same folder through OpenAI's plugin. Use `/codex:rescue` when stuck or for a second pass. `/codex:review` is mine to start: suggest it before a commit. Check each Codex finding before fixing it, never let both agents edit the same file at once, and leave the review gate off.
+- Setup, commands and limits: `<MCSOCK_REPO>/_shared/codex-collab.md`. If `codex` or the plugin is missing, say so and point there.
 
 ## 4. No Comments in Code
 - Write no comments or docstrings in source code. Keep only directives the runtime or compiler requires (shebang, requested pragma).
