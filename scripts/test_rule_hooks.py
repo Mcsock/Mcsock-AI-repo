@@ -240,7 +240,9 @@ class HookTests(unittest.TestCase):
         self.load_skill()
         path = self.project / 'a.py'
         given = {'file_path': str(path), 'content': 'x = 1  # one\n'}
-        self.assertIn('# one', self.pre('Write', **given))
+        reason = self.pre('Write', **given)
+        self.assertIn('# one', reason)
+        self.assertIn('user asked', reason)
         self.assertIsNone(self.pre('Write', **given))
         self.assertIsNotNone(self.pre('Write', file_path=str(path), content='def f():\n    """Doc."""\n'))
         self.assertIsNotNone(self.pre('Write', file_path=str(self.project / 'a.ts'), content='// note\nlet a = 1\n'))

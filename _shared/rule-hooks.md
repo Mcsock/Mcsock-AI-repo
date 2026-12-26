@@ -15,7 +15,7 @@ One script, [rule_hooks.py](../scripts/rule_hooks.py). It adds about 50 tokens a
 | PreToolUse | Spec Kit already in use (`.specify/` and a feature folder) | Also asks to read the active feature's `spec.md`, `plan.md` or `tasks.md`. Projects without it are never asked |
 | PreToolUse | ICM first | Writing a new `CONTEXT.md` is refused until `icm-architect` is loaded |
 | PreToolUse | Never edit upstream | Edits inside `skills/*/`, `design/*/`, `mcp-servers/*/`, `tools/*/` of this repo are refused |
-| PreToolUse | No comments in code | Edit or Write that adds a comment or docstring is refused once. The same call sent again passes |
+| PreToolUse | No comments in code | Edit or Write that adds a comment or docstring is refused once. The same call sent again passes, for comments the user asked for or the runtime needs |
 | SessionStart | Code steps | One line names the two skills and the research step, so files are not written twice |
 | SessionStart | Checkpoints | After compaction or resume, one line points to `PROGRESS.md` if it exists |
 | SessionStart | Large project, Spec Kit | One line each, only when they apply |

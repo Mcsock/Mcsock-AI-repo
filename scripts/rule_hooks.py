@@ -285,7 +285,8 @@ def refusal(data):
             set_mark(seen)
             shown = '; '.join(line[:80] for line in found[:3])
             return (f'Rule: no comments or docstrings in code. This call adds {len(found)}: {shown}. Remove them. '
-                    'If the runtime needs them or they are not comments, resend the same call unchanged.')
+                    'If the user asked for them in this task, the runtime needs them, or they are not comments, '
+                    'resend the same call unchanged and it will pass.')
     return None
 
 
