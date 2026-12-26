@@ -383,6 +383,76 @@ class HookTests(unittest.TestCase):
         result = self.run_script('report')
         self.assertEqual(3, result.stdout.count('1/2'), result.stdout)
 
+    def test_design_edit_needs_a_guide(self):
+        self.load_skill()
+        style = {'file_path': str(self.project / 'app.css'), 'content': 'a { color: red }'}
+        self.assertIn('ui-ux-pro-max', self.pre('Write', **style))
+        for number, item in enumerate((row('Skill', skill='ui-ux-pro-max'),
+                                       row('Read', file_path='C:\\r\\design\\hallmark\\skills\\hallmark\\SKILL.md'))):
+            self.write_log(*READY, item)
+            self.assertIsNone(self.pre('Write', extra={'session_id': f'd{number}'}, **style))
+
+    def test_design_only_when_the_look_changes(self):
+        self.load_skill()
+        gui = str(self.project / 'gui.py')
+        Path(gui).write_text('import customtkinter as ctk\n', encoding='utf-8')
+        logic = {'file_path': gui, 'old_string': 'x = 1\nb = Button(fg_color="red")', 'new_string': 'x = 2\nb = Button(fg_color="red")'}
+        self.assertIsNone(self.pre('Edit', **logic))
+        self.assertIsNone(self.pre('Write', file_path=str(self.project / 'view.tsx'), content='export const a: number = 1'))
+        self.assertIn('ui-ux-pro-max', self.pre('Edit', **{**logic, 'new_string': 'x = 1\nb = Button(fg_color="blue")'}))
+        self.assertIn('ui-ux-pro-max', self.pre('Write', extra={'session_id': 'tsx'}, file_path=str(self.project / 'view.tsx'),
+                                                content='export const A = () => <Card title="x" />'))
+        self.assertIn('ui-ux-pro-max', self.pre('Write', extra={'session_id': 'json'},
+                                                file_path=str(self.project / 'assets/tracker-theme.json'), content='{}'))
+
+    def test_design_words_in_other_scripts_are_ignored(self):
+        self.load_skill()
+        (self.project / 'tool.py').write_text('import re\n', encoding='utf-8')
+        code = "from pathlib import Path\nPath('tool.py').write_text('fg_color=1')\nname = 'app.css'"
+        self.assertIsNone(self.pre('Bash', command=f"python - <<'E'\n{code}\nE"))
+        self.assertIsNone(self.pre('Write', file_path=str(self.project / 'tool.py'), content='x = "font=1"'))
+        (self.project / 'gui.py').write_text('from tkinter import ttk\n', encoding='utf-8')
+        self.assertIn('ui-ux-pro-max', self.pre('Bash', command=f"python - <<'E'\n{code.replace('tool', 'gui')}\nE"))
+
+    def test_design_doc_of_the_project_is_read(self):
+        doc = self.project / 'design-system/shop/MASTER.md'
+        doc.parent.mkdir(parents=True)
+        doc.write_text('x', encoding='utf-8')
+        (self.project / 'README.md').write_text('x', encoding='utf-8')
+        style = {'file_path': str(self.project / 'src/app.css'), 'content': 'a { color: red }'}
+        self.write_log(*READY, row('Skill', skill='ui-ux-pro-max'))
+        self.assertIn('design-system/shop/MASTER.md', self.pre('Write', **style))
+        self.assertIn('MASTER.md', self.hook('start', source='startup')['hookSpecificOutput']['additionalContext'])
+        self.write_log(*READY, row('Skill', skill='ui-ux-pro-max'), row('Read', file_path=str(doc)))
+        self.assertIsNone(self.pre('Write', **style))
+
+    def test_canva_edit(self):
+        tool = 'mcp__0f__edit-design-v2'
+        words = 'ops.push(find_and_replace_text({locator_id:"a"})); ops.push(replace_text({locator_id:"b"}));'
+        self.assertIsNone(self.pre(tool, code=words))
+        self.assertIsNone(self.pre(tool, finalize='commit'))
+        reason = self.pre(tool, code=words + 'ops.push(move({locator_id:"a",top:1}));')
+        self.assertIn('craft-floor.md', reason)
+        self.assertNotIn('karpathy', reason)
+        self.assertNotIn('ui-ux-pro-max', reason)
+        self.assertNotIn('Design', self.hook('start', source='startup')['hookSpecificOutput']['additionalContext'])
+        (self.project / 'PROGRESS.md').write_text('https://www.canva.com/design/x/edit', encoding='utf-8')
+        self.assertIn('craft-floor.md', self.hook('start', source='startup')['hookSpecificOutput']['additionalContext'])
+
+    def test_design_is_looked_at_before_stop(self):
+        tool, move = 'mcp__0f__edit-design-v2', 'ops.push(move({locator_id:"a"}));'
+        guide = row('Read', file_path='C:/r/design/impeccable/reference/craft-floor.md')
+        self.write_log(guide)
+        self.assertIsNone(self.pre(tool, code=move))
+        self.write_log(guide, row(tool, code=move))
+        self.assertIn('looked', self.hook('stop')['reason'])
+        self.assertIsNone(self.hook('stop'))
+        shown = lines([guide, row(tool, code=move), row(tool, code=move), row('Read', file_path='a.png')]).splitlines()
+        last = json.loads(shown[-1])
+        last['message']['content'][0]['content'] = [{'type': 'image', 'source': {}}]
+        self.log.write_text('\n'.join([*shown[:-1], json.dumps(last)]), encoding='utf-8')
+        self.assertIsNone(self.hook('stop'))
+
 
 if __name__ == '__main__':
     unittest.main()

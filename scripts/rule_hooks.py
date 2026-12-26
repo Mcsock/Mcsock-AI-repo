@@ -18,6 +18,7 @@ STATE = Path.home() / '.local/state/mcsock-agent/hooks'
 SETTINGS = Path.home() / '.claude/settings.json'
 SHELVES = ('skills', 'design', 'mcp-servers', 'tools')
 CODE_SKILLS = ('karpathy-guidelines', 'ponytail')
+DESIGN_SKILLS = ('ui-ux-pro-max', 'impeccable', 'hallmark', 'design', 'design-system', 'ui-styling', 'banner-design', 'slides')
 LARGE = 50
 LARGE_LINES = 5_000
 SLASH = {'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cpp', 'hpp', 'cs', 'swift', 'php'}
@@ -43,6 +44,17 @@ SEARCH = re.compile(CALL + r'''(?:gh\s+search|gh\s+api\s+\S*(?:search|repos)|yt-
 GRAPH = re.compile(CALL + r'graphify(?:\.exe)?\s+(?!update|extract|install|hook|-)\w')
 OUTSIDE = re.compile(r'https?://(?!localhost|127\.|\[::1\])')
 LIBRARY = re.compile(r'[\\/](?:site-packages|node_modules|c?python[\w.-]*[\\/]lib|lib[\\/]python[\d.]+)[\\/]', re.I)
+DESIGN_TOOL = re.compile(r'__edit-design[\w-]*$')
+DESIGN_CALL = re.compile(r'\b([a-z]+(?:_[a-z]+)*)\(\s*\{')
+DESIGN_TEXT = re.compile(r'replace_text$|note|title')
+DESIGN_GUIDE = re.compile(r'/(?:impeccable|hallmark|ui-ux-pro-max)/[^"\s]*\.md')
+CRAFT = 'design/impeccable/.agents/skills/impeccable/reference/craft-floor.md'
+THEME = re.compile(r'(?:theme|tokens)[\w.-]*\.json$', re.I)
+STYLE = re.compile(r'\b(?:fg|bg|text|hover|border|button)_color\s*=|\.(?:grid|pack|place|geometry|setStyleSheet)\('
+                   r'|\b(?:className|class|style|corner_radius|font|pad[xy]|sticky|background|foreground)\s*='
+                   r'|\bstyle\.(?:configure|map)\(')
+GUI = re.compile(r'^\s*(?:import|from)\s+(?:customtkinter|tkinter|PyQt\d|PySide\d|kivy|wx|flet|nicegui|streamlit|dearpygui)\b', re.M)
+MARKUP = re.compile(r'<[A-Za-z][\w.]*[\s/>]')
 INLINE_SCRIPT = re.compile(r'(?ms)^# /// \w+$.*?^# ///$')
 
 
@@ -71,7 +83,7 @@ def finished_calls(log):
             if isinstance(content, str):
                 typed = re.match(r'\s*<command-name>/?([\w:.-]+)', content)
                 if typed and row.get('type') == 'user':
-                    yield 'Skill', {'skill': typed[1]}, row.get('cwd')
+                    yield 'Skill', {'skill': typed[1]}, row.get('cwd'), False
             for block in content if isinstance(content, list) else []:
                 kind = block.get('type') if isinstance(block, dict) else None
                 if kind == 'tool_use':
@@ -81,7 +93,8 @@ def finished_calls(log):
                     call = waiting.pop(block['tool_use_id'])
                     watch.remove(block['tool_use_id'].encode())
                     if not block.get('is_error'):
-                        yield call
+                        parts = block.get('content') if isinstance(block.get('content'), list) else []
+                        yield *call, any(isinstance(part, dict) and part.get('type') == 'image' for part in parts)
 
 
 def does(name, given, need):
@@ -95,6 +108,10 @@ def does(name, given, need):
                     or re.search('browser|chrome', name, re.I) and OUTSIDE.search(text))
     if need == 'graphify':
         return skill == need or bool(GRAPH.search(command))
+    if need == 'design':
+        return skill in DESIGN_SKILLS or name in ('Read', 'Bash', 'PowerShell') and bool(DESIGN_GUIDE.search(text))
+    if need.startswith('design:'):
+        return name in ('Read', 'Bash', 'PowerShell') and need[7:] in text
     if need.startswith('spec:'):
         return skill.startswith('speckit') or bool(re.search(re.escape(need[5:]) + r'/(spec|plan|tasks)\.md', text))
     return skill == need or name == 'Read' and f'/{need}/SKILL.md' in text
@@ -110,8 +127,8 @@ def missing(data, needs):
     for source in dict.fromkeys((log, main)):
         if not left or not source.is_file():
             break
-        shared = [need for need in left if source == log or need not in CODE_SKILLS]
-        for name, given, _ in finished_calls(source):
+        shared = [need for need in left if source == log or need not in CODE_SKILLS and not need.startswith('design')]
+        for name, given, *_ in finished_calls(source):
             for need in [need for need in shared if does(name, given, need)]:
                 set_mark(seen[need])
                 shared.remove(need)
@@ -241,6 +258,63 @@ def is_code(path):
     return path.suffix[1:].lower() in CODE and not any(path.is_relative_to(folder) for folder in scratch)
 
 
+def changed_lines(tool, given):
+    if tool != 'Edit':
+        return given.get('content') or given.get('command') or ''
+    old, new = (Counter(str(given.get(key, '')).splitlines()) for key in ('old_string', 'new_string'))
+    return '\n'.join([*(old - new), *(new - old)])
+
+
+def visual(tool, given, cwd):
+    if DESIGN_TOOL.search(str(tool)):
+        return any(not DESIGN_TEXT.search(name) for name in DESIGN_CALL.findall(given.get('code') or ''))
+    direct, named = writes(tool, given, cwd)
+    for path in direct + [path for path in named if path.is_file()]:
+        ext = path.suffix[1:].lower()
+        if path.name.startswith('test_') or not is_code(path) and not THEME.search(path.name):
+            continue
+        if ext == 'py':
+            before = path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
+            if not GUI.search(before) and not (tool == 'Write' and GUI.search(given.get('content', ''))):
+                continue
+        if ext in ('css', 'scss', 'html', 'json') or STYLE.search(changed_lines(tool, given)):
+            return True
+        if ext in ('jsx', 'tsx', 'vue', 'svelte') and MARKUP.search(changed_lines(tool, given)):
+            return True
+    return False
+
+
+def design_doc(path):
+    root = project_root(path) or path
+    found = [root / 'DESIGN.md', *sorted(root.glob('design-system/**/MASTER.md'))]
+    return next((file.relative_to(root).as_posix() for file in found if file.is_file()), None)
+
+
+def design_needs(path, slides):
+    needs = {'design': f'read {(REPO / CRAFT).as_posix()}' if slides else 'load the ui-ux-pro-max skill'}
+    doc = design_doc(path)
+    if doc:
+        needs[f'design:{doc}'] = f'read {doc}, the design rules of this project, and keep to them'
+    return needs
+
+
+def unseen_design(data):
+    session, log = data.get('session_id'), Path(data.get('transcript_path') or '')
+    if not mark(session, 'design edited').exists() or not log.is_file():
+        return []
+    edits, seen = 0, True
+    for name, given, cwd, image in finished_calls(log):
+        if visual(name, given, cwd):
+            edits, seen = edits + 1, False
+        seen = seen or image
+    told = mark(session, f'unseen|{edits}')
+    if seen or told.exists():
+        return []
+    set_mark(told)
+    return ['The design changed, but you have not looked at the result since. Render it and view an image of each changed '
+            'page or state (screenshot, thumbnail, export), fix what is wrong, or tell the user it was not checked by eye.']
+
+
 def upstream(path):
     if not path.is_relative_to(REPO):
         return False
@@ -290,28 +364,34 @@ def refusal(data):
         if installed('icm-architect') and missing(data, ['icm-architect']):
             return 'A new CONTEXT.md is ICM structure work. Load the icm-architect skill first, then retry.'
     code = [path for path in paths + named if is_code(path)]
-    if not code:
+    look = visual(tool, given, data.get('cwd'))
+    if not code and not look:
         return None
-    session, feature = data.get('session_id'), spec(code[0])
-    needs = {skill: f'load the {skill} skill' for skill in CODE_SKILLS if installed(skill)}
-    needs['research'] = ('research a reference for this task on GitHub, Stack Overflow, YouTube or official docs '
-                         '(WebSearch, Context7, gh search, agent-reach); if the task must stay offline, read the installed library source instead')
-    graph = large(code[0], session)
-    if graph:
-        needs['graphify'] = graph
+    session, feature, needs = data.get('session_id'), spec(code[0]) if code else None, {}
+    if code:
+        needs = {skill: f'load the {skill} skill' for skill in CODE_SKILLS if installed(skill)}
+        needs['research'] = ('research a reference for this task on GitHub, Stack Overflow, YouTube or official docs '
+                             '(WebSearch, Context7, gh search, agent-reach); if the task must stay offline, read the installed library source instead')
+        graph = large(code[0], session)
+        if graph:
+            needs['graphify'] = graph
     if feature:
         needs[f'spec:{feature.name}'] = spec_note(feature)
+    if look:
+        needs |= design_needs((paths + named + [Path(data.get('cwd') or '.').resolve()])[0], not paths + named)
     left = missing(data, list(needs))
     if left:
         told = mark(session, f'told|{data.get("agent_id")}|{left}')
         if told.exists():
             return f'Refused, same steps still missing: {", ".join(left)}. Do them before sending any more edits.'
         set_mark(told)
-        return ("The user's standing rules require these steps before any code edit, so they are part of this task. Still missing:\n" + '\n'.join(f'- {needs[need]}' for need in left)
+        return ("The user's standing rules require these steps before this edit, so they are part of this task. Still missing:\n" + '\n'.join(f'- {needs[need]}' for need in left)
                 + '\nThen pick the Task Router row and retry this call. No code comments: put known shortcuts in the reply.')
     if feature:
         set_mark(mark(session, f'edited|{feature}'))
-    if tool in ('Edit', 'Write'):
+    if look:
+        set_mark(mark(session, 'design edited'))
+    if code and tool in ('Edit', 'Write'):
         found = new_comments(tool, given, code[0])
         seen = mark(data.get('session_id'), json.dumps(given, sort_keys=True))
         if found and not seen.exists():
@@ -330,6 +410,11 @@ def pre(data):
                                        'permissionDecisionReason': reason}}
 
 
+def canva(folder):
+    return any('canva.com/design' in file.read_text(encoding='utf-8', errors='replace')
+               for name in ('PROGRESS.md', 'README.md', 'CLAUDE.md') if (file := folder / name).is_file())
+
+
 def start(data):
     if STATE.is_dir():
         for old in STATE.iterdir():
@@ -345,6 +430,11 @@ def start(data):
     graph, feature = large(cwd, data.get('session_id')), spec(cwd)
     notes += [graph] if graph else []
     notes += [spec_note(feature)] if feature else []
+    if design_doc(cwd):
+        notes.append('Before the first code edit that changes how the UI looks: ' + '; '.join(design_needs(cwd, False).values()))
+    if canva(cwd):
+        notes.append('Canva work here is not code, so the steps above do not apply to it. Before the first Canva edit that '
+                     'changes the look: ' + '; '.join(design_needs(cwd, True).values()) + '. Text-only edits need nothing.')
     return {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': '\n'.join(notes)}}
 
 
@@ -364,7 +454,7 @@ def stale_tasks(data):
 def stop(data):
     if data.get('stop_hook_active'):
         return None
-    problems = stale_tasks(data) + repo_problems(data)
+    problems = stale_tasks(data) + unseen_design(data) + repo_problems(data)
     if problems:
         return {'decision': 'block', 'reason': '\n'.join(problems)}
 
@@ -407,7 +497,7 @@ def configure(add):
             del hooks[event]
     if add:
         script, python = Path(__file__).resolve().as_posix(), Path(sys.executable).as_posix()
-        for event, mode, matcher, seconds in (('PreToolUse', 'pre', 'Edit|Write|Bash|PowerShell', 20),
+        for event, mode, matcher, seconds in (('PreToolUse', 'pre', '^(Edit|Write|Bash|PowerShell|mcp__.*__edit-design.*)$', 20),
                                               ('SessionStart', 'start', 'startup|clear|compact|resume', 20),
                                               ('Stop', 'stop', None, 60)):
             command = f'[ ! -f "{script}" ] || "{python}" "{script}" {mode}'
@@ -426,21 +516,26 @@ def configure(add):
 
 
 def report():
-    good, total = Counter(), 0
-    needs = (*CODE_SKILLS, 'research')
+    good, total, designs, guided = Counter(), 0, 0, 0
+    needs = (*CODE_SKILLS, 'research', 'design')
     for log in sorted((SETTINGS.parent / 'projects').glob('*/*.jsonl')):
-        done, first, edits = set(), None, 0
-        for name, given, cwd in finished_calls(log):
+        done, first, edits, designed = set(), None, 0, False
+        for name, given, cwd, _ in finished_calls(log):
             done |= {need for need in needs if need not in done and does(name, given, need)}
             if any(is_code(path) for path in sum(writes(name, given, cwd), [])):
                 edits += 1
                 first = set(done) if first is None else first
+            if not designed and visual(name, given, cwd):
+                designed = True
+                designs += 1
+                guided += 'design' in done
         if edits:
             total += 1
             good.update(first)
             print(f'{log.parent.name[-30:]}/{log.stem[:8]}: {edits} code edits, before the first: {", ".join(sorted(first)) or "nothing"}')
-    for need in needs:
+    for need in needs[:-1]:
         print(f'{need} before the first code edit: {good[need]}/{total} sessions')
+    print(f'design guide before the first design edit: {guided}/{designs} sessions')
 
 
 def main(mode):
