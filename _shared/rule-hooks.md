@@ -1,0 +1,51 @@
+---
+title: Rule hooks
+type: reference
+description: Claude Code hooks that enforce the few rules a machine can check.
+---
+
+# Rule hooks
+
+One script, [rule_hooks.py](../scripts/rule_hooks.py). It adds about 50 tokens at session start, and more only when a call is refused, a check fails, or a line below applies. Why hooks: [rule-adherence.md](rule-adherence.md).
+
+| Event | Rule | What happens |
+|---|---|---|
+| PreToolUse | Every code task: `karpathy-guidelines`, `ponytail`, research | A code edit is refused until both skills are loaded and a source was searched in the session (web search or fetch, Context7, `gh search`, `yt-dlp`, Agent Reach tools, an outside page in the browser) |
+| PreToolUse | Large project (300 or more tracked code files): `graphify` | Also asks for one `graphify query`. Smaller projects are never asked |
+| PreToolUse | Spec Kit already in use (`.specify/` and a feature folder) | Also asks to read the active feature's `spec.md`, `plan.md` or `tasks.md`. Projects without it are never asked |
+| PreToolUse | ICM first | Writing a new `CONTEXT.md` is refused until `icm-architect` is loaded |
+| PreToolUse | Never edit upstream | Edits inside `skills/*/`, `design/*/`, `mcp-servers/*/`, `tools/*/` of this repo are refused |
+| PreToolUse | No comments in code | Edit or Write that adds a comment or docstring is refused once. The same call sent again passes |
+| SessionStart | Code steps | One line names the two skills and the research step, so files are not written twice |
+| SessionStart | Checkpoints | After compaction or resume, one line points to `PROGRESS.md` if it exists |
+| SessionStart | Large project, Spec Kit | One line each, only when they apply |
+| Stop | Spec Kit tasks | If code changed after the last `tasks.md` update and tasks are open, reminds once |
+| Stop | Verify after edits | In this repo, runs `check-icm.ps1` when `.md` or `.json` files changed, and reports changed upstream files. Each state is reported once per session |
+
+## Use
+
+```powershell
+python scripts/rule_hooks.py install
+python scripts/rule_hooks.py uninstall
+python scripts/rule_hooks.py report
+```
+
+- `install` merges into `~/.claude/settings.json`, keeps other settings and hooks, and saves a `.bak` copy beside it. It applies to every project.
+- `report` reads local session logs and counts sessions that loaded each skill and searched a source before the first code edit.
+- Run `install` again after moving this repo or Python. If the script is missing, the hooks do nothing.
+
+## Limits
+
+- A hook proves that a skill was loaded or a search was made, not that the skill was followed or the source was good.
+- Only calls that succeeded count: a denied or failed search is not research.
+- Each need is checked once per session, not per task. Everything missing is listed in one refusal.
+- `graphify update .` writes a `graphify-out/` folder in the project.
+- Shell edits are found by pattern (`>`, `tee`, `sed -i`, `Set-Content`, `open(..., 'w')`). A script file that edits other files is not seen; for upstream folders the Stop check catches the result.
+- Comments are checked in Edit and Write only.
+- Files in the temp folder are exempt from the skill and comment rules.
+- Token budgets and "fewest skills" cannot be checked by a hook.
+- Claude Code only. Codex and Antigravity still rely on their rule files.
+
+## Check
+
+`python scripts/test_rule_hooks.py`

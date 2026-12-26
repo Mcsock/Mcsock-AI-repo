@@ -20,7 +20,8 @@ description: Global rules, sanitized config templates and sync.
 | [antigravity/mcp_config.template.json](antigravity/mcp_config.template.json) | `~/.gemini/config/mcp_config.json` |
 | [antigravity/plugins-and-settings.template.json](antigravity/plugins-and-settings.template.json) | `~/.gemini/config/config.json` |
 | [opencli/clis/reddit/search.js](opencli/clis/reddit/search.js) | `~/.opencli/clis/reddit/search.js` |
-| [skills.json](skills.json) | Skill registry: 14 core, 5 packs |
+| [rule hooks](../_shared/rule-hooks.md) | `~/.claude/settings.json`, only with `rule_hooks.py install` |
+| [skills.json](skills.json) | Skill registry: 15 core, 5 packs |
 | [tooling-inventory.md](tooling-inventory.md) | Reference only |
 
 Install and update with [Agent Doctor](../_shared/agent-doctor.md). Export local rules with `scripts/sync-personal-config.ps1 -Mode Export`.

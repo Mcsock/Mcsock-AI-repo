@@ -154,7 +154,7 @@ class DoctorTests(unittest.TestCase):
     def test_registry_and_installed_copy_filter(self):
         catalog = list(doctor.catalog())
         self.assertEqual(len({p for p, n, s in catalog if p != 'core'}), 5)
-        self.assertEqual(len([n for p, n, s in catalog if p == 'core']), 14)
+        self.assertEqual(len([n for p, n, s in catalog if p == 'core']), 15)
         (self.home / '.codex/skills/graphify').mkdir(parents=True)
         pairs = dict(doctor.sources(self.home))
         self.assertEqual(pairs['tools/graphify/skills/graphify/SKILL.md'], ['.codex/skills/graphify/SKILL.md'])
