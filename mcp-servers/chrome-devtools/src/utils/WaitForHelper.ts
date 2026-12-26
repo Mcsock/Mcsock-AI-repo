@@ -17,6 +17,19 @@ import {normalizePageTarget} from './target.js';
 
 export type DialogAction = 'accept' | 'dismiss' | string;
 
+export interface WaitForEventsOptions {
+  timeout?: number;
+  waitForStableDom?: boolean;
+  handleDialog?:
+    DialogAction | Partial<Record<Protocol.Page.DialogType, DialogAction>>;
+  /** Called when a dialog is handled even if the action later throws. */
+  onDialogHandled?: () => void;
+}
+
+export interface WaitForHelperOptions extends WaitForEventsOptions {
+  expectNavigationIn?: number;
+}
+
 export class WaitForHelper {
   #abortController = new AbortController();
   #page: CdpPage;
@@ -125,13 +138,7 @@ export class WaitForHelper {
 
   async waitForEventsAfterAction(
     action: (signal: AbortSignal) => Promise<unknown>,
-    options?: {
-      timeout?: number;
-      waitForStableDom?: boolean;
-      expectNavigationIn?: number;
-      handleDialog?:
-        DialogAction | Partial<Record<Protocol.Page.DialogType, DialogAction>>;
-    },
+    options?: WaitForHelperOptions,
   ): Promise<WaitForEventsResult> {
     if (this.#abortController.signal.aborted) {
       throw new Error("Can't re-use a WaitForHelper");
@@ -158,6 +165,7 @@ export class WaitForHelper {
         } else {
           void dialog.accept(actionToTake);
         }
+        options?.onDialogHandled?.();
       } else {
         this.#abortController.abort(
           new Error('Action interrupted by a dialog'),

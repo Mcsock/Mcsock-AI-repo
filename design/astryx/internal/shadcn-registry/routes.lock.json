@@ -755,6 +755,11 @@
       "aliases": []
     },
     {
+      "name": "component-lab-ruby-annotation",
+      "path": "components/lab/ruby-annotation",
+      "aliases": []
+    },
+    {
       "name": "component-lab-sankey-chart",
       "path": "components/lab/sankey-chart",
       "aliases": []
@@ -4278,9 +4283,11 @@
       "aliases": []
     },
     {
-      "name": "example-use-table-rows-virtualization-fixed-height-rows",
-      "path": "examples/use-table-rows-virtualization/fixed-height-rows",
-      "aliases": []
+      "name": "example-use-table-rows-virtualization-windowed-rows",
+      "path": "examples/use-table-rows-virtualization/windowed-rows",
+      "aliases": [
+        "examples/use-table-rows-virtualization/fixed-height-rows"
+      ]
     },
     {
       "name": "example-use-table-selection-state-table-selection-in-the-leading-mark",
@@ -5605,6 +5612,11 @@
     {
       "name": "showcase-rich-text-editor-default",
       "path": "showcases/rich-text-editor/default",
+      "aliases": []
+    },
+    {
+      "name": "showcase-ruby-annotation-pinyin-and-furigana",
+      "path": "showcases/ruby-annotation/pinyin-and-furigana",
       "aliases": []
     },
     {

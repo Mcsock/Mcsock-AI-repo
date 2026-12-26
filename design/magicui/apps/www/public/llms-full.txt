@@ -1880,9 +1880,18 @@ export function AnimatedGridPattern({
   )
 
   useEffect(() => {
-    if (dimensions.width && dimensions.height) {
-      setSquares(generateSquares(numSquares))
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)")
+    const updateSquares = () => {
+      setSquares(
+        reducedMotion.matches || !dimensions.width || !dimensions.height
+          ? []
+          : generateSquares(numSquares)
+      )
     }
+
+    updateSquares()
+    reducedMotion.addEventListener("change", updateSquares)
+    return () => reducedMotion.removeEventListener("change", updateSquares)
   }, [dimensions.width, dimensions.height, generateSquares, numSquares])
 
   useEffect(() => {
@@ -2932,17 +2941,25 @@ Title: Animated Theme Toggler — next-themes
 --- file: components/animated-theme-toggler-next-themes-demo.tsx ---
 "use client"
 
+import { useSyncExternalStore } from "react"
 import { useTheme } from "next-themes"
 
 import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler"
 
+const emptySubscribe = () => () => {}
+
 export default function AnimatedThemeTogglerNextThemesDemo() {
   const { resolvedTheme, setTheme } = useTheme()
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false
+  )
 
   return (
     <div className="flex justify-center p-6">
       <AnimatedThemeToggler
-        theme={resolvedTheme === "dark" ? "dark" : "light"}
+        theme={mounted && resolvedTheme === "dark" ? "dark" : "light"}
         onThemeChange={setTheme}
       />
     </div>
@@ -21019,11 +21036,6 @@ export const Particles: React.FC<ParticlesProps> = ({
     initCanvasRef.current()
   }, [refresh])
 
-  const initCanvas = () => {
-    resizeCanvas()
-    drawParticles()
-  }
-
   const onMouseMove = () => {
     if (canvasRef.current) {
       const rect = canvasRef.current.getBoundingClientRect()
@@ -21038,7 +21050,7 @@ export const Particles: React.FC<ParticlesProps> = ({
     }
   }
 
-  const resizeCanvas = () => {
+  const initCanvas = () => {
     if (canvasContainerRef.current && canvasRef.current && context.current) {
       canvasSize.current.w = canvasContainerRef.current.offsetWidth
       canvasSize.current.h = canvasContainerRef.current.offsetHeight
@@ -21049,7 +21061,6 @@ export const Particles: React.FC<ParticlesProps> = ({
       canvasRef.current.style.height = `${canvasSize.current.h}px`
       context.current.scale(dpr, dpr)
 
-      // Clear existing particles and create new ones with exact quantity
       circles.current = []
       for (let i = 0; i < quantity; i++) {
         const circle = circleParams()
@@ -21109,15 +21120,6 @@ export const Particles: React.FC<ParticlesProps> = ({
         canvasSize.current.w,
         canvasSize.current.h
       )
-    }
-  }
-
-  const drawParticles = () => {
-    clearContext()
-    const particleCount = quantity
-    for (let i = 0; i < particleCount; i++) {
-      const circle = circleParams()
-      drawCircle(circle)
     }
   }
 
@@ -30285,6 +30287,61 @@ export const TweetMedia = ({ tweet }: { tweet: EnrichedTweet }) => {
   )
 }
 
+// react-tweet fetches the Community Note, but has no type for it
+interface CommunityNote {
+  destinationUrl: string
+  shorttitle: string
+  subtitle?: {
+    text: string
+    entities?: {
+      fromIndex: number
+      toIndex: number
+      ref?: { url?: { url: string } }
+    }[]
+  }
+}
+
+export const TweetCommunityNote = ({ tweet }: { tweet: EnrichedTweet }) => {
+  const note = (tweet as { birdwatch_pivot?: CommunityNote }).birdwatch_pivot
+  if (!note?.subtitle) return null
+
+  // The indices count code points, not UTF-16 units
+  const chars = Array.from(note.subtitle.text)
+  const entities = note.subtitle.entities ?? []
+
+  return (
+    <div className="overflow-hidden rounded-xl border text-[15px] tracking-normal">
+      <a
+        href={note.destinationUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="bg-muted text-foreground block px-3 py-2 text-sm font-medium hover:underline"
+      >
+        {note.shorttitle}
+      </a>
+      <p
+        dir="auto"
+        className="text-foreground p-3 leading-relaxed wrap-break-word whitespace-pre-wrap"
+      >
+        {entities.map(({ fromIndex, toIndex, ref }, idx) => (
+          <span key={fromIndex}>
+            {chars.slice(entities[idx - 1]?.toIndex ?? 0, fromIndex).join("")}
+            <a
+              href={ref?.url?.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-muted-foreground hover:text-foreground transition-colors"
+            >
+              {chars.slice(fromIndex, toIndex).join("")}
+            </a>
+          </span>
+        ))}
+        {chars.slice(entities.at(-1)?.toIndex ?? 0).join("")}
+      </p>
+    </div>
+  )
+}
+
 const withSafeEntities = <T extends { entities?: Tweet["entities"] }>(
   tweet: T
 ): T & { entities: Tweet["entities"] } => ({
@@ -30326,6 +30383,7 @@ export const MagicTweet = ({
       <TweetHeader tweet={enrichedTweet} logo={logo} />
       <TweetBody tweet={enrichedTweet} />
       <TweetMedia tweet={enrichedTweet} />
+      <TweetCommunityNote tweet={enrichedTweet} />
     </div>
   )
 }

@@ -1,6 +1,7 @@
 import json
 import pathlib
 import sys
+import threading
 import time
 from typing import List, Union, cast
 
@@ -293,7 +294,7 @@ def p_command(
 
                 if delete_input:
                     each_input.unlink()
-            elif delete_input:
+            elif delete_input and not each_output.samefile(each_input):
                 # The output was written by an earlier run or by another input
                 # with the same name (in another subfolder, or with another
                 # extension). This input was not processed, so keep it.
@@ -319,6 +320,8 @@ def p_command(
     if watch:
         should_watch = True
         observer = Observer()
+        # The observer thread and the catch-up pass below both process files.
+        process_lock = threading.Lock()
 
         # Only creations, writes and renames can produce a new image to
         # process. Every other event (deleted, opened, closed, ...) is left to
@@ -346,19 +349,29 @@ def p_command(
                 if not path.exists():
                     return
 
-                if path.name == "stop.txt":
+                if path.name == "stop.txt" and path.parent.samefile(input):
                     nonlocal should_watch
                     should_watch = False
                     path.unlink()
                     return
 
-                process(path)
+                with process_lock:
+                    process(path)
 
         event_handler = EventHandler()
-        observer.schedule(event_handler, str(input), recursive=False)
+        # Recursive like the first batch, which includes subfolders.
+        observer.schedule(event_handler, str(input), recursive=True)
         observer.start()
 
         try:
+            # Files added while the first batch was running came before the
+            # observer, so no event reports them.
+            for each_input in list(input.glob("**/*")):
+                each_output = (output / each_input.name).with_suffix(".png")
+                if not each_input.is_dir() and not each_output.exists():
+                    with process_lock:
+                        process(each_input)
+
             while should_watch:
                 time.sleep(1)
 
