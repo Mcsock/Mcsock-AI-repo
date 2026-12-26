@@ -11,18 +11,21 @@ One script, [rule_hooks.py](../scripts/rule_hooks.py). It adds about 80 tokens a
 | Event | Rule | What happens |
 |---|---|---|
 | PreToolUse | Every code task: `karpathy-guidelines`, `ponytail`, research | A code edit is refused until both skills are loaded and a source was searched in the session (web search or fetch, Context7, `gh search`, `yt-dlp`, Agent Reach tools, an outside page in the browser) |
+| PreToolUse | After compaction: both skills again | The next code edit is refused until `karpathy-guidelines` and `ponytail` are loaded again |
+| PreToolUse | New request: research again | The first code edit of each later user message is refused once if nothing was searched since that message. The same call sent again passes, for a message that only continues the same task |
 | PreToolUse | Large project (50 code files, 5,000 lines of code, or a graph already built; git not needed): `graphify` | Also asks for one `graphify query`. Smaller projects are never asked. Without the `graphify` command nothing is refused: SessionStart says it is missing |
 | PreToolUse | Spec Kit already in use (`.specify/` and a feature folder) | Also asks to read the active feature's `spec.md`, `plan.md` or `tasks.md`. Projects without it are never asked |
 | PreToolUse | UI look: `ui-ux-pro-max` | An edit that changes how a UI looks (CSS, HTML, theme JSON, styling or layout lines in other code; Python only in files that import a GUI toolkit) is refused until a design skill is loaded and the project's `DESIGN.md` or `design-system/**/MASTER.md`, if any, is read. Logic edits in the same file are not asked |
-| PreToolUse | Canva look: design guide | A Canva edit that moves, resizes, recolours or removes something is refused until impeccable's [craft floor](../design/impeccable/.agents/skills/impeccable/reference/craft-floor.md) or a design skill is read. Text and notes edits are not asked, and the code rules do not apply |
+| PreToolUse | Every other design: design guide | A Canva, Figma, Google Slides, Docs or Sheets edit that changes the look, a script that lays out slides, Word or Excel files, PDFs, images or charts (python-pptx, python-docx, openpyxl styles, reportlab, matplotlib, seaborn, plotly, PIL drawing, pptxgenjs, docx, pdfkit, jspdf; temp folder included) and an SVG file are refused until impeccable's [craft floor](../design/impeccable/.agents/skills/impeccable/reference/craft-floor.md) or a design skill is read. Text, notes and plain data edits are not asked, and these design edits bring no code rules |
 | PreToolUse | ICM first | Writing a new `CONTEXT.md` is refused until `icm-architect` is loaded |
 | PreToolUse | Never edit upstream | Edits inside `skills/*/`, `design/*/`, `mcp-servers/*/`, `tools/*/` of this repo are refused |
-| PreToolUse | No comments in code | Edit or Write that adds a comment or docstring is refused once. The same call sent again passes, for comments the user asked for or the runtime needs |
+| PreToolUse | No comments in code | An edit or a shell heredoc that adds a comment (whole line or end of line, in every language watched) or a docstring is refused once. The same call sent again passes, for comments the user asked for or the runtime needs |
 | SessionStart | Code steps | One line names the two skills and the research step, so fewer edits are refused and sent twice |
 | SessionStart | Checkpoints | After compaction or resume, one line points to `PROGRESS.md` if it exists |
 | SessionStart | Large project, Spec Kit | One line each, only when they apply |
-| SessionStart | Design | One line in a project with a design document, or with a Canva link in `PROGRESS.md`, `README.md` or `CLAUDE.md` |
+| SessionStart | Design | One line in a project with a design document, or with a Canva, Figma, Google Slides, Docs or Sheets link in `PROGRESS.md`, `README.md` or `CLAUDE.md` |
 | Stop | Spec Kit tasks | If code changed after the last `tasks.md` update and tasks are open, reminds once |
+| Stop | Tests and diff | If code changed and no test run succeeded or no `git diff` was viewed after the last edit, reminds once to do it, or to say why it does not apply |
 | Stop | Look at the design | If the look changed and no image was viewed since, reminds once to render and view it, or to say it was not checked by eye |
 | Stop | Verify after edits | In this repo, runs `check-icm.ps1` when `.md` or `.json` files changed, and reports changed upstream files. Each state is reported once per session |
 
@@ -44,15 +47,18 @@ python scripts/rule_hooks.py report
 - The full list of missing steps is sent once; the next refusals name them in one line.
 - For an offline task, reading the source of an installed library (Python `Lib`, `site-packages`, `node_modules`) counts as research.
 - Only calls that succeeded count: a denied or failed search is not research.
-- Each need is checked once per session, not per task. Everything missing is listed in one refusal.
+- Apart from the two rows above (after compaction, new request), each need is checked once per session, not per task. Everything missing is listed in one refusal.
+- The new-request check needs the `prompt_id` hook field and does not apply to subagents. Task notifications do not count as a new request.
 - A project root is the nearest folder with `.git`, else `graphify-out/`, `.specify/` or `README.md`. Without any of them the project is never counted as large.
 - `graphify update .` writes a `graphify-out/` folder in the project.
-- Shell edits are found by pattern (`>`, `tee`, `sed -i`, `Set-Content`, `open(..., 'w')`). A script file that edits other files is not seen; for upstream folders the Stop check catches the result.
-- The design rule covers any task that needs design; the hook can only see UI code and Canva edits. The rest relies on the rule files.
-- Styling is found by pattern (`className=`, `fg_color=`, `padx=`, `.grid(`). Slides or images made by a script, and other design tools such as Figma, are not seen.
+- Code includes backend config: Dockerfile, Makefile, YAML, TOML, Terraform, Prisma, Protobuf, GraphQL, notebooks. YAML and TOML do not count towards a large project.
+- Shell edits are found by pattern (`>`, `tee`, `sed -i`, `cp`, `mv`, `git apply` with a patch file, `Set-Content`, `New-Item -Value`, `open(..., 'w')`). Formatters such as `prettier --write` and a path in an unknown variable are not seen. A script file that edits other files is not seen; for upstream folders the Stop check catches the result.
+- The design rule covers any task that needs design; the hook sees only the tools and libraries listed above. Work by mouse in a desktop app (Figma, Word, PowerPoint), Claude Docs and inline widgets are not seen. The rest relies on the rule files.
+- Styling is found by pattern (`className=`, `fg_color=`, `padx=`, `.grid(`, `add_slide(`, `Inches(`). Every `use_figma`, `create-design` and image generation call counts as design, a read-only `use_figma` script too.
 - An image viewed by a subagent does not count for the main session, and design edits by a subagent are not checked at Stop.
 - Run `install` again after an update that changes which tools are watched.
-- Comments are checked in Edit and Write only.
+- Comments written by a Python script, `echo` or a PowerShell here-string are not checked.
+- Test runs are found by command name (`pytest`, `npm test`, `go test`, `python test_x.py`). Code edited by a subagent is not checked at Stop.
 - Files in the temp folder are exempt from the skill and comment rules.
 - Token budgets and "fewest skills" cannot be checked by a hook.
 - Claude Code only. Codex and Antigravity still rely on their rule files.

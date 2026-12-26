@@ -22,4 +22,4 @@ Skip design tools.
 | B6 Reverse engineering | `universal-modder` -> `rea` | Findings match observed behavior |
 
 ## Check
-Run the project's tests.
+Run the project's targeted tests and review the diff. In Claude Code, [hooks](rule-hooks.md) remind once if either is missing after the last code edit.

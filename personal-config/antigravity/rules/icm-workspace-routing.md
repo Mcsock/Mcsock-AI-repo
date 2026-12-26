@@ -32,4 +32,4 @@ Reference budgets per step: question 500–1,500 tokens, small edit 2,000–4,00
 - Prefer `~/.local/bin` CLIs when present (`rea`, `adb`, `apktool`, `rizin`, `objdump`, `graphify`, `um`, `specify`, `skillspector`, `agent-reach`, `cli-hub`; also `agent-desktop`, `ctx7`, `wrangler`, `firebase`, `gcloud`, `android`). If a disabled plugin MCP is required, emit `` `[<Name>](customization://<dir>)` ``.
 
 ## 6. Verification & Checkpoints
-- Check the result against the request. Keep a short `PROGRESS.md` checkpoint (reuse the file) after major steps, before compaction or at handoff: verified results, open uncertainties (kept apart from plans), next actions. No credentials. Avoid unrelated tools while measuring performance.
+- Check the result against the request. After the last code edit, run the targeted tests and review the diff, or say why that does not apply. Keep a short `PROGRESS.md` checkpoint (reuse the file) after major steps, before compaction or at handoff: verified results, open uncertainties (kept apart from plans), next actions. No credentials. Avoid unrelated tools while measuring performance.

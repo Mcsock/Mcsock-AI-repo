@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -455,6 +456,127 @@ class HookTests(unittest.TestCase):
         self.assertNotIn('Design', self.hook('start', source='startup')['hookSpecificOutput']['additionalContext'])
         (self.project / 'PROGRESS.md').write_text('https://www.canva.com/design/x/edit', encoding='utf-8')
         self.assertIn('craft-floor.md', self.hook('start', source='startup')['hookSpecificOutput']['additionalContext'])
+
+    def test_other_design_tools(self):
+        cell = {'repeatCell': {'cell': {'userEnteredValue': {'stringValue': 'a'}}, 'fields': 'userEnteredValue'}}
+        for tool, given in (('update_presentation', {'requests': [{'insertText': {}}, {'replaceAllText': {}}]}),
+                            ('update_spreadsheet', {'requests': [cell, {'sortRange': {}}]}),
+                            ('get_screenshot', {})):
+            self.assertIsNone(self.pre(f'mcp__0f__{tool}', **given), tool)
+        bold = {'repeatCell': {'cell': {'userEnteredFormat': {}}, 'fields': 'userEnteredFormat'}}
+        for number, (tool, given) in enumerate((('use_figma', {'code': 'x'}), ('create-design', {'brief': 'x'}),
+                                                ('update_presentation', {'requests': [{'createSlide': {}}]}),
+                                                ('update_doc', {'requests': [{'updateTextStyle': {}}]}),
+                                                ('update_spreadsheet', {'requests': [bold]}))):
+            reason = self.pre(f'mcp__0f__{tool}', extra={'session_id': f'o{number}'}, **given)
+            self.assertIn('craft-floor.md', reason, tool)
+
+    def test_documents_made_by_a_script(self):
+        self.load_skill()
+        deck = 'from pptx import Presentation\np = Presentation()\np.slides.add_slide(p.slide_layouts[0])\n'
+        read = 'import docx\nprint([p.text for p in docx.Document("a.docx").paragraphs])\n'
+        self.assertIsNone(self.pre('Bash', command=f"python - <<'E'\n{read}E"))
+        self.assertIn('craft-floor.md', self.pre('Bash', command=f"python - <<'E'\n{deck}E"))
+        for number, path in enumerate((self.project / 'deck.py', Path(tempfile.gettempdir()) / 'deck.py',
+                                       self.project / 'logo.svg')):
+            reason = self.pre('Write', extra={'session_id': f'f{number}'}, file_path=str(path), content=deck)
+            self.assertIn('craft-floor.md', reason, path)
+
+    def test_install_watches_design_tools(self):
+        self.run_script('install')
+        settings = json.loads((self.home / '.claude/settings.json').read_text(encoding='utf-8'))
+        watched = re.compile(settings['hooks']['PreToolUse'][0]['matcher'])
+        for tool in ('Edit', 'mcp__a__use_figma', 'mcp__a__edit-design-v2', 'mcp__a__update_presentation'):
+            self.assertTrue(watched.search(tool), tool)
+        for tool in ('mcp__a__get_screenshot', 'mcp__a__get-create-design-async-job', 'mcp__a__update_document_x'):
+            self.assertFalse(watched.search(tool), tool)
+
+    def test_backend_files_are_gated(self):
+        for number, name in enumerate(('Dockerfile', 'compose.yml', 'main.tf', 'schema.prisma', 'api.proto', 's.graphql',
+                                       'app.dart', 'a.scala', 'a.ex', 'run.bat', 'a.r', 'Makefile', 'pyproject.toml')):
+            reason = self.pre('Write', extra={'session_id': f'b{number}'}, file_path=str(self.project / name), content='x')
+            self.assertIn('karpathy', reason or '', name)
+        self.assertIn('karpathy', self.pre('NotebookEdit', notebook_path=str(self.project / 'n.ipynb'), new_source='x = 1'))
+
+    def test_shell_copies_and_patches_are_gated(self):
+        (self.project / 'fix.patch').write_text('--- a/api.py\n+++ b/api.py\n', encoding='utf-8')
+        for number, command in enumerate(('cp tmpl.txt api.py', 'mv b.txt api.py', 'git apply fix.patch',
+                                          "New-Item api.py -Value 'x=1'", 'Copy-Item t.txt -Destination api.py')):
+            self.assertIn('karpathy', self.pre('Bash', extra={'session_id': f'c{number}'}, command=command) or '', command)
+        for number, command in enumerate(('cp api.py backup.txt', 'git apply --check fix.patch',
+                                          'python -c "open(\'n.md\',\'w\').write(\'see api.py\')"',
+                                          'python -c "p = Path(\'n.md\'); p.write_text(\'see api.py\')"')):
+            self.assertIsNone(self.pre('Bash', extra={'session_id': f'n{number}'}, command=command), command)
+
+    def test_comments_in_every_language(self):
+        self.write_log(*READY, row('Skill', skill='ui-ux-pro-max'))
+        for name, content in (('a.ts', 'const a = 1 // c\n'), ('b.ts', 'const a = 1 /* c */\n'), ('a.go', 'x := 1 // c\n'),
+                              ('a.sql', '-- c\nselect 1;\n'), ('a.lua', 'x = 1 -- c\n'), ('a.css', '/* c */\na{}\n'),
+                              ('a.html', '<!-- c -->\n<p></p>\n'), ('a.sh', 'x=1 # c\n'), ('a.yml', 'a: 1 # c\n'),
+                              ('a.bat', 'REM c\n'), ('a.ps1', '<# c #>\n')):
+            self.assertIn('no comments', self.pre('Write', file_path=str(self.project / name), content=content) or '', name)
+        for name, content in (('s.ts', 'const u = "http://x.dev/*"\n'), ('s.sh', 'echo "# no" ${#x}\n'),
+                              ('s.sql', "select '--no';\n"), ('s.yml', "a: '# no'\n"), ('s.css', 'a{b:url(//x.dev)}\n'),
+                              ('s.ps1', '$p = "C:\\dir\\" + "#no"\n'), ('d.ts', 'x() // eslint-disable-line\n'),
+                              ('Dockerfile', '# syntax=docker/dockerfile:1\nFROM a\n')):
+            self.assertIsNone(self.pre('Write', file_path=str(self.project / name), content=content), name)
+        for command in ("cat > z.py <<'E'\n# c\nx = 1\nE", "cat <<'E' > z.sql\nselect 1; -- c\nE"):
+            self.assertIn('no comments', self.pre('Bash', command=command) or '', command)
+
+    def test_skills_are_loaded_again_after_compaction(self):
+        given = {'file_path': str(self.project / 'api.py'), 'content': 'x = 1\n'}
+        boundary = {'type': 'system', 'subtype': 'compact_boundary'}
+        self.write_log(*READY)
+        self.assertIsNone(self.pre('Write', **given))
+        self.write_log(*READY, boundary)
+        note = self.hook('start', source='compact')['hookSpecificOutput']['additionalContext']
+        self.assertIn('compacted', note)
+        reason = self.pre('Write', **given)
+        self.assertIn('load the karpathy-guidelines', reason)
+        self.assertIn('load the ponytail', reason)
+        self.assertNotIn('research', reason)
+        self.write_log(*READY, boundary, *READY[:2])
+        self.assertIsNone(self.pre('Write', **given))
+        self.hook('start', source='compact')
+        self.write_log(*READY, boundary, *READY[:2], boundary)
+        self.assertIn('load the ponytail', self.pre('Write', **given))
+
+    def test_new_request_asks_for_research_once(self):
+        given = {'file_path': str(self.project / 'api.py'), 'content': 'x = 1\n'}
+        human = {'type': 'user', 'origin': {'kind': 'human'}, 'message': {'content': 'do it'}}
+        notice = {'type': 'user', 'origin': {'kind': 'task-notification'}, 'message': {'content': 'done'}}
+
+        def edit(prompt, *rows, **extra):
+            self.write_log(*rows)
+            return self.pre('Write', extra={'prompt_id': prompt, **extra}, **given)
+
+        first = (human, *READY)
+        self.assertIsNone(edit('p1', *first))
+        self.assertIn('new request', edit('p2', *first, human))
+        self.assertIsNone(edit('p2', *first, human))
+        self.assertIsNone(edit('p3', *first, human, notice))
+        self.assertIsNone(edit('p4', *first, human, notice, human, READY[2]))
+        self.assertIn('new request', edit('p5', *first, human, notice, human, READY[2], human))
+        self.assertIsNone(self.pre('Write', extra={'prompt_id': 'p6'}, file_path=str(self.project / 'a.md'), content='x'))
+
+    def test_tests_and_diff_before_stop(self):
+        edit = row('Write', file_path=str(self.project / 'api.py'), content='x = 1\n')
+        tests, diff = row('Bash', command='python -m pytest -q'), row('Bash', command='git -C . diff --stat')
+        fake = row('Bash', command='pip install pytest; grep -rn unittest .; cat tests/test_a.py')
+        self.write_log(*READY)
+        self.assertIsNone(self.pre('Write', file_path=str(self.project / 'api.py'), content='x = 1\n'))
+        for number, (rows, wanted) in enumerate((((edit,), ('tests', 'diff')), ((edit, tests), ('diff',)),
+                                                 ((edit, diff, fake), ('tests',)),
+                                                 ((tests, diff, edit), ('tests', 'diff')))):
+            self.write_log(*READY, *rows)
+            reason = (self.hook('stop') or {}).get('reason', '')
+            for word in ('tests', 'diff'):
+                self.assertEqual(word in wanted, f'no {word}' in reason, (number, word, reason))
+            for told in (self.home / '.local/state/mcsock-agent/hooks').iterdir():
+                told.unlink()
+            self.pre('Write', file_path=str(self.project / 'api.py'), content='x = 1\n')
+        self.write_log(*READY, edit, tests, diff)
+        self.assertIsNone(self.hook('stop'))
 
     def test_design_is_looked_at_before_stop(self):
         tool, move = 'mcp__0f__edit-design-v2', 'ops.push(move({locator_id:"a"}));'

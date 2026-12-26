@@ -19,24 +19,52 @@ STATE = Path.home() / '.local/state/mcsock-agent/hooks'
 SETTINGS = Path.home() / '.claude/settings.json'
 SHELVES = ('skills', 'design', 'mcp-servers', 'tools')
 CODE_SKILLS = ('karpathy-guidelines', 'ponytail')
-DESIGN_SKILLS = ('ui-ux-pro-max', 'impeccable', 'hallmark', 'design', 'design-system', 'ui-styling', 'banner-design', 'slides')
+DESIGN_SKILLS = ('ui-ux-pro-max', 'impeccable', 'hallmark', 'design', 'design-system', 'ui-styling', 'banner-design', 'slides',
+                 'pptx', 'dataviz')
 LARGE = 50
 LARGE_LINES = 5_000
-SLASH = {'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cpp', 'hpp', 'cs', 'swift', 'php'}
-HASH = {'ps1', 'psm1', 'sh', 'bash', 'rb'}
-CODE = SLASH | HASH | {'py', 'css', 'scss', 'html', 'vue', 'svelte', 'lua', 'sql'}
+SLASH = {'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cpp', 'hpp', 'cs', 'swift', 'php',
+         'proto', 'prisma', 'dart', 'scala'}
+CONFIG = {'yml', 'yaml', 'toml'}
+BARE = {'dockerfile', 'makefile'}
+HASH = {'ps1', 'psm1', 'sh', 'bash', 'rb', 'r', 'ex', 'exs', 'tf', 'hcl', 'graphql', 'gql'} | CONFIG | BARE
+BATCH = {'bat', 'cmd'}
+CODE = SLASH | HASH | BATCH | {'py', 'ipynb', 'css', 'scss', 'html', 'vue', 'svelte', 'lua', 'sql'}
 
-EXT = '(?:' + '|'.join(sorted(CODE, key=len, reverse=True)) + r')(?![\w.])'
-TARGET = rf'''("[^"\n]*\.{EXT}"|'[^'\n]*\.{EXT}'|[^\s'"|;&<>()]+\.{EXT})'''
+EXT = '(?:' + '|'.join(sorted(CODE - BARE, key=len, reverse=True)) + r')(?![\w.])'
+BARE_NAME = r'(?:Dockerfile|Makefile)(?![\w.])'
+TARGET = (rf'''("[^"\n]*\.{EXT}"|'[^'\n]*\.{EXT}'|[^\s'"|;&<>()]+\.{EXT}'''
+          rf'''|(?:[^\s'"|;&<>()]*[\\/])?(?<![\w.-]){BARE_NAME})''')
 SHELL_WRITES = [re.compile(pattern + TARGET, re.I) for pattern in (
     r'(?<![\d&=-])>>?\s*', r'\btee\s+(?:-a\s+)?', r'\bsed\s[^|;&\n]*?-i[^|;&\n]*?\s',
-    r'\b(?:Set-Content|Add-Content|Out-File)\b[^|;\n]*?\s')]
+    r'\b(?:Set-Content|Add-Content|Out-File)\b[^|;\n]*?\s', r'\bNew-Item\b(?=[^|;\n]*-Value)[^|;\n]*?\s')]
+SHELL_WRITES.append(re.compile(r'(?:^|[;&|(\n])\s*(?:cp|mv|copy|move|Copy-Item|Move-Item)\s[^|;&\n]*?(?<=\s)' + TARGET
+                               + r'(?=\s*(?:$|[;&|\n)]))', re.I))
+PATCH = re.compile(r'(?:^|[;&|(\n])\s*(?:git\s+apply|patch)\b(?![^|;&\n]*--(?:check|stat|numstat|dry-run))([^|;&\n]*)')
 SCRIPT_WRITE = re.compile(r'''\.write_(?:text|bytes)\(|\bopen\([^)\n]*,\s*['"][wa]|WriteAllText\(|writeFileSync\(''')
+LITERAL_WRITE = re.compile(r'''(?:\bopen\(\s*(?=['"][^'"\n]*['"]\s*,\s*['"][wa])|\bPath\((?=[^)\n]*\)\.write_)'''
+                           r'''|WriteAllText\(\s*|writeFileSync\(\s*)['"]([^'"\n]+)['"]''')
+PATH_NAME = re.compile(r'''\b(\w+)\s*=\s*(?:pathlib\.)?Path\(\s*['"]([^'"\n]+)['"]\s*\)''')
 NAMED_CODE = re.compile(TARGET, re.I)
 
-KEEP_HASH = re.compile(r'#(?:!|\s*(?:type:|noqa|pragma|pylint:|mypy:|ruff:|fmt:|isort:|nosec|-\*-|requires\b|shellcheck|region|endregion))', re.I)
+KEEP_HASH = re.compile(r'#(?:!|\s*(?:type:|noqa|pragma|pylint:|mypy:|ruff:|fmt:|isort:|nosec|-\*-|requires\b|shellcheck|region|endregion'
+                       r'|syntax=|yaml-language-server))', re.I)
 KEEP_SLASH = re.compile(r'//\s*(?:@ts-|eslint|prettier|biome|go:|nolint|#|/\s*<reference)|/\*[*!]?\s*(?:eslint|@|webpack|istanbul|global)', re.I)
-HEREDOC = re.compile(r"""<<-?\s*(['"]?)(\w+)\1([^\n]*)\n.*?^\s*\2[ \t]*$""", re.S | re.M)
+QUOTED = r'''"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`'''
+PLAIN = r'''"[^"\n]*"|'[^'\n]*\''''
+SLASHES = r'(?<![:\\(])//[^\n]*|/\*.*?\*/'
+SYNTAX = {kind: re.compile(f'{quoted}|(?P<comment>{found})', re.S | re.M | re.I) for kind, quoted, found in (
+    ('slash', QUOTED, SLASHES), ('css', QUOTED, r'/\*.*?\*/'), ('scss', QUOTED, SLASHES),
+    ('hash', PLAIN, r'<\#.*?\#>|(?<![^\s;])\#[^\n]*'), ('sql', PLAIN, r'--[^\n]*|/\*.*?\*/'),
+    ('lua', PLAIN, r'--\[\[.*?\]\]|--[^\n]*'), ('batch', r'(?!)', r'^[ \t]*(?:@?rem\b|::)[^\n]*'),
+    ('html', r'(?!)', r'<!--.*?-->'))}
+TEST_RUN = re.compile(r'(?:^|[;&|(\n])\s*(?:\w+=\S+\s+)*(?:(?:npx|bunx)\s+|[^|;&\n]{1,200}?\s(?:run|exec|-m)\s+(?:\S+\s+){0,6}?)?'
+                      r'''["']?(?:[^\s"']*[\\/])?(?:pytest|unittest|vitest|jest|ctest|rspec|phpunit)\b'''
+                      r'|\b(?:npm|pnpm|yarn|bun|go|cargo|dotnet|mix|flutter|deno|make|mvn|gradle|gradlew)\b[^|;&\n]*\btest\b'
+                      r'''|\b(?:python[\d.]*|py|node)(?:\.exe)?["']?\s+(?:-\S+\s+)*\S*test\S*\.(?:py|m?js|ts)\b'''
+                      r'|\bnode\s+--test\b|-File\s+\S*(?:test|check)\S*\.ps1\b', re.I)
+DIFF_VIEW = re.compile(r'\bgit\b[^|;&\n]*\s(?:diff|show)\b|\bgh\s+pr\s+diff\b')
+HEREDOC = re.compile(r"""<<-?\s*(['"]?)(\w+)\1([^\n]*)\n(.*?)^\s*\2[ \t]*$""", re.S | re.M)
 ASSIGN = re.compile(r"""(?:^|[;&\s])(?:export\s+|\$)?(\w+)\s*=\s*("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
 MOVE = re.compile(r"""(?:^|[;&(\n])\s*(?:cd|Set-Location)\s+("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
 CALL = r'(?:^|[;&|(\n])\s*(?:\S*/)?'
@@ -45,7 +73,21 @@ SEARCH = re.compile(CALL + r'''(?:gh\s+search|gh\s+api\s+\S*(?:search|repos)|yt-
 GRAPH = re.compile(CALL + r'graphify(?:\.exe)?\s+(?!update|extract|install|hook|-)\w')
 OUTSIDE = re.compile(r'https?://(?!localhost|127\.|\[::1\])')
 LIBRARY = re.compile(r'[\\/](?:site-packages|node_modules|c?python[\w.-]*[\\/]lib|lib[\\/]python[\d.]+)[\\/]', re.I)
-DESIGN_TOOL = re.compile(r'__edit-design[\w-]*$')
+DESIGN_TOOL = re.compile(r'__(edit-design[\w-]*|create-design(?:-from-brand-template)?|generate-image|use_figma|html_to_figma'
+                         r'|generate_(?:figma_design|diagram|image|vector_illustration)|update_(?:presentation|doc|spreadsheet))$')
+TEXT_REQUEST = re.compile(r'insertText|deleteText|replaceAllText|deleteContentRange|findReplace|sortRange|trimWhitespace'
+                          r'|deleteDuplicates|textToColumns|pasteData|randomizeRange|(?:insert|delete|append|move)(?:Dimension|Range)'
+                          r'|\w*(?:NamedRange|DeveloperMetadata|ProtectedRange|FilterView|BasicFilter)')
+CELL_REQUEST = ('updateCells', 'repeatCell', 'appendCells')
+DOC_LIB = re.compile(r'''\b(?:from|import)\s+(?:pptx|docx|openpyxl\.(?:styles|chart)|reportlab|matplotlib|seaborn|plotly)\b'''
+                     r'''|\bfrom\s+PIL\s+import\s[^\n]*\bImageDraw\b'''
+                     r'''|(?:\brequire\(|\bfrom\s+)['"](?:pptxgenjs|docx|pdfkit|jspdf)['"]''')
+DOC_STYLE = re.compile(r'\b(?:Inches|Pt|RGBColor|Font|PatternFill|Alignment|Border|TextRun)\(|\.(?:font|fill)\.'
+                       r'|\.(?:add_(?:slide|shape|textbox|picture|chart|table|heading|trace)|add(?:Slide|Text|Shape|Image|Chart)'
+                       r'|draw(?:String|Image)|set(?:Font|FillColor)|rectangle|ellipse|polygon|subplots|figure|bar|plot|scatter'
+                       r'|pie|imshow|savefig|write_image|update_layout|heatmap|lineplot|barplot)\(')
+DESIGN_LINK = re.compile(r'canva\.com/design|figma\.com/(?:design|file|board|slides)/'
+                         r'|docs\.google\.com/(?:presentation|document|spreadsheets)/')
 DESIGN_CALL = re.compile(r'\b([a-z]+(?:_[a-z]+)*)\(\s*\{')
 DESIGN_TEXT = re.compile(r'replace_text$|note|title')
 DESIGN_GUIDE = re.compile(r'/(?:impeccable|hallmark|ui-ux-pro-max)/[^"\s]*\.md')
@@ -70,7 +112,7 @@ def set_mark(path):
 
 
 def finished_calls(log):
-    watch, waiting = [b'"tool_use"', b'<command-name>'], {}
+    watch, waiting = [b'"tool_use"', b'<command-name>', b'"compact_boundary"', b'"human"'], {}
     with log.open('rb') as file:
         for line in file:
             if not any(word in line for word in watch):
@@ -79,7 +121,13 @@ def finished_calls(log):
                 row = json.loads(line)
             except ValueError:
                 continue
-            message = row.get('message') if isinstance(row, dict) else None
+            if not isinstance(row, dict):
+                continue
+            if row.get('subtype') == 'compact_boundary':
+                yield 'compacted', {}, None, False
+            if isinstance(row.get('origin'), dict) and row['origin'].get('kind') == 'human':
+                yield 'request', {}, None, False
+            message = row.get('message')
             content = message.get('content') if isinstance(message, dict) else None
             if isinstance(content, str):
                 typed = re.match(r'\s*<command-name>/?([\w:.-]+)', content)
@@ -118,22 +166,51 @@ def does(name, given, need):
     return skill == need or name == 'Read' and f'/{need}/SKILL.md' in text
 
 
+def compaction(session):
+    last = mark(session, 'compacted')
+    return last.stat().st_mtime_ns if last.exists() else 0
+
+
+def new_request(data):
+    session, prompt, log = data.get('session_id'), data.get('prompt_id'), Path(data.get('transcript_path') or '')
+    checked = mark(session, f'prompt|{prompt}')
+    if not prompt or data.get('agent_id') or checked.exists() or not log.is_file():
+        return None
+    set_mark(checked)
+    requests, researched = 0, False
+    for name, given, *_ in finished_calls(log):
+        if name == 'request':
+            requests, researched = requests + 1, False
+        researched = researched or does(name, given, 'research')
+    told = mark(session, f'request|{requests}')
+    if researched or requests < 2 or told.exists():
+        return None
+    set_mark(told)
+    return ('This is a new request from the user and nothing was researched for it yet. If it is a new task, research a '
+            'reference for it first (web, Context7, gh search, installed library source), then retry. If it only continues '
+            'the task already researched, resend the same call and it will pass.')
+
+
 def missing(data, needs):
     main, agent = Path(data.get('transcript_path') or ''), data.get('agent_id')
     log = main.with_suffix('') / 'subagents' / f'agent-{agent}.jsonl' if agent else main
     if not log.is_file():
         return []
-    seen = {need: mark(data.get('session_id'), f'{agent}|{need}') for need in needs}
+    session = data.get('session_id')
+    seen = {need: mark(session, f'{agent}|{need}' + (f'|{compaction(session)}' if need in CODE_SKILLS else '')) for need in needs}
     left = [need for need in needs if not seen[need].exists()]
     for source in dict.fromkeys((log, main)):
         if not left or not source.is_file():
             break
         shared = [need for need in left if source == log or need not in CODE_SKILLS and not need.startswith('design')]
+        found = set()
         for name, given, *_ in finished_calls(source):
-            for need in [need for need in shared if does(name, given, need)]:
-                set_mark(seen[need])
-                shared.remove(need)
-                left.remove(need)
+            if name == 'compacted':
+                found -= set(CODE_SKILLS)
+            found |= {need for need in shared if need not in found and does(name, given, need)}
+        for need in found:
+            set_mark(seen[need])
+            left.remove(need)
     return left
 
 
@@ -165,7 +242,7 @@ def code_files(root):
                    '-x', '.*', '-x', 'node_modules', '-x', 'venv']
     listing = subprocess.run(command, cwd=root, capture_output=True, text=True, encoding='utf-8')
     return [root / name for name in listing.stdout.split('\0')
-            if Path(name).suffix[1:].lower() in CODE and not upstream(root / name)]
+            if language(Path(name)) in CODE - CONFIG and not upstream(root / name)]
 
 
 def many_lines(files):
@@ -245,23 +322,49 @@ def shell_writes(command, cwd):
                 folder = resolve(target, folder)
         return resolve(raw, folder)
 
-    direct = [located(match[1], match.start()) for pattern in SHELL_WRITES for match in pattern.finditer(shell)
+    direct = [located(match[1], match.start(1)) for pattern in SHELL_WRITES for match in pattern.finditer(shell)
               if '$' not in match[1]]
-    named = NAMED_CODE.findall(command) if SCRIPT_WRITE.search(command) else []
-    return direct, [located(raw, len(shell)) for raw in named if not re.search(r'[$*`]|://', raw)]
+    for match in PATCH.finditer(shell):
+        for word in re.findall(r'[^\s<>\'"]+', match[1]):
+            patch = located(word, match.start())
+            if not word.startswith('-') and patch.is_file():
+                found = re.findall(r'(?m)^\+\+\+ (?:b/)?([^\t\n]+)', patch.read_text(encoding='utf-8', errors='replace'))
+                direct += [located(name.strip(), match.start()) for name in found if name != '/dev/null']
+    return direct, [located(raw, len(shell)) for raw in script_targets(command) if not re.search(r'[$*`]|://', raw)]
+
+
+def script_targets(command):
+    total = len(SCRIPT_WRITE.findall(command))
+    if not total:
+        return []
+    literal = LITERAL_WRITE.findall(command)
+    for name, path in PATH_NAME.findall(command):
+        literal += [path] * len(re.findall(rf'\b{name}\.write_(?:text|bytes)\(', command))
+    if len(literal) >= total:
+        return [path for path in literal if language(Path(path)) in CODE]
+    return NAMED_CODE.findall(command)
 
 
 def writes(tool, given, cwd):
-    if tool in ('Edit', 'Write'):
-        return [resolve(given.get('file_path', ''), cwd)], []
+    if tool in ('Edit', 'Write', 'NotebookEdit'):
+        return [resolve(given.get('file_path') or given.get('notebook_path', ''), cwd)], []
     if tool in ('Bash', 'PowerShell'):
         return shell_writes(given.get('command', ''), cwd)
     return [], []
 
 
+def scratch(path):
+    folders = (Path(tempfile.gettempdir()).resolve(), SETTINGS.parent / 'projects')
+    return any(path.is_relative_to(folder) for folder in folders)
+
+
+def language(path):
+    name = path.name.lower()
+    return name if name in BARE else path.suffix[1:].lower()
+
+
 def is_code(path):
-    scratch = (Path(tempfile.gettempdir()).resolve(), SETTINGS.parent / 'projects')
-    return path.suffix[1:].lower() in CODE and not any(path.is_relative_to(folder) for folder in scratch)
+    return language(path) in CODE and not scratch(path)
 
 
 def changed_lines(tool, given):
@@ -271,23 +374,43 @@ def changed_lines(tool, given):
     return '\n'.join([*(old - new), *(new - old)])
 
 
-def visual(tool, given, cwd):
-    if DESIGN_TOOL.search(str(tool)):
+def design_call(tool, given):
+    if tool.startswith('edit-design'):
         return any(not DESIGN_TEXT.search(name) for name in DESIGN_CALL.findall(given.get('code') or ''))
+    if not tool.startswith('update_'):
+        return True
+    return any(not TEXT_REQUEST.fullmatch(kind) and (kind not in CELL_REQUEST or 'userEnteredFormat' in json.dumps(body)
+                                                     or body.get('fields') == '*')
+               for request in given.get('requests') or [] for kind, body in request.items())
+
+
+def visual(tool, given, cwd):
+    design = DESIGN_TOOL.search(str(tool))
+    if design:
+        return 'other' if design_call(design[1], given) else None
+    command = given.get('command', '') if tool in ('Bash', 'PowerShell') else ''
+    if DOC_LIB.search(command) and DOC_STYLE.search(command):
+        return 'other'
     direct, named = writes(tool, given, cwd)
     for path in direct + [path for path in named if path.is_file()]:
         ext = path.suffix[1:].lower()
-        if path.name.startswith('test_') or not is_code(path) and not THEME.search(path.name):
+        if path.name.startswith('test_') or ext not in CODE and ext != 'svg' and not THEME.search(path.name):
             continue
-        if ext == 'py':
-            before = path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
-            if not GUI.search(before) and not (tool == 'Write' and GUI.search(given.get('content', ''))):
-                continue
+        before = path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
+        content = given.get('content', '') if tool == 'Write' else ''
+        if DOC_LIB.search(f'{before}\n{content}') and DOC_STYLE.search(changed_lines(tool, given)):
+            return 'other'
+        if scratch(path):
+            continue
+        if ext == 'svg':
+            return 'other'
+        if ext == 'py' and not GUI.search(before) and not GUI.search(content):
+            continue
         if ext in ('css', 'scss', 'html', 'json') or STYLE.search(changed_lines(tool, given)):
-            return True
+            return 'ui'
         if ext in ('jsx', 'tsx', 'vue', 'svelte') and MARKUP.search(changed_lines(tool, given)):
-            return True
-    return False
+            return 'ui'
+    return None
 
 
 def design_doc(path):
@@ -296,8 +419,8 @@ def design_doc(path):
     return next((file.relative_to(root).as_posix() for file in found if file.is_file()), None)
 
 
-def design_needs(path, slides):
-    needs = {'design': f'read {(REPO / CRAFT).as_posix()}' if slides else 'load the ui-ux-pro-max skill'}
+def design_needs(path, other):
+    needs = {'design': f'read {(REPO / CRAFT).as_posix()}' if other else 'load the ui-ux-pro-max skill'}
     doc = design_doc(path)
     if doc:
         needs[f'design:{doc}'] = f'read {doc}, the design rules of this project, and keep to them'
@@ -321,6 +444,26 @@ def unseen_design(data):
             'page or state (screenshot, thumbnail, export), fix what is wrong, or tell the user it was not checked by eye.']
 
 
+def unchecked_code(data):
+    session, log = data.get('session_id'), Path(data.get('transcript_path') or '')
+    if not mark(session, 'code edited').exists() or not log.is_file():
+        return []
+    edits, tested, viewed = 0, True, True
+    for name, given, cwd, _ in finished_calls(log):
+        if any(is_code(path) for path in sum(writes(name, given, cwd), [])):
+            edits, tested, viewed = edits + 1, False, False
+        command = HEREDOC.sub('', given.get('command', '')) if name in ('Bash', 'PowerShell') else ''
+        tested = tested or bool(TEST_RUN.search(command))
+        viewed = viewed or bool(DIFF_VIEW.search(command))
+    told = mark(session, f'unchecked|{edits}')
+    if tested and viewed or told.exists():
+        return []
+    set_mark(told)
+    left = [text for done, text in ((tested, 'no tests passed: run the targeted tests'),
+                                    (viewed, 'no diff was viewed: review it with `git diff`')) if not done]
+    return [f'Code changed, and after the last edit {" and ".join(left)}. Do it now, or tell the user why it does not apply.']
+
+
 def upstream(path):
     if not path.is_relative_to(REPO):
         return False
@@ -340,22 +483,36 @@ def comments(text, ext):
             return Counter()
         found += [f'"""{doc}"""' for doc in map(ast.get_docstring, nodes) if doc]
         return Counter(line for line in found if not KEEP_HASH.match(line))
-    lines = [line.strip() for line in text.splitlines()]
-    if ext in HASH:
-        return Counter(line for line in lines if line.startswith(('#', '<#')) and not KEEP_HASH.match(line))
-    if ext in SLASH:
-        return Counter(line for line in lines if line.startswith(('//', '/*')) and not KEEP_SLASH.match(line))
-    return Counter()
+    kinds = {'hash': HASH, 'slash': SLASH, 'batch': BATCH, 'html': {'html', 'vue', 'svelte'}}
+    kind = next((kind for kind, members in kinds.items() if ext in members), ext if ext in SYNTAX else None)
+    if not kind:
+        return Counter()
+    found = [match['comment'].strip() for match in SYNTAX[kind].finditer(text) if match['comment']]
+    if ext in ('vue', 'svelte'):
+        found += [line.strip() for line in text.splitlines() if line.strip().startswith(('//', '/*'))]
+    keep = KEEP_HASH if kind == 'hash' else KEEP_SLASH
+    return Counter(comment for comment in found if not keep.match(comment))
+
+
+def heredoc_comments(command):
+    found = []
+    for match in HEREDOC.finditer(command):
+        head = command[command.rfind('\n', 0, match.start()) + 1:match.start()] + match[3]
+        for raw in [hit[1] for pattern in SHELL_WRITES for hit in pattern.finditer(head)]:
+            found += comments(match[4], language(Path(raw.strip('\'"'))))
+    return found
 
 
 def new_comments(tool, given, path):
+    if tool == 'NotebookEdit':
+        return list(comments(given.get('new_source', ''), 'py')) if given.get('cell_type') != 'markdown' else []
     before = path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
     if tool == 'Write':
         after = given.get('content', '')
     else:
         old = given.get('old_string', '').replace('\r\n', '\n')
         after = before.replace(old, given.get('new_string', ''), -1 if given.get('replace_all') else 1)
-    ext = path.suffix[1:].lower()
+    ext = language(path)
     return list(comments(after, ext) - comments(before, ext))
 
 
@@ -384,21 +541,29 @@ def refusal(data):
     if feature:
         needs[f'spec:{feature.name}'] = spec_note(feature)
     if look:
-        needs |= design_needs((paths + named + [Path(data.get('cwd') or '.').resolve()])[0], not paths + named)
+        folder, other = Path(data.get('cwd') or '.').resolve(), look == 'other'
+        needs |= design_needs(folder if other else (paths + named)[0], other)
     left = missing(data, list(needs))
     if left:
-        told = mark(session, f'told|{data.get("agent_id")}|{left}')
+        told = mark(session, f'told|{data.get("agent_id")}|{left}|{compaction(session)}')
         if told.exists():
             return f'Refused, same steps still missing: {", ".join(left)}. Do them before sending any more edits.'
         set_mark(told)
         return ("The user's standing rules require these steps before this edit, so they are part of this task. Still missing:\n" + '\n'.join(f'- {needs[need]}' for need in left)
                 + '\nThen pick the Task Router row and retry this call. No code comments: put known shortcuts in the reply.')
+    again = new_request(data) if code else None
+    if again:
+        return again
     if feature:
         set_mark(mark(session, f'edited|{feature}'))
     if look:
         set_mark(mark(session, 'design edited'))
-    if code and tool in ('Edit', 'Write'):
-        found = new_comments(tool, given, code[0])
+    if code:
+        set_mark(mark(session, 'code edited'))
+        if tool in ('Bash', 'PowerShell'):
+            found = heredoc_comments(given.get('command', ''))
+        else:
+            found = new_comments(tool, given, code[0])
         seen = mark(data.get('session_id'), json.dumps(given, sort_keys=True))
         if found and not seen.exists():
             set_mark(seen)
@@ -416,8 +581,8 @@ def pre(data):
                                        'permissionDecisionReason': reason}}
 
 
-def canva(folder):
-    return any('canva.com/design' in file.read_text(encoding='utf-8', errors='replace')
+def design_link(folder):
+    return any(DESIGN_LINK.search(file.read_text(encoding='utf-8', errors='replace'))
                for name in ('PROGRESS.md', 'README.md', 'CLAUDE.md') if (file := folder / name).is_file())
 
 
@@ -431,6 +596,10 @@ def start(data):
     notes.append(f'Before the first code edit in a session: {f"load {skills}, and " if skills else ""}research a reference '
                  '(web, GitHub, Stack Overflow, YouTube or official docs; for an offline task, read the installed library source). '
                  'Finish these and any step below before you write an edit: an early edit is refused and must be sent again.')
+    if data.get('source') == 'compact':
+        set_mark(mark(data.get('session_id'), 'compacted'))
+        if skills:
+            notes.append(f'The conversation was compacted: load {skills} again before the next code edit, even if they were loaded before.')
     if data.get('source') in ('compact', 'resume') and (cwd / 'PROGRESS.md').is_file():
         notes.append('PROGRESS.md holds the last checkpoint. Read its end if the next step is unclear.')
     graph, feature = large(cwd, data.get('session_id')), spec(cwd)
@@ -440,9 +609,9 @@ def start(data):
     notes += [spec_note(feature)] if feature else []
     if design_doc(cwd):
         notes.append('Before the first code edit that changes how the UI looks: ' + '; '.join(design_needs(cwd, False).values()))
-    if canva(cwd):
-        notes.append('Canva work here is not code, so the steps above do not apply to it. Before the first Canva edit that '
-                     'changes the look: ' + '; '.join(design_needs(cwd, True).values()) + '. Text-only edits need nothing.')
+    if design_link(cwd):
+        notes.append('Canva, Figma, slide or document work here is not code, so the steps above do not apply to it. Before '
+                     'the first such edit that changes the look: ' + '; '.join(design_needs(cwd, True).values()) + '. Text-only edits need nothing.')
     return {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': '\n'.join(notes)}}
 
 
@@ -462,7 +631,7 @@ def stale_tasks(data):
 def stop(data):
     if data.get('stop_hook_active'):
         return None
-    problems = stale_tasks(data) + unseen_design(data) + repo_problems(data)
+    problems = stale_tasks(data) + unchecked_code(data) + unseen_design(data) + repo_problems(data)
     if problems:
         return {'decision': 'block', 'reason': '\n'.join(problems)}
 
@@ -505,7 +674,8 @@ def configure(add):
             del hooks[event]
     if add:
         script, python = Path(__file__).resolve().as_posix(), Path(sys.executable).as_posix()
-        for event, mode, matcher, seconds in (('PreToolUse', 'pre', '^(Edit|Write|Bash|PowerShell|mcp__.*__edit-design.*)$', 20),
+        watched = f'^(Edit|Write|NotebookEdit|Bash|PowerShell|mcp__.*{DESIGN_TOOL.pattern.rstrip("$")})$'
+        for event, mode, matcher, seconds in (('PreToolUse', 'pre', watched, 20),
                                               ('SessionStart', 'start', 'startup|clear|compact|resume', 20),
                                               ('Stop', 'stop', None, 60)):
             command = f'[ ! -f "{script}" ] || "{python}" "{script}" {mode}'
