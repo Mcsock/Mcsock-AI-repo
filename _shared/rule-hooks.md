@@ -6,12 +6,12 @@ description: Claude Code hooks that enforce the few rules a machine can check.
 
 # Rule hooks
 
-One script, [rule_hooks.py](../scripts/rule_hooks.py). It adds about 50 tokens at session start, and more only when a call is refused, a check fails, or a line below applies. Why hooks: [rule-adherence.md](rule-adherence.md).
+One script, [rule_hooks.py](../scripts/rule_hooks.py). It adds about 80 tokens at session start, and more only when a call is refused, a check fails, or a line below applies. Why hooks: [rule-adherence.md](rule-adherence.md).
 
 | Event | Rule | What happens |
 |---|---|---|
 | PreToolUse | Every code task: `karpathy-guidelines`, `ponytail`, research | A code edit is refused until both skills are loaded and a source was searched in the session (web search or fetch, Context7, `gh search`, `yt-dlp`, Agent Reach tools, an outside page in the browser) |
-| PreToolUse | Large project (300 or more tracked code files): `graphify` | Also asks for one `graphify query`. Smaller projects are never asked |
+| PreToolUse | Large project (50 code files, 5,000 lines of code, or a graph already built; git not needed): `graphify` | Also asks for one `graphify query`. Smaller projects are never asked |
 | PreToolUse | Spec Kit already in use (`.specify/` and a feature folder) | Also asks to read the active feature's `spec.md`, `plan.md` or `tasks.md`. Projects without it are never asked |
 | PreToolUse | ICM first | Writing a new `CONTEXT.md` is refused until `icm-architect` is loaded |
 | PreToolUse | Never edit upstream | Edits inside `skills/*/`, `design/*/`, `mcp-servers/*/`, `tools/*/` of this repo are refused |
@@ -37,6 +37,8 @@ python scripts/rule_hooks.py report
 ## Limits
 
 - A hook proves that a skill was loaded or a search was made, not that the skill was followed or the source was good.
+- The full list of missing steps is sent once; the next refusals name them in one line.
+- For an offline task, reading the source of an installed library (Python `Lib`, `site-packages`, `node_modules`) counts as research.
 - Only calls that succeeded count: a denied or failed search is not research.
 - Each need is checked once per session, not per task. Everything missing is listed in one refusal.
 - `graphify update .` writes a `graphify-out/` folder in the project.

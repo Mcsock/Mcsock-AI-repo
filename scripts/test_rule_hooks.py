@@ -90,6 +90,14 @@ class HookTests(unittest.TestCase):
             self.write_log(item, *READY[1:])
             self.assertIsNone(self.pre('Write', extra={'session_id': f'n{number}'}, **given))
 
+    def test_repeated_refusal_is_short(self):
+        given = {'file_path': str(self.project / 'a.py'), 'content': 'x = 1\n'}
+        full, short = self.pre('Write', **given), self.pre('Write', **given)
+        self.assertLess(len(short), 200)
+        for need in ('karpathy-guidelines', 'ponytail', 'research'):
+            self.assertIn(need, short)
+        self.assertEqual(full, self.pre('Write', extra={'session_id': 'other'}, **given))
+
     def test_failed_steps_do_not_count(self):
         given = {'file_path': str(self.project / 'a.py'), 'content': 'x = 1\n'}
         self.write_log(*READY, error=True)
@@ -129,8 +137,12 @@ class HookTests(unittest.TestCase):
         yes = (row('WebFetch', url='https://a.b'), row('mcp__plugin_context7_context7__query-docs', query='x'),
                row('Agent', subagent_type='web-fetch', prompt='x'), row('Bash', command='gh search repos hooks'),
                row('Bash', command='cd x && yt-dlp --dump-json u'), row('PowerShell', command='agent-reach read u'),
-               row('mcp__Claude_Browser__navigate', url='https://stackoverflow.com/q/1'))
-        no = (row('Bash', command='echo gh search'), row('Bash', command='agent-reach doctor'),
+               row('mcp__Claude_Browser__navigate', url='https://stackoverflow.com/q/1'),
+               row('Read', file_path='C:\\Python314\\Lib\\argparse.py'),
+               row('Read', file_path='C:\\u\\uv\\python\\cpython-3.13.18-windows-x86_64-none\\Lib\\argparse.py'),
+               row('Grep', pattern='x', path='/usr/lib/python3.12/re/__init__.py'),
+               row('Read', file_path='D:/app/node_modules/zod/README.md'))
+        no = (row('Read', file_path='C:/app/lib/a.py'), row('Bash', command='echo gh search'), row('Bash', command='agent-reach doctor'),
               row('mcp__Claude_Browser__navigate', url='http://localhost:3000'), row('Agent', subagent_type='Explore'))
         for number, item in enumerate(yes + no):
             self.write_log(*READY[:2], item)
@@ -145,7 +157,7 @@ class HookTests(unittest.TestCase):
 
     def test_large_project_needs_graphify(self):
         self.load_skill()
-        self.make_large(300)
+        self.make_large(50)
         given = {'file_path': str(self.project / 'a.py'), 'content': 'x = 1\n'}
         self.assertIn('graphify update .', self.pre('Write', **given))
         (self.project / 'graphify-out').mkdir()
@@ -155,11 +167,35 @@ class HookTests(unittest.TestCase):
         self.assertIsNotNone(self.pre('Write', **given))
         self.write_log(*READY, row('Bash', command='graphify query "where is x"'))
         self.assertIsNone(self.pre('Write', **given))
-        self.assertIn('300', self.hook('start', source='startup')['hookSpecificOutput']['additionalContext'])
+        self.assertIn('graphify query', self.hook('start', source='startup')['hookSpecificOutput']['additionalContext'])
+
+    def test_large_project_without_git(self):
+        self.load_skill()
+        given = {'file_path': str(self.project / 'src/a.py'), 'content': 'x = 1\n'}
+        (self.project / 'README.md').write_text('x', encoding='utf-8')
+        (self.project / '.gitignore').write_text('profile/\n', encoding='utf-8')
+        for folder in ('profile', 'node_modules', 'src'):
+            (self.project / folder).mkdir()
+        for folder in ('profile', 'node_modules'):
+            (self.project / folder / 'big.js').write_text('x\n' * 30_000, encoding='utf-8')
+        self.assertIsNone(self.pre('Write', **given))
+        (self.project / 'src/big.py').write_text('x\n' * 5_000, encoding='utf-8')
+        self.assertIn('graphify update .', self.pre('Write', extra={'session_id': 'lines'}, **given))
+        self.assertFalse((self.project / '.git').exists())
+        empty = self.home / '.local/state/mcsock-agent/hooks/empty.git'
+        os.utime(empty, (0, 0))
+        self.assertIsNotNone(self.hook('start', source='startup'))
+        self.assertTrue(empty.is_dir())
+
+    def test_small_project_with_a_graph_uses_it(self):
+        self.load_skill()
+        (self.project / 'graphify-out').mkdir()
+        (self.project / 'graphify-out/graph.json').write_text('{}', encoding='utf-8')
+        self.assertIn('graphify query', self.pre('Write', file_path=str(self.project / 'a.py'), content='x = 1'))
 
     def test_small_project_skips_graphify(self):
         self.load_skill()
-        self.make_large(20)
+        self.make_large(49)
         self.assertIsNone(self.pre('Write', file_path=str(self.project / 'a.py'), content='x = 1\n'))
         self.assertNotIn('graphify', self.hook('start', source='startup')['hookSpecificOutput']['additionalContext'])
 

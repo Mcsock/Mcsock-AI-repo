@@ -18,7 +18,8 @@ STATE = Path.home() / '.local/state/mcsock-agent/hooks'
 SETTINGS = Path.home() / '.claude/settings.json'
 SHELVES = ('skills', 'design', 'mcp-servers', 'tools')
 CODE_SKILLS = ('karpathy-guidelines', 'ponytail')
-LARGE = 300
+LARGE = 50
+LARGE_LINES = 5_000
 SLASH = {'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cpp', 'hpp', 'cs', 'swift', 'php'}
 HASH = {'ps1', 'psm1', 'sh', 'bash', 'rb'}
 CODE = SLASH | HASH | {'py', 'css', 'scss', 'html', 'vue', 'svelte', 'lua', 'sql'}
@@ -41,6 +42,7 @@ SEARCH = re.compile(CALL + r'''(?:gh\s+search|gh\s+api\s+\S*(?:search|repos)|yt-
     |agent-reach(?:\.exe)?\s+(?!doctor|install|-)|curl\s[^\n;|]*https?://(?!localhost|127\.))'''.replace('\n    ', ''))
 GRAPH = re.compile(CALL + r'graphify(?:\.exe)?\s+(?!update|extract|install|hook|-)\w')
 OUTSIDE = re.compile(r'https?://(?!localhost|127\.|\[::1\])')
+LIBRARY = re.compile(r'[\\/](?:site-packages|node_modules|c?python[\w.-]*[\\/]lib|lib[\\/]python[\d.]+)[\\/]', re.I)
 INLINE_SCRIPT = re.compile(r'(?ms)^# /// \w+$.*?^# ///$')
 
 
@@ -89,6 +91,7 @@ def does(name, given, need):
     if need == 'research':
         return bool(re.search(r'^Web(Search|Fetch)$|__(query-docs|search_docs|get_doc)$', name) or SEARCH.search(command)
                     or name == 'Agent' and given.get('subagent_type') == 'web-fetch'
+                    or name in ('Read', 'Grep') and LIBRARY.search(str(given.get('file_path') or given.get('path')))
                     or re.search('browser|chrome', name, re.I) and OUTSIDE.search(text))
     if need == 'graphify':
         return skill == need or bool(GRAPH.search(command))
@@ -124,25 +127,51 @@ def above(path, name):
     return next((folder for folder in (path, *path.parents) if (folder / name).exists()), None)
 
 
+def project_root(path):
+    root = next((root for name in ('.git', 'graphify-out', '.specify', 'README.md') if (root := above(path, name))), None)
+    return None if root and Path.home().is_relative_to(root) else root
+
+
 def code_files(root):
-    listing = subprocess.run(['git', 'ls-files', '-z'], cwd=root, capture_output=True, text=True, encoding='utf-8')
-    return sum(Path(name).suffix[1:].lower() in CODE and not upstream(root / name)
-               for name in listing.stdout.split('\0'))
+    command = ['git', 'ls-files', '-z']
+    if not above(root, '.git'):
+        empty = STATE / 'empty.git'
+        if not empty.exists():
+            subprocess.run(['git', 'init', '-q', '--bare', str(empty)], capture_output=True)
+        command = ['git', f'--git-dir={empty}', '--work-tree=.', 'ls-files', '-z', '-o', '--exclude-standard',
+                   '-x', '.*', '-x', 'node_modules', '-x', 'venv']
+    listing = subprocess.run(command, cwd=root, capture_output=True, text=True, encoding='utf-8')
+    return [root / name for name in listing.stdout.split('\0')
+            if Path(name).suffix[1:].lower() in CODE and not upstream(root / name)]
+
+
+def many_lines(files):
+    total = 0
+    for file in files:
+        try:
+            total += file.read_bytes().count(b'\n') if file.stat().st_size < 1_000_000 else 0
+        except OSError:
+            continue
+        if total >= LARGE_LINES:
+            return True
+    return False
 
 
 def large(path, session):
-    root = above(path, '.git')
+    root = project_root(path)
     if not root or not installed('graphify'):
         return None
+    ask = 'run `graphify query "<question>"` before broad searches'
+    if (root / 'graphify-out/graph.json').is_file():
+        return f'this project has a graphify graph: {ask}'
     small = mark(session, f'small|{root}')
     if small.exists():
         return None
-    count = code_files(root)
-    if count < LARGE:
+    files = code_files(root)
+    if len(files) < LARGE and not many_lines(files):
         set_mark(small)
         return None
-    build = '' if (root / 'graphify-out/graph.json').is_file() else 'build the graph with `graphify update .` (no LLM), then '
-    return f'large project ({count} code files): {build}run `graphify query "<question>"` before broad searches'
+    return f'large project ({len(files)} code files): build the graph with `graphify update .` (no LLM), then {ask}'
 
 
 def spec(path):
@@ -266,7 +295,7 @@ def refusal(data):
     session, feature = data.get('session_id'), spec(code[0])
     needs = {skill: f'load the {skill} skill' for skill in CODE_SKILLS if installed(skill)}
     needs['research'] = ('research a reference for this task on GitHub, Stack Overflow, YouTube or official docs '
-                         '(WebSearch, Context7, gh search, agent-reach)')
+                         '(WebSearch, Context7, gh search, agent-reach); if the task must stay offline, read the installed library source instead')
     graph = large(code[0], session)
     if graph:
         needs['graphify'] = graph
@@ -274,6 +303,10 @@ def refusal(data):
         needs[f'spec:{feature.name}'] = spec_note(feature)
     left = missing(data, list(needs))
     if left:
+        told = mark(session, f'told|{data.get("agent_id")}|{left}')
+        if told.exists():
+            return f'Refused, same steps still missing: {", ".join(left)}. Do them before sending any more edits.'
+        set_mark(told)
         return ("The user's standing rules require these steps before any code edit, so they are part of this task. Still missing:\n" + '\n'.join(f'- {needs[need]}' for need in left)
                 + '\nThen pick the Task Router row and retry this call. No code comments: put known shortcuts in the reply.')
     if feature:
@@ -300,12 +333,13 @@ def pre(data):
 def start(data):
     if STATE.is_dir():
         for old in STATE.iterdir():
-            if time.time() - old.stat().st_mtime > 30 * 86400:
+            if old.is_file() and time.time() - old.stat().st_mtime > 30 * 86400:
                 old.unlink(missing_ok=True)
     cwd, notes = Path(data.get('cwd') or '.').resolve(), []
     skills = ' and '.join(skill for skill in CODE_SKILLS if installed(skill))
     notes.append(f'Before the first code edit in a session: {f"load {skills}, and " if skills else ""}research a reference '
-                 '(web, GitHub, Stack Overflow, YouTube or official docs). Edits are refused until then.')
+                 '(web, GitHub, Stack Overflow, YouTube or official docs; for an offline task, read the installed library source). '
+                 'Finish these and any step below before you write an edit: an early edit is refused and must be sent again.')
     if data.get('source') in ('compact', 'resume') and (cwd / 'PROGRESS.md').is_file():
         notes.append('PROGRESS.md holds the last checkpoint. Read its end if the next step is unclear.')
     graph, feature = large(cwd, data.get('session_id')), spec(cwd)
