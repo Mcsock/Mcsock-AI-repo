@@ -36,7 +36,8 @@ Core baseline configured across Codex ([codex/config.template.toml](codex/config
 
 Recorded in [antigravity/plugins-and-settings.template.json](antigravity/plugins-and-settings.template.json):
 
-- Plugins and preferences are listed in the template above.
+- Official plugins and preferences are listed in that template and installed by hand.
+- The five `pack-*` plugins come from [skills.json](skills.json); `agent-doctor.ps1 -Sync -Install` installs them switched off.
 
 ## 5. Skills
 

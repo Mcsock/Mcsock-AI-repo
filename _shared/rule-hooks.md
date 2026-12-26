@@ -21,9 +21,9 @@ One script, [rule_hooks.py](../scripts/rule_hooks.py). It adds about 80 tokens a
 | SessionStart | Code steps | One line names the two skills and the research step, so fewer edits are refused and sent twice |
 | SessionStart | Checkpoints | After compaction or resume, one line points to `PROGRESS.md` if it exists |
 | SessionStart | Large project, Spec Kit | One line each, only when they apply |
+| SessionStart | Design | One line in a project with a design document, or with a Canva link in `PROGRESS.md`, `README.md` or `CLAUDE.md` |
 | Stop | Spec Kit tasks | If code changed after the last `tasks.md` update and tasks are open, reminds once |
 | Stop | Look at the design | If the look changed and no image was viewed since, reminds once to render and view it, or to say it was not checked by eye |
-| SessionStart | Design | One line in a project with a design document, or with a Canva link in `PROGRESS.md`, `README.md` or `CLAUDE.md` |
 | Stop | Verify after edits | In this repo, runs `check-icm.ps1` when `.md` or `.json` files changed, and reports changed upstream files. Each state is reported once per session |
 
 ## Use
@@ -48,6 +48,7 @@ python scripts/rule_hooks.py report
 - A project root is the nearest folder with `.git`, else `graphify-out/`, `.specify/` or `README.md`. Without any of them the project is never counted as large.
 - `graphify update .` writes a `graphify-out/` folder in the project.
 - Shell edits are found by pattern (`>`, `tee`, `sed -i`, `Set-Content`, `open(..., 'w')`). A script file that edits other files is not seen; for upstream folders the Stop check catches the result.
+- The design rule covers any task that needs design; the hook can only see UI code and Canva edits. The rest relies on the rule files.
 - Styling is found by pattern (`className=`, `fg_color=`, `padx=`, `.grid(`). Slides or images made by a script, and other design tools such as Figma, are not seen.
 - An image viewed by a subagent does not count for the main session, and design edits by a subagent are not checked at Stop.
 - Run `install` again after an update that changes which tools are watched.
