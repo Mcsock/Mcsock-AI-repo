@@ -11,6 +11,7 @@
 | Pick tools for a task | [routing-matrix.md](_shared/routing-matrix.md) |
 | Design, UI, motion, media | [design-guide.md](_shared/design-guide.md) |
 | Backend, data, QA, automation, RE | [backend-guide.md](_shared/backend-guide.md) |
+| Claude Code rule hooks | [rule-hooks.md](_shared/rule-hooks.md) |
 | MCP servers | [mcp-servers](mcp-servers/CONTEXT.md) |
 | Install, upstream sync | [agent-install.md](_shared/agent-install.md) |
 
@@ -19,4 +20,4 @@
 1. One task profile per step, under 8,000 tokens. Verify the result.
 2. Never edit inside upstream folders; keep their names.
 3. A skill that is not installed: find its path in [skills.json](personal-config/skills.json). Check a CLI exists before calling it.
-4. After edits run `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1`; check installs with `scripts/agent-doctor.ps1 -Check`.
+4. After edits run `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1`; check installs with `scripts/agent-doctor.ps1 -Check`. After changing `rule_hooks.py` run `python scripts/test_rule_hooks.py`.

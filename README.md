@@ -15,7 +15,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -DryRun -Ins
 powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -Sync -Install
 ```
 
-CLI trong `~/.local/bin` và MCP server phải cài riêng.
+CLI trong `~/.local/bin` và MCP server phải cài riêng. Hook cũng cài riêng, chỉ cho Claude Code:
+
+```powershell
+python scripts/rule_hooks.py install
+```
 
 ## Tài liệu
 
@@ -24,6 +28,7 @@ CLI trong `~/.local/bin` và MCP server phải cài riêng.
 | Cài đặt, đồng bộ upstream | [agent-install.md](./_shared/agent-install.md) |
 | Kiểm tra, đồng bộ, hoàn tác | [agent-doctor.md](./_shared/agent-doctor.md) |
 | Chọn skill theo việc | [routing-matrix.md](./_shared/routing-matrix.md) |
+| Hook bắt agent theo rule (Claude Code) | [rule-hooks.md](./_shared/rule-hooks.md) |
 | Skill chưa cài | [skills.json](./personal-config/skills.json) |
 | MCP server | [mcp-servers](./mcp-servers/CONTEXT.md) |
 

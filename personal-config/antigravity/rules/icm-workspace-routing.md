@@ -19,7 +19,7 @@ One row per step. Use the fewest skills (usually 1–3) and load only needed ref
 |---|---|---|
 | Quick fix | karpathy-guidelines, no-gold-plating, focused search | Reproduce and rerun the smallest check |
 | Design | ui-ux-pro-max, one design guide, browser tools | Inspect the affected states and viewport sizes |
-| Backend | tdd, Context7 for unfamiliar APIs, graphify for large dependency questions | Run targeted tests and review the diff |
+| Backend | tdd, Context7 for unfamiliar APIs, graphify in large projects | Run targeted tests and review the diff |
 | Code performance | diagnosing-bugs, profiler for the project stack | Reproduce the slowdown and test the affected code path |
 | Game & RE | game-recon for asset work, format-specific tools | Check a copy and verify the original stays intact |
 | Research | research, first-party sources, relevant community evidence | Separate verified facts from hypotheses |

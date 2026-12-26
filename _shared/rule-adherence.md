@@ -24,11 +24,11 @@ Researched 2026-12-26.
 - Codex stops adding `AGENTS.md` content at 32 KiB by default: [Codex docs](https://developers.openai.com/codex/guides/agents-md).
 
 ## Applied to this repo
-Inferences, not yet tested.
+Inferences from the research. Hooks now cover 3 and 5.
 1. Size is not the problem: the three rule files are about 3 KB each.
 2. `skill-autopilot` asks for a skill on any 1% match; the rules ask for the fewest skills. Remove one of the two.
 3. "Start here" reads as a suggestion. Write the must-do steps as triggers: "Before editing code, load `karpathy-guidelines`".
-4. Enforce at most one or two rules by hook. Leave the rest as guidance.
+4. Enforce at most one or two rules by hook. Leave the rest as guidance. The owner later chose more: [rule-hooks.md](rule-hooks.md).
 5. `check-icm.ps1` and the tests check that rule text exists, not that agents follow it. Measure from session logs: skill loaded before the first code edit.
 
 ## Check

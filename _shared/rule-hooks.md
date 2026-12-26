@@ -16,7 +16,7 @@ One script, [rule_hooks.py](../scripts/rule_hooks.py). It adds about 80 tokens a
 | PreToolUse | ICM first | Writing a new `CONTEXT.md` is refused until `icm-architect` is loaded |
 | PreToolUse | Never edit upstream | Edits inside `skills/*/`, `design/*/`, `mcp-servers/*/`, `tools/*/` of this repo are refused |
 | PreToolUse | No comments in code | Edit or Write that adds a comment or docstring is refused once. The same call sent again passes, for comments the user asked for or the runtime needs |
-| SessionStart | Code steps | One line names the two skills and the research step, so files are not written twice |
+| SessionStart | Code steps | One line names the two skills and the research step, so fewer edits are refused and sent twice |
 | SessionStart | Checkpoints | After compaction or resume, one line points to `PROGRESS.md` if it exists |
 | SessionStart | Large project, Spec Kit | One line each, only when they apply |
 | Stop | Spec Kit tasks | If code changed after the last `tasks.md` update and tasks are open, reminds once |
@@ -41,6 +41,7 @@ python scripts/rule_hooks.py report
 - For an offline task, reading the source of an installed library (Python `Lib`, `site-packages`, `node_modules`) counts as research.
 - Only calls that succeeded count: a denied or failed search is not research.
 - Each need is checked once per session, not per task. Everything missing is listed in one refusal.
+- A project root is the nearest folder with `.git`, else `graphify-out/`, `.specify/` or `README.md`. Without any of them the project is never counted as large.
 - `graphify update .` writes a `graphify-out/` folder in the project.
 - Shell edits are found by pattern (`>`, `tee`, `sed -i`, `Set-Content`, `open(..., 'w')`). A script file that edits other files is not seen; for upstream folders the Stop check catches the result.
 - Comments are checked in Edit and Write only.
