@@ -370,7 +370,7 @@ def checks(home, online):
         print('[PASS]' if not missing and disabled else '[WARN]', 'MCP config, REA disabled:', disabled, 'missing:', sorted(missing))
     else:
         print('[WARN] No Codex config')
-    missing = [c for c in CLI if not (home / '.local/bin' / c).is_file()]
+    missing = [c for c in CLI if not any((home / '.local/bin' / name).is_file() for name in (c, Path(c).stem + '.exe'))]
     print('[WARN]' if missing else '[PASS]', 'CLI files', len(CLI) - len(missing), '/', len(CLI), ', '.join(missing))
 
 

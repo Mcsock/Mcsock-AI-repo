@@ -17,7 +17,7 @@ Non-secret reference for the full setup of CLI wrappers, MCP wiring, plugins and
 ## 2. Local CLI Wrappers (`<USERPROFILE>\.local\bin`)
 
 - Reverse engineering & Android: `adb.cmd`, `apktool.cmd`, `objdump.cmd`, `rea.cmd`, `rizin.cmd` (backed by `<USERPROFILE>\.local\share\rea-tools` and `<USERPROFILE>\.local\share\codex-tools`)
-- Agent tools & CLIs: `agent-reach.exe`, `auto-ontology-mcp.exe`, `cli-hub.exe`, `graphify.cmd`, `skillspector.exe`, `specify.exe`, `um.exe`
+- Agent tools & CLIs: `agent-reach.exe`, `auto-ontology-mcp.exe`, `cli-hub.exe`, `graphify.cmd` (`graphify.exe` when installed with `uv`), `skillspector.exe`, `specify.exe`, `um.exe`
 - Python tooling: `uv.exe`, `uvw.exe`, `uvx.exe`
 
 ## 3. Shared & Optional MCP Servers

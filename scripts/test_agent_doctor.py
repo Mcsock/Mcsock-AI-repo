@@ -267,6 +267,23 @@ class DoctorTests(unittest.TestCase):
             with patch.object(probes, 'execute', return_value='Android Debug Bridge version 1.0'):
                 self.assertEqual(probes.probe('adb.cmd')[0], 'PASS')
 
+    def test_cmd_tools_also_count_as_exe(self):
+        folder = self.home / '.local/bin'
+        folder.mkdir(parents=True)
+        for name, found in (('graphify.txt', False), ('graphify.exe', True), ('graphify.cmd', True)):
+            file = folder / name
+            file.touch()
+            with self.subTest(name=name), patch('builtins.print') as shown:
+                doctor.checks(self.home, False)
+                line = next(call.args for call in shown.call_args_list if 'CLI files' in call.args)
+                self.assertEqual(found, 'graphify.cmd' not in line[-1])
+            with self.subTest(probe=name), patch.object(probes, 'LOCAL', folder), \
+                    patch.object(probes, 'exercise', return_value=probes.expected('graphify.cmd')) as run:
+                self.assertEqual('PASS' if found else 'FAIL', probes.probe('graphify.cmd')[0])
+                if found:
+                    self.assertEqual(file, run.call_args.args[1])
+            file.unlink()
+
     def test_uipro_offline_uses_skill_manifest(self):
         folder = self.home / 'skills/ui-ux-pro-max'
         (folder / 'cli').mkdir(parents=True)

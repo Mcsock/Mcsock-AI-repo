@@ -186,6 +186,8 @@ def version_result(name, version, online):
 def probe(name, online=False):
     exe = (NPM if name in NPM_NAMES else LOCAL) / name
     if not exe.is_file():
+        exe = exe.with_suffix('.exe')
+    if not exe.is_file():
         return 'FAIL', name, 'not installed'
     try:
         with tempfile.TemporaryDirectory(prefix='mcsock-probe-') as directory:
