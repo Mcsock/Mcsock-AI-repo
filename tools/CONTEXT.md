@@ -1,7 +1,7 @@
 ---
 title: tools shelf
 type: shelf
-description: 9 vendored tools.
+description: 8 vendored tools.
 ---
 
 # tools shelf
@@ -15,7 +15,6 @@ The hooks read the names and the entries from this table. Each vendored repo of 
 
 | Name | Entry | Load when |
 |---|---|---|
-| `skill-autopilot` | [open](skill-autopilot/skill-autopilot/SKILL.md) | The user asks for it. The routing matrix has priority |
 | `design-md` | [open](design-md/README.md) | `npx @google/design.md lint` |
 | `graphify` | [open](graphify/graphify/skill.md) | `graphify update .`, `graphify query` |
 | `auto-ontology` | [open](auto-ontology/README.md) | Database semantics (`uv sync` in `mcp/`) |

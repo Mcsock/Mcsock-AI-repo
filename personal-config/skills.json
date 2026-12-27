@@ -131,7 +131,6 @@
         "setup-matt-pocock-skills": "skills/mattpocock-skills/skills/engineering/setup-matt-pocock-skills",
         "setup-pre-commit": null,
         "setup-ts-deep-modules": "skills/mattpocock-skills/skills/in-progress/setup-ts-deep-modules",
-        "skill-autopilot": "tools/skill-autopilot/skill-autopilot",
         "skill-inspector": "tools/skillspector/skills/skill-inspector",
         "skill-refactorer": "skills/fable-5-skills/skills/skill-refactorer",
         "software-factory": "skills/mattpocock-skills/skills/in-progress/software-factory",

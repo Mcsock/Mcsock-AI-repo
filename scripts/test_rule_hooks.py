@@ -187,7 +187,7 @@ class RuleTests(unittest.TestCase):
         rows = [name for shelf in rules.SHELVES for name in re.findall(r'(?m)^\| `([^`]+)`', (rules.REPO / shelf / 'CONTEXT.md').read_text(encoding='utf-8'))]
         names, repo = [*dict.fromkeys(rows)], rules.REPO
         libraries = ['astryx', 'shadcn-ui', 'tailwindcss', 'magicui', 'motion', 'manim', 'three.js', 'excalidraw', 'rembg']
-        self.assertGreaterEqual(len(names), 35)
+        self.assertGreaterEqual(len(names), 34)
         for agent in ('claude', 'codex', 'agy'):
             self.assertEqual(names, self.names(', '.join(f'skill {name}' for name in names), agent, repo), agent)
             self.assertEqual(names, self.names(', '.join(f'/{name}' for name in names), agent, repo), agent)

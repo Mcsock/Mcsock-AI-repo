@@ -25,7 +25,6 @@ $repos = @(
     [PSCustomObject]@{ Cat = "tools";       Name = "agent-reach";       Url = "https://github.com/Panniantong/Agent-Reach.git" },
     [PSCustomObject]@{ Cat = "tools";       Name = "skillspector";      Url = "https://github.com/NVIDIA/SkillSpector.git" },
     [PSCustomObject]@{ Cat = "tools";       Name = "ponytail";          Url = "https://github.com/DietrichGebert/ponytail.git" },
-    [PSCustomObject]@{ Cat = "tools";       Name = "skill-autopilot";   Url = "https://github.com/deepshal99/skill-autopilot.git" },
     [PSCustomObject]@{ Cat = "tools";       Name = "agent-desktop";     Url = "https://github.com/vercel-labs/agent-desktop.git" },
     [PSCustomObject]@{ Cat = "tools";       Name = "auto-ontology";     Url = "https://github.com/NVIDIA/auto-ontology.git" },
     [PSCustomObject]@{ Cat = "tools";       Name = "design-md";         Url = "https://github.com/google-labs-code/design.md.git" },

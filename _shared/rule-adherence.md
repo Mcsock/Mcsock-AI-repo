@@ -25,10 +25,9 @@ Researched 2026-12-26.
 
 ## Applied to this repo
 These points are our conclusions from the research.
-1. `skill-autopilot` tells the agent to load a skill for a 1% match. The global rules tell it to use the minimum number of skills. The global rules have priority.
-2. Write a necessary step as a condition and an action: "Before you edit code, load `karpathy-guidelines`".
-3. Use a hook only for a rule that agents continue to break. The owner tried 32 hook rules and then used a [lean set](rule-hooks.md).
-4. `check-icm.ps1` makes sure that links and contracts are correct. It does not show that agents obey a rule. Use the session logs for that.
+1. Write a necessary step as a condition and an action: "Before you edit code, load `karpathy-guidelines`".
+2. Use a hook only for a rule that agents continue to break. The owner tried 32 hook rules and then used a [lean set](rule-hooks.md).
+3. `check-icm.ps1` makes sure that links and contracts are correct. It does not show that agents obey a rule. Use the session logs for that.
 
 ## Terms
 Load [asd-ste100](../skills/asd-ste100/SKILL.md) for the writing rules. Use Strict mode for rules, instructions and specs. Use STE-flavored mode for the README. Keep code, paths, commands and the names of skills as they are.

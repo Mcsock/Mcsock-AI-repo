@@ -1,6 +1,6 @@
 # Mcsock-AI-repo
 
-This repo holds 35 vendored AI repos in `skills/`, `design/`, `mcp-servers/` and `tools/`. Our rules and config are in `personal-config/`. Order: **ICM when applicable -> Global Rules -> Task Router -> Verification**.
+This repo holds 34 vendored AI repos in `skills/`, `design/`, `mcp-servers/` and `tools/`. Our rules and config are in `personal-config/`. Order: **ICM when applicable -> Global Rules -> Task Router -> Verification**.
 
 ## Routing
 
