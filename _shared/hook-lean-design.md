@@ -1,135 +1,124 @@
 ---
-title: Thiết kế hook gọn
+title: Lean hook design
 type: reference
-description: Vì sao bộ hook rút từ 32 luật còn 6 việc, với research trước khi code là bắt buộc.
+description: Why the hook set changed from 32 rules to six jobs, with necessary research before code.
 ---
 
-# Thiết kế hook gọn
+# Lean hook design
 
-Trạng thái: **đã duyệt và viết xong** (2026-12-27). Codex và agy đã theo cùng bộ này trong ngày, theo yêu cầu của chủ repo. Hành vi hiện tại ở [rule-hooks.md](rule-hooks.md); trang này giữ lý do.
+Status: **approved and complete** (2026-12-27). Codex and agy got the same set on that day, because the owner asked for it. The current behavior is in [rule-hooks.md](rule-hooks.md). This page keeps the reasons.
 
-## Vì sao đổi
+## Reasons for the change
 
-- Luật research cho yêu cầu mới chặn 6 lần, cả 6 lần chỉ gửi lại lệnh, vì chính lời nhắc cho phép vậy. Sai ở cách chặn,
-  không phải ở luật: lần chặn phải research thật mới qua (phiên mẫu, 1 lần) thì có tác dụng.
-- Luật graphify chặn 2 lần và design 1 lần, đều nhầm.
-  Đây là log một ngày, phần lớn là lúc sửa chính bộ hook.
-- Các lần báo nhầm của graphify và design đều do hook đoán một lệnh shell sẽ ghi file nào. Đoán vẫn sót khi code đổi qua script.
-- `scripts/rule_hooks.py` đã dài 1.410 dòng, nên mỗi lần sửa lại sinh lỗi mới.
+- The research rule for a new request refused six times. Each time, the agent only sent the command again, because the message permitted it. The method was wrong, not the rule. One refusal in a sample session let the edit pass only after real research, and it had the correct effect.
+- The graphify rule refused two times and the design rule one time. All three refusals were wrong. This is the log of one day, and most of the work was on the hooks themselves.
+- The false reports of graphify and design occurred because the hook predicted which file a shell command would write. The prediction also missed code that a script changed.
+- `scripts/rule_hooks.py` had 1,410 lines. Thus each change caused new errors.
 
-## Nguyên tắc
+## Principles
 
-1. Hook chỉ giữ luật không có ngoại lệ và máy kiểm được. Luật cần phán đoán nằm trong `CLAUDE.md` và skill.
-2. Không đoán lệnh shell trước khi chạy. Cuối lượt mới xem Git cho thấy file nào thật sự đổi.
-3. Đưa sẵn thứ cần đọc, thay vì chặn rồi bắt đi đọc.
-4. Mỗi lượt nhắc nhiều nhất một lần.
+1. A hook keeps only a rule that has no exception and that a machine can check. A rule that needs judgment is in `CLAUDE.md` or in a skill.
+2. Do not predict the effect of a shell command. At the end of the turn, Git shows which files changed.
+3. Give the necessary text at the start. Do not refuse an edit only to make the agent read.
+4. Remind a maximum of one time for each turn.
 
-## Sáu việc
+## Six jobs
 
-### 1. Mở phiên: đưa sẵn hai skill
+### 1. Session start: give the two skills
 
-- `SessionStart` (khi mở mới, `/clear`, sau khi nén) đưa nội dung `karpathy-guidelines` và `ponytail` vào phiên.
-  Subagent nhận qua `SubagentStart`. Mở lại phiên cũ thì không đưa nữa vì nội dung đã có.
-- Hai skill dài khoảng 5.500 ký tự, giới hạn là 10.000. Tốn khoảng 1.400 token mỗi lần, kể cả phiên không sửa code.
-- Quá giới hạn hoặc thiếu skill thì chỉ nêu tên skill cần nạp.
+- `SessionStart` gives the content of `karpathy-guidelines` and `ponytail`. It does this for a new session, after `/clear` and after compaction. A subagent gets it through `SubagentStart`. A resumed session does not get it again, because the content is already there.
+- The two skills have approximately 5,500 characters. The limit is 10,000. The cost is approximately 1,400 tokens each time, also for a session without code edits.
+- If the text is longer than the limit, or if a skill is missing, the hook only names the skills to load.
 
-### 2. Research trước khi code: bắt buộc
+### 2. Necessary research before code
 
-Mục đích: dùng lại thứ có sẵn và biết edge case trước khi viết, thay vì tự viết rồi sửa lỗi.
+The purpose is to use an existing solution and to know the edge cases before the agent writes code.
 
-- **Thứ tự tìm**, đưa vào lúc mở phiên, dừng khi đủ: code của project, thư viện đã cài và repo có sẵn trên máy, Context7 hoặc
-  tài liệu chính thức, repo và issue trên GitHub, rồi Stack Overflow và cộng đồng. Chép code thì xem giấy phép trước.
-- **Trước khi sửa:** `PreToolUse` chỉ gắn vào `Edit`, `Write`, `NotebookEdit`, và chỉ xét file code. Chưa research cho yêu cầu
-  này thì từ chối. Gửi lại y nguyên vẫn bị từ chối.
-- **Yêu cầu chỉ làm tiếp việc cũ:** ghi một dòng `Nguồn cũ: <link hoặc file>`. Hook đối chiếu với những gì đã tra trong phiên,
-  không khớp thì vẫn từ chối. Nhờ vậy câu như "làm luôn" không phải tra lại từ đầu.
-- **Cuối lượt:** code đổi bằng cách nào, kể cả qua script, mà lượt đó không có research hoặc `Nguồn cũ` thì nhắc. Câu trả lời
-  cuối phải có `Nguồn:` (đã dùng lại gì, từ đâu) và `Edge case:` (đã biết gì, test nào kiểm).
-- **Token:** theo ngân sách sẵn có trong `CLAUDE.md` (sửa nhỏ 2.000 đến 4.000). Ưu tiên Context7 và `gh search`, chỉ đọc
-  đoạn cần. Đọc trang dài bằng subagent giữ phiên chính gọn nhưng tổng token vẫn tốn.
-- **Giới hạn:** hook biết đã tra và có ghi nguồn, không biết tra có kỹ không. Một lần tìm qua loa vẫn qua được, nên dòng
-  `Nguồn:` và `Edge case:` là để chủ repo nhìn thấy.
+- **Search sequence**: The hook gives it at session start. The agent stops when it has sufficient information.
+  1. The code of the project.
+  2. Installed libraries and repos on the computer.
+  3. Context7 or the official documentation.
+  4. Repos and issues on GitHub.
+  5. Stack Overflow and the community.
+- Before the agent copies code, it reads the license.
+- **Before an edit**: `PreToolUse` applies only to `Edit`, `Write` and `NotebookEdit`, and only to code files. If there is no research for this request, the hook refuses. The same call sent again is also refused.
+- **A request that continues earlier work**: The agent writes the line `Nguồn cũ: <link or file>`. The hook compares it with the searches of the session. If there is no match, it refuses. Thus the agent does not do the research again for "do it now".
+- **End of the turn**: If code changed in any way without research or `Nguồn cũ`, the hook reminds. The last reply must have `Nguồn:` (what was reused and from where). It must also have `Edge case:` (what is known and which test covers it).
+- **Tokens**: Use the token targets in `CLAUDE.md` (2,000 to 4,000 for a small edit). Use Context7 and `gh search` first, and read only the necessary part. A subagent that reads a long page keeps the main session small, but the total cost stays.
+- **Limit**: The hook knows that a search occurred and that a source is written. It does not know if the search was good. Thus the lines `Nguồn:` and `Edge case:` are for the owner.
 
-### 3. Thư mục upstream: dùng quyền, không dùng hook
+### 3. Upstream folders: use permissions, not a hook
 
-- `.claude/settings.json` của repo cấm sửa: `Edit(/skills/*/**)`, `Edit(/design/*/**)`, `Edit(/mcp-servers/*/**)`,
-  `Edit(/tools/*/**)`. `CONTEXT.md` ngay dưới bốn thư mục này vẫn sửa được.
-- Quyền này không chặn được script tự ghi file, nên cuối lượt Git kiểm lại và nêu tên file bị đổi.
-- `scripts/sync-upstream.ps1` vẫn chạy được. Lượt đó sẽ có một lời nhắc, trả lời là do đồng bộ.
+- `.claude/settings.json` of this repo denies `Edit(/skills/*/**)`, `Edit(/design/*/**)`, `Edit(/mcp-servers/*/**)` and `Edit(/tools/*/**)`. The agent can edit the `CONTEXT.md` directly below these four folders.
+- These permissions do not stop a script that writes a file. Thus Git checks again at the end of the turn, and the hook names each changed file.
+- `scripts/sync-upstream.ps1` still operates. That turn gets one reminder. Answer that the sync made the change.
 
-### 4. Cuối lượt: test
+### 4. End of the turn: tests
 
-- Code đổi trong lượt mà sau lần đổi cuối không thấy test nào đạt thì nhắc chạy test.
-- Giữ cách nhận kết quả test hiện có, gồm test song song. Bỏ yêu cầu xem đủ diff.
-- Mã hook cũng theo luật này: hook không tự chạy doctor cuối lượt nữa, nên không còn chờ 26 đến 30 giây.
+- If code changed in the turn and no test passed after the last change, the hook reminds about tests.
+- The method to find test results stays, also for parallel tests. The hook does not ask the agent to read the full diff.
+- The hook code obeys the same rule. The hook does not run the doctor at the end of a turn. Thus there is no wait of 26 to 30 seconds.
 
-### 5. Cuối lượt: comment
+### 5. End of the turn: comments
 
-- So phần code đổi trong lượt, có comment hoặc docstring mới thì nhắc xóa, trừ khi chủ repo yêu cầu.
-- File do lệnh như `specify init` sinh ra có thể bị nhắc một lần. Chấp nhận, để bỏ được phần nhận diện lệnh đó.
+- The hook compares the code that changed in the turn. If there is a new comment or docstring, it reminds the agent to remove it, unless the owner asked for it.
+- The hook can remind one time about a file that a command such as `specify init` made. We accept this, because the code that identified such commands is gone.
 
-### 6. Nhắc nhẹ, không chặn
+### 6. Notes that do not refuse
 
-- Mở phiên: một dòng cho mỗi thứ có thật trong project, gồm `PROGRESS.md`, `spec.md` và `tasks.md` còn việc mở,
-  `graphify`, tài liệu design.
-- Riêng repo này: cuối lượt vẫn chạy `check-icm.ps1` khi `.md` hoặc `.json` đổi (khoảng 3 giây), bỏ qua `graphify-out/`.
+- Session start: one line for each item that exists in the project. The items are `PROGRESS.md`, `spec.md` and `tasks.md` with open tasks, `graphify` and a design document.
+- Only this repo: at the end of the turn, the hook runs `check-icm.ps1` if an `.md` or `.json` file changed. This takes approximately 3 seconds. It ignores `graphify-out/`.
 
-## Cách chạy
+## Operation
 
-| Sự kiện | Việc |
+| Event | Job |
 |---|---|
-| `SessionStart`, `SubagentStart` | Việc 1, thứ tự tìm của việc 2 và phần nhắc của việc 6 |
-| `UserPromptSubmit` | Chụp trạng thái Git nếu chưa có ảnh chụp đang mở. `git status` ở repo này đo được 0,3 giây |
-| `PreToolUse` của `Edit`, `Write`, `NotebookEdit` | Việc 2, chỉ với file code |
-| `Stop` | So với ảnh chụp, gộp việc 2, 3, 4, 5 và ICM vào một lời nhắc, rồi đóng ảnh chụp |
+| `SessionStart`, `SubagentStart` | Job 1, the search sequence of job 2 and the notes of job 6 |
+| `UserPromptSubmit` | Record the Git state if there is no open snapshot. `git status` takes 0.3 seconds in this repo |
+| `PreToolUse` for `Edit`, `Write`, `NotebookEdit` | Job 2, only for code files |
+| `Stop` | Compare with the snapshot. Put jobs 2, 3, 4, 5 and ICM in one reminder. Then close the snapshot |
 
-- Không còn hook trước lệnh shell, nên không lệnh nào bị chậm hay bị đoán nhầm.
-- Khi `stop_hook_active` là true thì cho kết thúc, đúng như tài liệu khuyên. Lời nhắc dùng `additionalContext`, không
-  hiện thành lỗi.
-- Tin nhắn gửi giữa lượt không chụp lại, nên phần đổi trước đó không bị quên.
-- Hook hỏng thì cho qua, báo một dòng và ghi log.
+- There is no hook before a shell command. Thus no command becomes slow, and there is no wrong prediction.
+- If `stop_hook_active` is true, the turn can end, as the documentation recommends. The reminder uses `additionalContext`, and it does not show as an error.
+- A message during a turn makes no new snapshot. Thus the hook does not lose the earlier changes.
+- If the hook fails, the call passes. The hook shows one line and writes to the log.
 
-## Được và mất
+## Advantages and disadvantages
 
-| Được | Mất |
+| Advantage | Disadvantage |
 |---|---|
-| Không còn lệnh shell nào bị chặn nhầm | Trừ research, lỗi chỉ bị phát hiện cuối lượt, sau khi file đã đổi |
-| Research không lách được bằng cách gửi lại lệnh | Sửa nhỏ cũng phải tra hoặc ghi nguồn cũ |
-| Hai skill luôn có trong phiên | 1.400 token cho cả phiên không code |
-| Đổi code bằng cách nào cũng bị thấy | Project không có Git chỉ còn lời nhắc lúc mở phiên |
-| Còn 15 luật nhỏ để kiểm, thay vì 32 | Không còn ép graphify, design, đọc spec, xem diff |
+| No wrong refusal of a shell command | Except for research, the hook finds an error only at the end of the turn, after the file changed |
+| The agent cannot get past the research rule with the same command | A small edit also needs research or an earlier source |
+| The two skills are always in the session | 1,400 tokens also for a session without code |
+| The hook sees each code change | In a project without Git, only the text at session start remains |
+| 15 small rules to test, not 32 | The hook does not enforce graphify, design, the spec or the diff |
 
-Hook vẫn không chứng minh được là skill đã được làm theo, chỉ chứng minh nội dung đã có trong phiên.
+The hook does not show that the agent obeyed a skill. It shows only that the content was in the session.
 
-## Luật để kiểm
+## Rules to test
 
-`START-SKILL`, `START-NOTES`, `GATE-RESEARCH`, `STOP-SOURCE`, `GUARD-UPSTREAM`, `STOP-TEST`, `STOP-COMMENT`, `STOP-ICM`,
-`STOP-ONCE`, `STOP-SILENT` (không đổi gì thì im lặng), `SAFE-OUTPUT`, `SAFE-INPUT`, `SAFE-SPEED`, `SAFE-LOG`, `SAFE-INSTALL`.
+`START-SKILL`, `START-NOTES`, `GATE-RESEARCH`, `STOP-SOURCE`, `GUARD-UPSTREAM`, `STOP-TEST`, `STOP-COMMENT`, `STOP-ICM`, `STOP-ONCE`, `STOP-SILENT` (no change, no message), `SAFE-OUTPUT`, `SAFE-INPUT`, `SAFE-SPEED`, `SAFE-LOG`, `SAFE-INSTALL`.
 
-Doctor gộp vào bộ test. Lệnh `check` riêng chỉ so bản đang cài với mã nguồn.
+The doctor is part of the test set. The separate command `check` only compares the installed hooks with the source.
 
-## Thứ tự làm
+## Sequence of the work
 
-1. Nên commit bộ hiện tại làm điểm quay lại, khi chủ repo đồng ý. Chưa commit thì vẫn cài lại được bộ cũ, vì
-   `scripts/rule_hooks.py` không bị sửa.
-2. Viết test trước, rồi viết `scripts/claude_hooks.py` mới. Thực tế khoảng 330 dòng, vì gọi lại hàm trong
-   `scripts/rule_hooks.py` thay vì chép.
-3. Rút gọn constitution và tài liệu. Sửa câu "always load" hai skill trong `CLAUDE.md` toàn cục và bản mẫu.
-4. Cài cho Claude, chạy bốn phiên mẫu: sửa code, làm tiếp việc cũ, chỉ hỏi đáp, sửa qua script. Muốn quay lại thì cài lại bộ cũ.
-5. Dùng thử một tuần. Luật nào nhắc nhầm quá nửa số lần thì bỏ. Chỉ thêm luật khi cùng một lỗi thật xảy ra hai lần.
-6. Codex và agy: chủ repo cho làm luôn, không chờ hết tuần. Phần khác nhau ở [codex-hooks.md](codex-hooks.md) và [agy-hooks.md](agy-hooks.md).
+1. Commit the old set as a point of return, if the owner agrees. Without a commit, you can still install the old set, because `scripts/rule_hooks.py` does not change.
+2. Write the tests first. Then write the new `scripts/claude_hooks.py`. It has approximately 330 lines, because it calls functions in `scripts/rule_hooks.py`.
+3. Make the constitution and the documents shorter. Correct the "always load" text about the two skills in the global `CLAUDE.md` and its template.
+4. Install for Claude and run four sample sessions: a code edit, continued work, only questions, and an edit by a script. To go back, install the old set.
+5. Use the set for one week. Remove a rule if more than half of its reminders are wrong. Add a rule only after the same real error occurs two times.
+6. Codex and agy: the owner permitted this work before the end of the week. The differences are in [codex-hooks.md](codex-hooks.md) and [agy-hooks.md](agy-hooks.md).
 
-## Còn phải thử khi làm
+## Questions at the time of the design
 
-- Nội dung skill đưa vào lúc mở phiên có được làm theo như khi nạp bằng công cụ `Skill` hay không.
-- Dòng `Nguồn cũ` viết ngay trước lệnh sửa đã có trong transcript lúc `PreToolUse` chạy chưa. Nếu chưa thì chuyển việc đối
-  chiếu dòng này sang cuối lượt.
-- Quyền `Edit(/tools/*/**)` có khớp đúng trên Windows và có chặn `sed`, `>` trong Bash hay không.
-- Thời gian chụp Git ở mỗi tin nhắn.
+- Does the agent obey skill content from session start as it does with the `Skill` tool?
+- Is a `Nguồn cũ` line already in the transcript when `PreToolUse` runs for the next edit? If not, move this check to the end of the turn.
+- Does `Edit(/tools/*/**)` match correctly on Windows? Does it stop `sed` and `>` in Bash?
+- How much time does the Git snapshot take for each message?
 
-## Nguồn
+## Sources
 
-[Hooks](https://code.claude.com/docs/en/hooks), [hướng dẫn hook](https://code.claude.com/docs/en/hooks-guide),
-[quyền](https://code.claude.com/docs/en/permissions), [skill](https://code.claude.com/docs/en/skills),
-[thực hành tốt](https://code.claude.com/docs/en/best-practices), log thật trong
-[evidence.md](../specs/001-complete-claude-hook/evidence.md).
+- [Hooks](https://code.claude.com/docs/en/hooks), [hook guide](https://code.claude.com/docs/en/hooks-guide), [permissions](https://code.claude.com/docs/en/permissions).
+- [Skills](https://code.claude.com/docs/en/skills), [best practices](https://code.claude.com/docs/en/best-practices).
+- The real log in [evidence.md](../specs/001-complete-claude-hook/evidence.md).

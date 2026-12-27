@@ -9,7 +9,7 @@ description: Global rules, sanitized config templates and sync.
 ## Inputs
 - Reference: `../CONTEXT.md`
 
-`<MCSOCK_REPO>` and `<USERPROFILE>` are filled in on install.
+The installer replaces `<MCSOCK_REPO>` and `<USERPROFILE>` with the real paths.
 
 | File | Installs to |
 |---|---|
@@ -23,10 +23,13 @@ description: Global rules, sanitized config templates and sync.
 | [rule hooks](../_shared/rule-hooks.md) | `~/.claude/settings.json`, only with `claude_hooks.py install` |
 | [Codex hooks](../_shared/codex-hooks.md) | `~/.codex/hooks.json`, only with `codex_hooks.py install` |
 | [Antigravity hooks](../_shared/agy-hooks.md) | `~/.gemini/config/hooks.json`, only with `agy_hooks.py install` |
-| [skills.json](skills.json) | Skill registry: 15 core, 5 packs (Codex `skills-vault/`, Antigravity `plugins/pack-*`) |
+| [skills.json](skills.json) | Skill registry: 16 core, 5 packs (Codex `skills-vault/`, Antigravity `plugins/pack-*`) |
 | [tooling-inventory.md](tooling-inventory.md) | Reference only |
 
-Install and update with [Agent Doctor](../_shared/agent-doctor.md). Export local rules with `scripts/sync-personal-config.ps1 -Mode Export`.
+To install or update, use [Agent Doctor](../_shared/agent-doctor.md). To copy the local rules to this repo, run `scripts/sync-personal-config.ps1 -Mode Export`.
+
+## Broken on purpose
+The same rules are in the files of the three agents, because each agent reads only its own files. The Task Router table is also in [routing-matrix.md](../_shared/routing-matrix.md). If you change a shared rule, change it in each file.
 
 ## Check
-`scripts/check-icm.ps1` passes.
+`scripts/check-icm.ps1` exits 0. `scripts/agent-doctor.ps1 -Check` finds the same Task Router table in each file.

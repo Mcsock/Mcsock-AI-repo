@@ -24,12 +24,25 @@ Researched 2026-12-26.
 - Codex stops adding `AGENTS.md` content at 32 KiB by default: [Codex docs](https://developers.openai.com/codex/guides/agents-md).
 
 ## Applied to this repo
-Inferences from the research. Hooks now cover 3 and 5.
-1. Size is not the problem: the three rule files are about 3 KB each.
-2. `skill-autopilot` asks for a skill on any 1% match; the rules ask for the fewest skills. Remove one of the two.
-3. "Start here" reads as a suggestion. Write the must-do steps as triggers: "Before editing code, load `karpathy-guidelines`".
-4. Enforce at most one or two rules by hook. Leave the rest as guidance. The owner tried 32, then went back to a [lean set](rule-hooks.md).
-5. `check-icm.ps1` and the tests check that rule text exists, not that agents follow it. Measure from session logs: skill loaded before the first code edit.
+These points are our conclusions from the research.
+1. `skill-autopilot` tells the agent to load a skill for a 1% match. The global rules tell it to use the minimum number of skills. The global rules have priority.
+2. Write a necessary step as a condition and an action: "Before you edit code, load `karpathy-guidelines`".
+3. Use a hook only for a rule that agents continue to break. The owner tried 32 hook rules and then used a [lean set](rule-hooks.md).
+4. `check-icm.ps1` makes sure that links and contracts are correct. It does not show that agents obey a rule. Use the session logs for that.
+
+## Terms
+Load [asd-ste100](../skills/asd-ste100/SKILL.md) for the writing rules. Use Strict mode for rules, instructions and specs. Use STE-flavored mode for the README. Keep code, paths, commands and the names of skills as they are.
+
+Use these terms, and only with these meanings:
+
+| Term | Meaning |
+|---|---|
+| user | The person who writes the request |
+| owner | The user who owns this repo. Only the owner approves Codex hooks and changes to the constitution |
+| load a skill | Start it with the `Skill` tool or its `/` command. In Codex and Antigravity: read the full `SKILL.md` |
+| upstream folder | A vendored repo in `skills/`, `design/`, `mcp-servers/` or `tools/` |
+| refuse | A hook stops an edit before it occurs |
+| remind | A hook shows open items at the end of a turn, one time for each request |
 
 ## Check
-`scripts/check-icm.ps1` passes.
+`scripts/check-icm.ps1` exits 0. Read each changed rule and look for a second meaning.

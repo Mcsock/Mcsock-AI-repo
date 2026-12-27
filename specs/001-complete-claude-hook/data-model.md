@@ -1,44 +1,42 @@
-# Data Model: Hoàn thiện hook Claude Code
+# Data Model: Complete the Claude Code hook
 
-Không có cơ sở dữ liệu. Đây là các dữ liệu mà hook và doctor dùng để quyết định.
+There is no database. These are the data that the hook and the doctor use for a decision.
 
-## Bước còn thiếu
+## Missing step
 
-| Trường | Ý nghĩa | Quy tắc |
+| Field | Meaning | Rule |
 |---|---|---|
-| tên | skill, research, graphify, design, hoặc một file phải đọc | Mỗi file của feature là một bước riêng |
-| đã làm | có lần gọi thành công trong transcript | Lần gọi lỗi không tính |
-| câu nhắc | việc cần làm | Mọi bước thiếu nằm trong cùng một lời từ chối |
+| name | skill, research, graphify, design, or a file to read | Each file of the feature is a separate step |
+| done | the transcript has a successful call | A failed call does not count |
+| message | the work to do | All missing steps are in one refusal |
 
-Một file của feature: **không tồn tại** (không đòi) → **chưa đọc** (từ chối) → **đã đọc** (cho qua). Khi `tasks.md`
-được tạo, nó chuyển từ trạng thái đầu sang trạng thái hai. Khi phiên bị nén, file **đã đọc** trở lại **chưa đọc**.
+A file of a feature has three states: **does not exist** (not necessary) → **not read** (refuse) → **read** (pass). When `tasks.md` is made, it moves from the first state to the second. After compaction, a **read** file becomes **not read** again.
 
-## Đích ghi của một lệnh
+## Write target of a command
 
-| Loại | Nguồn | Khi thiếu bước |
+| Type | Source | If a step is missing |
 |---|---|---|
-| chắc chắn | công cụ sửa file, chuyển hướng, đích ghi rõ trong script | Từ chối |
-| có thể | tên file code trong thân script hoặc trên dòng gọi script, khi không rõ script ghi vào đâu | Từ chối |
-| chỉ nhắc tới | tên ở phần khác của lệnh | Cho qua, `Stop` kiểm lại |
+| sure | file edit tool, redirection, a clear target in the script | Refuse |
+| possible | a code file name in the script or on its start line, if the write target is unknown | Refuse |
+| only mentioned | a name in another part of the command | Pass. `Stop` checks again |
 
-## Kết quả một mục doctor
+## Result of a doctor item
 
-| Trạng thái | Nghĩa | Ảnh hưởng mã thoát |
+| State | Meaning | Effect on the exit code |
 |---|---|---|
-| PASS | đạt | không |
-| SKIP | agent không có trên máy | không |
-| WAIT | chỉ chủ repo làm được, chỉ dùng cho LIVE-MATCH và LIVE-TRUST của Codex | không |
-| FAIL | hành vi sai, hoặc kiểm tra tự hỏng | thoát mã 1 |
+| PASS | correct | none |
+| SKIP | the agent is not on the computer | none |
+| WAIT | only the owner can do it. Used only for LIVE-MATCH and LIVE-TRUST of Codex | none |
+| FAIL | wrong behavior, or the check itself failed | exit code 1 |
 
-## Kết quả một lần chạy test
+## Result of a test run
 
-| Kết quả | Khi nào |
+| Result | Condition |
 |---|---|
-| đạt | có dấu hiệu đạt, không có dấu hiệu hỏng. Khi có nhãn, đủ số bộ |
-| hỏng | có dấu hiệu hỏng. Xóa kết quả đạt trước đó |
-| không rõ | kết quả bị giấu, thiếu bộ, hoặc không đếm được số bộ. Không đổi kết quả trước đó |
+| passed | There is a sign of a pass and no sign of a failure. For labeled results, all suites are there |
+| failed | There is a sign of a failure. This removes an earlier pass |
+| unknown | The result is hidden, a suite is missing, or the suites cannot be counted. The earlier result does not change |
 
-## File sinh ra
+## Generated file
 
-File mới, giờ ghi nằm trong khoảng của một lệnh thiết lập project đã thành công, và lệnh đó không tự ghi file code
-nào. Chỉ được miễn phần comment. Khi Claude sửa file này về sau, giờ ghi đổi và quyền miễn mất.
+This is a new file with a write time in the period of a successful project setup command. That command itself does not write a code file. Only the comment rule does not apply to it. When Claude edits the file later, the write time changes and the exemption ends.

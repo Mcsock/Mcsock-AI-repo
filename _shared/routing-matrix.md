@@ -13,9 +13,12 @@ ICM when applicable -> Global Rules -> Task Router -> Verification
 
 ## Task Router
 
-Select one row per step from the task goal and stack. Prefer the smallest useful set, usually 1–3 skills. Load only needed references. Check installed CLI capabilities before relying on a new flag. Use a plugin that covers the task, then an available CLI before enabling an optional MCP server.
+- Use one row for each step. Select it from the goal and the stack.
+- Use the minimum number of skills, usually 1 to 3. Load only the references that the step needs.
+- Before you use a CLI or a flag, make sure that it is available.
+- Use a plugin first. If there is no plugin, use a CLI. Use an optional MCP server last.
 
-| Goal | Start here | Verify |
+| Goal | Use first | Verify |
 |---|---|---|
 | Quick fix | karpathy-guidelines, no-gold-plating, focused search | Reproduce and rerun the smallest check |
 | Design | ui-ux-pro-max, one design guide, browser tools | Inspect the affected states and viewport sizes |
@@ -25,11 +28,14 @@ Select one row per step from the task goal and stack. Prefer the smallest useful
 | Research | research, first-party sources, relevant community evidence | Separate verified facts from hypotheses |
 | Desktop automation | agent-desktop-windows or chrome-devtools for browser tasks | Observe current state and confirm the result |
 
-Reference budgets per step range from 500–1,500 tokens for a question to 2,000–4,000 for a small edit and up to 8,000 for complex work. These are targets. Split broad investigations by phase.
+Reference budgets for each step: 500–1,500 for a question, 2,000–4,000 for a small edit, 8,000 maximum for complex work. Divide a broad investigation into phases.
 
 ## Extra picks by project
 
-Add only what the active step needs. A single-track task loads only its Design or Backend side. Quick fixes skip `spec-kit` and `icm-architect`. Keep standard framework layouts.
+- Add only the items that the current step needs.
+- For a design task, do not load backend tools. For a backend task, do not load design tools.
+- For a quick fix, do not load `spec-kit` or `icm-architect`.
+- Do not change the standard folder layout of a framework.
 
 | Project | Add |
 |---|---|
@@ -40,6 +46,6 @@ Add only what the active step needs. A single-track task loads only its Design o
 | Video and images | `remotion-skills`, `manim`, `excalidraw`, `rembg` |
 | API or database | `tdd`, `context7`, `auto-ontology` for large SQL |
 | Unfamiliar codebase | `graphify` (large projects), `codebase-design` |
-| New app | `grill-me`, `spec-kit`, `tdd` |
+| New app | `grill-me`, `tdd`. Add `spec-kit` only if the user asks for it |
 | Quality and security | `code-review`, `ponytail`, `skillspector` |
 | CLI, desktop, binaries | `cli-anything`, `agent-desktop`, `rea`, `universal-modder` |

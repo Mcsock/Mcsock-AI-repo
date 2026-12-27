@@ -1,27 +1,37 @@
 # Mcsock-AI-repo
 
-34 vendored AI repos in `skills/`, `design/`, `mcp-servers/`, `tools/`, plus `personal-config/`. Order: **ICM when applicable -> Global Rules -> Task Router -> Verification**.
+This repo holds 35 vendored AI repos in `skills/`, `design/`, `mcp-servers/` and `tools/`. Our rules and config are in `personal-config/`. Order: **ICM when applicable -> Global Rules -> Task Router -> Verification**.
 
 ## Routing
 
-| Need | Read |
+| Task | Read |
 |---|---|
-| Add, move or route a folder or doc | [icm-architect](skills/icm-architect/SKILL.md) before the first file, then [CONTEXT.md](CONTEXT.md) |
-| A Spec Kit phase the owner names | Load its `speckit-*` skill first, then only the files of the feature in `.specify/feature.json` that the phase names |
-| Global rules, config sync | [personal-config](personal-config/CONTEXT.md) |
-| Pick tools for a task | [routing-matrix.md](_shared/routing-matrix.md) |
+| Add, move or route a folder or document | Load [icm-architect](skills/icm-architect/SKILL.md) before the first change. Then read [CONTEXT.md](CONTEXT.md) |
+| Write or change a document | Load [asd-ste100](skills/asd-ste100/SKILL.md) first. Use the [terms](_shared/rule-adherence.md#terms) |
+| Do a Spec Kit phase that the user names | Load its `speckit-*` skill first. Then read [specs](specs/CONTEXT.md) |
+| Change global rules or sync config | [personal-config](personal-config/CONTEXT.md) |
+| Select tools for a task | [routing-matrix.md](_shared/routing-matrix.md) |
 | Design, UI, motion, media | [design-guide.md](_shared/design-guide.md) |
-| Backend, data, QA, automation, RE | [backend-guide.md](_shared/backend-guide.md) |
-| Rule hooks | [Claude Code](_shared/rule-hooks.md), [Codex](_shared/codex-hooks.md) or [Antigravity](_shared/agy-hooks.md) |
-| Change or check a hook | [Constitution](.specify/memory/constitution.md), then [Hook doctor](_shared/rule-hooks.md#hook-doctor) |
+| Backend, data, QA, automation, reverse engineering | [backend-guide.md](_shared/backend-guide.md) |
+| Learn what a hook does | [Claude Code](_shared/rule-hooks.md), [Codex](_shared/codex-hooks.md) or [Antigravity](_shared/agy-hooks.md) |
+| Change or check a hook | [Constitution](.specify/memory/constitution.md). Then [Hook doctor](_shared/rule-hooks.md#hook-doctor) |
 | Review the hook log | [Log and audit](_shared/rule-hooks.md#log-and-audit) |
-| Codex or Gemini from Claude Code | [anti-claudex](anti-claudex/CONTEXT.md) |
+| Use Codex or Gemini from Claude Code | [anti-claudex](anti-claudex/CONTEXT.md) |
 | MCP servers | [mcp-servers](mcp-servers/CONTEXT.md) |
-| Install, upstream sync | [agent-install.md](_shared/agent-install.md) |
+| Install, or sync from upstream | [agent-install.md](_shared/agent-install.md) |
+| Other guide or script | [_shared](_shared/CONTEXT.md) or [scripts](scripts/CONTEXT.md) |
 
 ## Invariants
 
-1. One task profile per step, under 8,000 tokens. Verify the result.
-2. Never edit inside upstream folders; keep their names.
-3. A skill that is not installed: find its path in [skills.json](personal-config/skills.json). Check a CLI exists before calling it.
-4. After edits run `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1`; check installs with `scripts/agent-doctor.ps1 -Check`. After every change to hook code run `python -X utf8 scripts/hook_doctor.py` (includes the hook tests); after `agent_doctor.py`, its `scripts/test_*.py`.
+1. Use one row for each step. Load less than 8,000 tokens for a step.
+2. An upstream folder is a vendored repo, for example `skills/spec-kit/`. Do not edit files in it. Do not change its name.
+3. If a skill is not installed, find its path in [skills.json](personal-config/skills.json).
+
+## Check
+
+| After you change | Run |
+|---|---|
+| A document or JSON file | `powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1` |
+| An installed rule or skill | `scripts/agent-doctor.ps1 -Check` |
+| Hook code | `python -X utf8 scripts/hook_doctor.py` |
+| Another script | Its `scripts/test_*` file |

@@ -1,7 +1,7 @@
 ---
 title: skills shelf
 type: shelf
-description: 8 vendored skill packs.
+description: 9 vendored skill packs.
 ---
 
 # skills shelf
@@ -9,11 +9,12 @@ description: 8 vendored skill packs.
 ## Inputs
 - Reference: `../CONTEXT.md`
 
-Open one pack at a time. Folder names must match `sync-upstream.ps1`.
+Open one pack at a time. The folder names must match `scripts/sync-upstream.ps1`.
 
 | Name | Entry | Load when |
 |---|---|---|
 | `icm-architect` | [open](icm-architect/SKILL.md) | Build or restructure a workspace |
+| `asd-ste100` | [open](asd-ste100/SKILL.md) | You write or change a document |
 | `karpathy-skills` | [open](karpathy-skills/skills/karpathy-guidelines/SKILL.md) | Any code change |
 | `fable-5-skills` | [open](fable-5-skills/SKILL.md) | Session discipline |
 | `ui-ux-pro-max` | [open](ui-ux-pro-max/.claude/skills/ui-ux-pro-max/SKILL.md) | Palette, typography, UI systems |
@@ -23,4 +24,4 @@ Open one pack at a time. Folder names must match `sync-upstream.ps1`.
 | `universal-modder` | [open](universal-modder/README.md) | Reverse engineering and modding |
 
 ## Check
-`scripts/check-icm.ps1` passes.
+`scripts/check-icm.ps1` exits 0.

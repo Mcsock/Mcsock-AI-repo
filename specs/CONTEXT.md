@@ -1,0 +1,36 @@
+---
+title: specs shelf
+type: shelf
+description: One folder per Spec Kit feature.
+---
+
+# specs shelf
+
+This folder tells what each Spec Kit feature must do, how to build it and which work is open.
+
+## Inputs
+- Working: the feature folder that `.specify/feature.json` names. That file is local and not in Git.
+- Reference: `../.specify/memory/constitution.md`
+
+Load the `speckit-*` skill of the phase first. It names the files to read. Do not read the other features.
+
+## Outputs
+Each feature has a folder `NNN-short-name/`:
+- `/speckit-specify` writes `spec.md`.
+- `/speckit-plan` writes `plan.md` and its related files.
+- `/speckit-tasks` writes `tasks.md`.
+
+The files show the status. If there is no `plan.md`, only the spec is complete. If `tasks.md` has open boxes, work is open.
+
+| Feature | Note |
+|---|---|
+| [001-complete-claude-hook](001-complete-claude-hook/spec.md) | Closed. The [lean hook set](../_shared/hook-lean-design.md) replaced it |
+| [002-load-named-skills](002-load-named-skills/spec.md) | Active |
+
+## Broken on purpose
+A Spec Kit step can use more than 8,000 tokens. The upstream skill uses 2,000 to 5,700 tokens. The step also needs the constitution and the spec. Keep the constitution and the spec short. Do not change the skill.
+
+Spec Kit makes the files in `.specify/` and `.claude/skills/speckit-*`. Do not edit them by hand. Only the constitution is ours. To update the other files, run `specify init --here --force --non-interactive --integration claude --script ps --ignore-agent-tools`.
+
+## Check
+`scripts/check-icm.ps1` exits 0. Each feature folder has a row above.

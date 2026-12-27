@@ -1,113 +1,113 @@
-# Tasks: Hoàn thiện hook Claude Code
+# Tasks: Complete the Claude Code hook
 
 **Input**: [Design documents](./)
 
 **Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/, quickstart.md
 
-**Tests**: Bắt buộc. Constitution đòi viết test hoặc kịch bản doctor cho thấy lỗi trước khi sửa mã.
+**Tests**: Necessary. The constitution asks for a test or a doctor scenario that shows the error before the code changes.
 
-**Organization**: Theo user story. US2 làm trước US1 để các bước sau không bị nhắc nhầm.
+**Organization**: By user story. US2 comes before US1, so that the next steps get no wrong reminders.
 
 ## Format: `[ID] [P?] [Story] Description`
 
-- **[P]**: chạy song song được, khác file
-- **[Story]**: user story trong spec.md
+- **[P]**: can run in parallel, different files
+- **[Story]**: user story in spec.md
 
 ## Phase 1: Setup
 
-- [X] T001 Chạy doctor đủ bộ trước khi sửa, ghi số mục đạt vào `PROGRESS.md` để so sánh
+- [X] T001 Run the full doctor before the change. Write the number of passed items in `PROGRESS.md` for a comparison
 
 ## Phase 2: Foundational
 
-**Purpose**: Constitution phải đổi trước mã
+**Purpose**: The constitution must change before the code
 
-- [X] T002 Sửa `.specify/memory/constitution.md` lên 2.0.0: GATE-SPEC, GATE-COMPACT, GATE-DESIGN, PROOF-TEST, STOP-HIDDEN, STOP-DOCTOR, LIVE-MATCH, LIVE-TRUST, mã mới GATE-ONCE và PASS-RUN, bảng ngoại lệ
+- [X] T002 Change `.specify/memory/constitution.md` to 2.0.0: GATE-SPEC, GATE-COMPACT, GATE-DESIGN, PROOF-TEST, STOP-HIDDEN, STOP-DOCTOR, LIVE-MATCH, LIVE-TRUST, the new codes GATE-ONCE and PASS-RUN, and the exception table
 
-**Checkpoint**: Doctor báo đúng hai mã mới chưa có kịch bản
+**Checkpoint**: The doctor reports exactly the two new codes without a scenario
 
-## Phase 3: User Story 2 - Kết thúc lượt chỉ nhắc việc Claude còn phải làm (P1)
+## Phase 3: User Story 2 - The end of the turn reminds only about work for Claude (P1)
 
-**Goal**: Hết nhắc nhầm vì Codex chưa đồng bộ, vì test song song và vì comment do công cụ sinh ra
+**Goal**: No wrong reminders because of the Codex sync, parallel tests or comments from a tool
 
-**Independent Test**: Doctor chỉ còn `WAIT` thì thoát mã 0 và `Stop` không nhắc
+**Independent Test**: If the doctor has only `WAIT`, it ends with exit code 0 and `Stop` does not remind
 
-- [X] T003 [US2] Viết test hỏng trong `scripts/test_hook_doctor.py`: `WAIT` không làm mã thoát là 1, `FAIL` thì có, Claude và agy lệch bản cài vẫn `FAIL`
-- [X] T004 [US2] Thêm trạng thái `WAIT` theo data-model.md mục "Kết quả một mục doctor" và contracts/hook-and-doctor.md trong `scripts/hook_doctor.py`
-- [X] T005 [US2] Viết test hỏng cho test song song (biến, nhãn, thiếu bộ, một bộ hỏng) trong `scripts/test_rule_hooks.py`
-- [X] T006 [US2] Nhận test song song theo data-model.md mục "Kết quả một lần chạy test" trong `scripts/rule_hooks.py`
-- [X] T007 [US2] Viết test hỏng cho file do công cụ thiết lập sinh ra, kể cả khi Claude sửa file đó về sau, trong `scripts/test_rule_hooks.py`
-- [X] T008 [US2] Bỏ qua comment theo data-model.md mục "File sinh ra" trong `scripts/rule_hooks.py`
-- [X] T009 [US2] Thêm các trường hợp trên vào kịch bản `proof_test` và `stop_hidden` trong `scripts/hook_doctor.py`
+- [X] T003 [US2] Write a failing test in `scripts/test_hook_doctor.py`. `WAIT` does not cause exit code 1, but `FAIL` does. A different installation of Claude or agy is still `FAIL`
+- [X] T004 [US2] Add the state `WAIT` in `scripts/hook_doctor.py`. Use "Result of a doctor item" in data-model.md and contracts/hook-and-doctor.md
+- [X] T005 [US2] Write failing tests for parallel tests (variable, label, missing suite, one failed suite) in `scripts/test_rule_hooks.py`
+- [X] T006 [US2] Accept parallel tests in `scripts/rule_hooks.py`. Use "Result of a test run" in data-model.md
+- [X] T007 [US2] Write a failing test for files from a setup tool in `scripts/test_rule_hooks.py`. Include a later edit by Claude
+- [X] T008 [US2] Ignore comments in `scripts/rule_hooks.py`. Use "Generated file" in data-model.md
+- [X] T009 [US2] Add these cases to the scenarios `proof_test` and `stop_hidden` in `scripts/hook_doctor.py`
 
-## Phase 4: User Story 1 - Việc đúng luật không bị chặn nhầm (P1)
+## Phase 4: User Story 1 - No wrong refusal of permitted work (P1)
 
-**Goal**: Chạy test không bị đòi graphify, chuỗi có mã slide không bị đòi design
+**Goal**: A test run does not need graphify. A string with slide code does not need the design guide
 
-**Independent Test**: Phát lại 3 lệnh bị chặn nhầm trong log, cả 3 được qua, các lệnh phải chặn vẫn bị chặn
+**Independent Test**: Play the 3 wrongly refused commands from the log. All 3 pass, and the commands that must be refused are still refused
 
-- [X] T010 [US1] Viết test hỏng cho tên file trong script, trên dòng gọi và ở phần khác của lệnh trong `scripts/test_rule_hooks.py`
-- [X] T011 [US1] Chỉ tìm tên trong thân script và dòng gọi script, theo data-model.md mục "Đích ghi của một lệnh", trong `scripts/rule_hooks.py`
-- [X] T012 [US1] Viết test hỏng cho mã slide trong chuỗi, chạy thật, ghi ra file, và lời nhắc xem ảnh trong `scripts/test_rule_hooks.py`
-- [X] T013 [US1] Bỏ nội dung chuỗi khi nhận diện design trong `scripts/rule_hooks.py`
-- [X] T014 [US1] Thêm kịch bản `pass_run` và trường hợp chuỗi vào `gate_design`, `stop_look` trong `scripts/hook_doctor.py`
+- [X] T010 [US1] Write failing tests for a file name in the script, on the start line and in another part of the command in `scripts/test_rule_hooks.py`
+- [X] T011 [US1] Search for names only in the script and on its start line in `scripts/rule_hooks.py`. Use "Write target of a command" in data-model.md
+- [X] T012 [US1] Write failing tests in `scripts/test_rule_hooks.py` for slide code in a string, a real run, a write to a file and the image reminder
+- [X] T013 [US1] Remove the string content for the design detection in `scripts/rule_hooks.py`
+- [X] T014 [US1] Add the scenario `pass_run` and the string case to `gate_design` and `stop_look` in `scripts/hook_doctor.py`
 
-## Phase 5: User Story 3 - Một lần từ chối nêu đủ mọi việc còn thiếu (P2)
+## Phase 5: User Story 3 - One refusal names all missing steps (P2)
 
-**Goal**: Research cho yêu cầu mới nằm chung danh sách với các bước khác
+**Goal**: Research for a new request is in the same list as the other steps
 
-**Independent Test**: Thiếu cả skill lẫn research cho yêu cầu mới thì chỉ bị từ chối một lần
+**Independent Test**: If the skills and the research for a new request are missing, there is only one refusal
 
-- [X] T015 [US3] Viết test hỏng trong `scripts/test_rule_hooks.py`
-- [X] T016 [US3] Gộp lời từ chối theo contracts/hook-and-doctor.md trong `scripts/rule_hooks.py`
-- [X] T017 [US3] Thêm kịch bản `gate_once` trong `scripts/hook_doctor.py`
+- [X] T015 [US3] Write a failing test in `scripts/test_rule_hooks.py`
+- [X] T016 [US3] Combine the refusal in `scripts/rule_hooks.py`. Use contracts/hook-and-doctor.md
+- [X] T017 [US3] Add the scenario `gate_once` in `scripts/hook_doctor.py`
 
-## Phase 6: User Story 6 - Claude nắm đủ yêu cầu và việc còn lại (P2)
+## Phase 6: User Story 6 - Claude knows the requirements and the open work (P2)
 
-**Goal**: Đọc cả `spec.md` và `tasks.md`, đọc lại sau khi nén phiên
+**Goal**: Read `spec.md` and `tasks.md`. Read them again after compaction
 
-**Independent Test**: Đọc từng file một, chỉ được qua khi đã đọc đủ file đang có
+**Independent Test**: Read one file at a time. The edit passes only after each file that exists is read
 
-- [X] T018 [US6] Viết test hỏng trong `scripts/test_rule_hooks.py`: một file, cả hai, chưa có `tasks.md`, sau khi nén, chỉ `plan.md`, chỉ lệnh speckit
-- [X] T019 [US6] Tách mỗi file thành một bước theo data-model.md mục "Bước còn thiếu" trong `scripts/rule_hooks.py`
-- [X] T020 [US6] Sửa kịch bản `gate_spec`, `gate_compact`, `stop_tasks` trong `scripts/hook_doctor.py`
+- [X] T018 [US6] Write failing tests in `scripts/test_rule_hooks.py`: one file, the two files, no `tasks.md`, after compaction, only `plan.md`, only a speckit command
+- [X] T019 [US6] Make each file a separate step in `scripts/rule_hooks.py`. Use "Missing step" in data-model.md
+- [X] T020 [US6] Change the scenarios `gate_spec`, `gate_compact` and `stop_tasks` in `scripts/hook_doctor.py`
 
-## Phase 7: User Story 4 - Hook được chứng minh trong phiên Claude thật (P2)
+## Phase 7: User Story 4 - Evidence from a real Claude session (P2)
 
-**Goal**: Có log thật cho bốn việc chính trong FR-010
+**Goal**: A real log for the four main results in FR-010
 
-**Independent Test**: `scripts/hook_audit.py` không báo thiếu log hay hook hỏng cho phiên mẫu
+**Independent Test**: `scripts/hook_audit.py` reports no missing log and no failed hook for the sample session
 
-- [X] T021 [US4] Chủ repo đồng ý, rồi chạy phiên mẫu theo `specs/001-complete-claude-hook/quickstart.md` mục 3
-- [X] T022 [US4] Ghi mã nào đã thấy trong log thật, mã nào chưa và vì sao, vào `specs/001-complete-claude-hook/evidence.md`
+- [X] T021 [US4] The owner agrees. Then run the sample session from section 3 of `specs/001-complete-claude-hook/quickstart.md`
+- [X] T022 [US4] Write in `specs/001-complete-claude-hook/evidence.md` which codes are in the real log, which are not, and why
 
-## Phase 8: User Story 5 - Sẵn sàng để đồng bộ sang Codex và agy (P3)
+## Phase 8: User Story 5 - Ready for the sync to Codex and agy (P3)
 
-**Goal**: Có danh sách hành vi đã đổi và trạng thái từng agent
+**Goal**: A list of the changed behavior and the status of each agent
 
-**Independent Test**: Danh sách khớp với kết quả doctor
+**Independent Test**: The list agrees with the doctor result
 
-- [X] T023 [US5] Viết `specs/001-complete-claude-hook/sync.md`
+- [X] T023 [US5] Write `specs/001-complete-claude-hook/sync.md`
 
 ## Phase 9: Polish
 
-- [X] T024 Phá từng hành vi mới trong `scripts/test_hook_doctor.py`, doctor phải bắt được
-- [X] T025 [P] Cập nhật `_shared/rule-hooks.md` và `_shared/agy-hooks.md`
-- [X] T026 Phát lại các lệnh thật trong log, đo thời gian theo SC-006, ghi vào `PROGRESS.md`
-- [X] T027 Chạy `python -X utf8 scripts/hook_doctor.py` và `scripts/check-icm.ps1`, xem đủ diff
+- [X] T024 Break each new behavior in `scripts/test_hook_doctor.py`. The doctor must find it
+- [X] T025 [P] Update `_shared/rule-hooks.md` and `_shared/agy-hooks.md`
+- [X] T026 Play the real commands from the log. Measure the time for SC-006 and write it in `PROGRESS.md`
+- [X] T027 Run `python -X utf8 scripts/hook_doctor.py` and `scripts/check-icm.ps1`. Read the full diff
 
 ## Dependencies & Execution Order
 
-- T001 → T002 → các user story.
-- US2 trước US1 theo plan.md. US3 và US6 cùng sửa `refusal` trong `scripts/rule_hooks.py` nên làm nối tiếp.
-- US4 cần US1, US2, US3, US6 xong. US5 cần biết mọi hành vi đã đổi.
-- Trong mỗi story: test hỏng trước, rồi sửa mã.
+- T001 → T002 → the user stories.
+- US2 is before US1, as plan.md says. US3 and US6 change `refusal` in `scripts/rule_hooks.py`, thus do them in sequence.
+- US4 needs US1, US2, US3 and US6. US5 needs the full list of changed behavior.
+- In each story: the failing test first, then the code.
 
 ### Parallel Opportunities
 
-- Hầu hết việc cùng sửa `scripts/rule_hooks.py`, nên làm nối tiếp. T025 làm song song được với T024.
-- Bốn bộ test chạy song song được khi kiểm.
+- Most tasks change `scripts/rule_hooks.py`, thus do them in sequence. T025 can run in parallel with T024.
+- The four test suites can run in parallel.
 
 ## Implementation Strategy
 
-- **MVP**: US2 và US1, vì chúng xóa mọi lần chặn nhầm và nhắc nhầm trong log.
-- Sau mỗi story, chạy đủ test của cả ba agent để giữ FR-013.
+- **MVP**: US2 and US1, because they remove each wrong refusal and reminder in the log.
+- After each story, run all tests of the three agents to keep FR-013.

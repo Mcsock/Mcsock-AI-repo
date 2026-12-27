@@ -1,98 +1,133 @@
 # Mcsock Hooks Constitution
 
-Một bộ luật gọn 17 mã cho cả ba agent. Mỗi mã in đậm là một điều kiểm được.
+This is the rule set for the three agents. It has 23 codes. Each code in bold is one rule that a test can check. There are no codes outside this list.
 
-- **Claude Code**: `scripts/claude_hooks.py`, cũng là phần lõi. **Codex**: `scripts/codex_hooks.py`. **Antigravity CLI**: `scripts/agy_hooks.py`.
-- `scripts/rule_hooks.py` giữ phần kiểm tra dùng chung. Không có mã nào ngoài danh sách này.
-- Bộ test của từng agent MUST chạy cùng một bộ kịch bản cho mọi mã. Khác biệt chỉ nằm ở bảng cuối mục luật.
+- Hook code: the core and Claude Code are in `scripts/claude_hooks.py`. Codex is in `scripts/codex_hooks.py`. Antigravity CLI (agy) is in `scripts/agy_hooks.py`. The shared checks are in `scripts/rule_hooks.py`.
+- The test suite of each agent MUST run the same scenarios for each code, except for the differences in section VI.
 
 ## Core Principles
 
-Bốn nguyên tắc: chỉ ép luật không có ngoại lệ và máy kiểm được; không đoán lệnh shell sẽ ghi gì mà xem Git cuối
-lượt; đưa sẵn thứ cần đọc thay vì chặn; mỗi lượt nhắc nhiều nhất một lần.
+There are four principles:
 
-### I. Đưa sẵn thứ cần đọc
+- Enforce only a rule that has no exception and that a machine can check.
+- Do not predict which files a shell command will write. Read Git at the end of the turn.
+- At session start, give only the catalog. Load content at the step that needs it.
+- Remind a maximum of one time for each turn.
 
-- **START-SKILL**: khi mở phiên, `/clear` và sau khi nén, nội dung `karpathy-guidelines` và `ponytail` MUST có trong phiên.
-  Subagent có thể viết code cũng MUST nhận. Quá giới hạn độ dài thì MUST nêu tên skill cần nạp.
-- **START-NOTES**: hook MUST nhắc một dòng cho mỗi thứ có thật: `PROGRESS.md`, feature Spec Kit còn việc mở, graph của
-  graphify, tài liệu design. Không có thì MUST NOT nhắc.
+### I. Start a session with the minimum
 
-### II. Research trước khi code
+The catalog contains names, descriptions and paths. The skill list with its full descriptions is part of the catalog. The owner accepts its token cost, because the agent then selects the correct skill.
 
-- **GATE-RESEARCH**: sửa file code bằng công cụ sửa file khi yêu cầu này chưa tra gì ngoài code của project MUST bị từ chối,
-  kể cả khi gửi lại y nguyên. Dòng `Nguồn cũ:` nêu đúng một nguồn đã tra trong phiên MUST được tính là đủ. Lần tra bị
-  lỗi MUST NOT được tính.
-- **GUARD-UPSTREAM**: công cụ sửa file MUST NOT đụng được vào thư mục upstream. File upstream đổi bằng cách khác MUST bị nêu
-  tên cuối lượt.
+At session start, after `/clear` and after compaction, the hook gives only the summary of the code rules and the note lines. This text MUST NOT be longer than 2,000 characters. It MUST NOT contain the content of a skill, a spec, the constitution or a document.
 
-### III. Cuối lượt
+- **START-SKILL**: A subagent that can write code MUST get the content of `karpathy-guidelines` and `ponytail`. The reason: it does not see the skills of the main session, and some types cannot load a skill. If the content is longer than 9,500 characters, the hook MUST name the skills to load. A read-only subagent MUST NOT get this content.
+- **START-NOTES**: The hook MUST give one line for each item that exists. The line only points to the file. The items are `PROGRESS.md`, a Spec Kit feature with open tasks, a graphify graph and a design document. The hook MUST NOT name an item that does not exist, or a Spec Kit feature with no open tasks.
+- **START-NAMED**: If the request names a skill, plugin or tool, the hook MUST immediately give the correct name and the way to load it. It MUST NOT give the content of the skill.
 
-- **STOP-TEST**: code đổi mà sau lần đổi cuối không thấy test đạt MUST bị nhắc. Test đang chạy nền thì chờ, không nhắc.
-- **STOP-COMMENT**: comment hoặc docstring mới trong code đổi ở lượt đó MUST bị nhắc. Comment có sẵn thì không.
-- **STOP-SOURCE**: code đổi, kể cả qua script, mà không có research, hoặc câu trả lời cuối thiếu `Nguồn:` hay `Edge case:`,
-  MUST bị nhắc.
-- **STOP-ICM**: trong repo này, `.md` hoặc `.json` đổi thì MUST chạy `check-icm.ps1` và báo khi hỏng.
-- **STOP-ONCE**: mọi thứ còn thiếu MUST nằm trong một lời nhắc, và mỗi yêu cầu MUST chỉ bị nhắc một lần.
-- **STOP-SILENT**: lượt không đổi gì MUST được im lặng. Thứ chủ repo đổi giữa hai yêu cầu MUST NOT bị tính cho agent.
+### II. Complete the steps before a file edit
 
-### IV. Hỏng thì không phá việc
+In this section, "refuse" means that the hook stops the file edit tool. The same call sent again is also refused. One refusal MUST name all missing steps and the skills to load. Thus the agent stops only one time.
 
-- **SAFE-OUTPUT**: mỗi lần chạy MUST kết thúc với mã 0 và in ra đúng định dạng JSON của agent đó, hoặc
-  không in gì. Khi hook tự hỏng, lỗi MUST hiện ở cảnh báo hoặc stderr.
-- **SAFE-INPUT**: dữ liệu vào hỏng MUST NOT biến thành lệnh từ chối, và MUST được ghi vào log là lỗi.
-- **SAFE-SPEED**: kiểm tra trước một lần sửa, khi máy không chạy việc khác, MUST xong dưới 3 giây.
-- **SAFE-LOG**: mỗi lần chạy MUST có dòng bắt đầu và dòng kết thúc trong log. Token và mật khẩu ở dạng
-  đã biết trong lệnh MUST được che. Trích đoạn comment MUST NOT vào log.
-- **SAFE-INSTALL**: cài và gỡ MUST giữ nguyên hook và cài đặt khác của người dùng.
+- **GATE-RESEARCH**: The hook MUST refuse an edit of a code file if the agent did no research for this request. The code of the project itself is not research. A line `Nguồn cũ:` that names a source from earlier in the session MUST count as research. A failed search MUST NOT count.
+- **GATE-SKILL**: The hook MUST refuse an edit of a code file if the main session did not load `karpathy-guidelines` and `ponytail`. After compaction, the session MUST load the two skills again, because they can be gone from the context. If code changed in another way before the load, the hook MUST name it at the end of the turn. A session without code edits MUST NOT need these skills.
+- **GATE-ICM**: The hook MUST refuse a new structure file if the session did not load `icm-architect`. This also applies in a Spec Kit phase. One load MUST be sufficient for the full session.
+- **GATE-NAMED**: This code applies to a request that names one or more items. If the agent loaded none of them, the hook MUST refuse a file edit in the project. A line `Chưa nạp: <name>, <reason>` for each missing name MUST be sufficient for this code. That line MUST NOT open GATE-SKILL or GATE-ICM.
+- **GUARD-UPSTREAM**: A file edit tool MUST NOT change an upstream folder. If an upstream file changes in another way, the hook MUST name it at the end of the turn.
 
-### V. Bản đang chạy phải là bản đã kiểm
+If a skill for GATE-SKILL or GATE-ICM is not installed, that code MUST let the edit pass. It MUST write this to the log and tell the user one time. These two codes refuse an edit and do not preload the skills, because only some sessions need them. A pointer line in `AGENTS.md` was not sufficient, because agents ignored it.
 
-- **LIVE-MATCH**: lệnh, bộ lọc công cụ, thời hạn và bản sao script đang đăng ký cho từng agent MUST
-  giống hệt bản mà mã nguồn hiện tại cài ra, MUST đang bật, và với Claude MUST NOT chạy chung với bộ cũ.
-- **LIVE-TRUST**: cả sáu hook Codex MUST ở trạng thái `trusted` và đang bật. Codex bỏ qua hook chưa
-  duyệt mà không báo lỗi.
+#### Structure file
 
-Chỉ chủ repo duyệt được hook Codex, nên khi hai mã này chưa đạt ở Codex, doctor MUST báo là `WAIT`: vẫn hiện,
-kèm việc cần làm, nhưng không tính là hỏng. Với Claude và agy, và khi chính lần kiểm tra bị hỏng, MUST vẫn là
-`FAIL`.
+A structure file is an `.md` file that is not in the current commit of a Git project. One or more of these conditions MUST also be true. A file that Git ignores and an upstream file MUST NOT count.
 
-### VI. Khác biệt được phép
+- Its name is `CONTEXT.md` or `AGENTS.md`.
+- It is in a subfolder that the current commit does not have. This is also true if `mkdir` made the folder before.
+- It is in this repo, in any folder.
 
-| Agent | Khác | Lý do |
+#### Load
+
+A load is a call that completes without an error. If the agent reads a `SKILL.md`, a template or a document and then does the steps by hand, this MUST NOT count.
+
+- Skill: the agent starts it with the `Skill` tool, or the owner types its `/` command. The load is valid for the full session.
+- Plugin: the agent starts a command, a skill or an agent of that plugin in this request.
+- Tool: the agent runs that CLI, or calls a tool of that MCP server, in this request.
+
+#### Name
+
+A request names an item if the words that the owner typed contain one of these:
+
+- The name of a skill, plugin, CLI or MCP server on this computer.
+- A command in the form `/name`, also if it is not installed.
+
+These rules apply:
+
+- Upper case and lower case, hyphen and space, and `/` and `／` MUST be equal. `icm` means `icm-architect`.
+- Some names are also common words (`research`, `run`, `docs`) or names of agents (`codex`, `gemini`, `claude`). They count only with `/` before them, or with the word skill, tool or plugin next to them.
+- The agent loads each item at the first step that needs it. Thus GATE-NAMED needs only one loaded item, and STOP-NAMED needs all of them.
+- If an item is not in the session, the agent MUST write the line `Chưa nạp:` immediately. It MUST NOT do the work by hand without that line.
+
+### III. End of the turn
+
+In this section, a change to a file MUST count if it comes from a file edit tool, a shell command or a script.
+
+- **STOP-TEST**: If code changed and no test passed after the last change, the hook MUST remind. If a test runs in the background, the hook waits and does not remind.
+- **STOP-COMMENT**: If the changed code of this turn has a new comment or docstring, the hook MUST remind. It does not remind about an old comment.
+- **STOP-SOURCE**: If code changed without research, the hook MUST remind. It MUST also remind if the last reply has no `Nguồn:` or no `Edge case:`.
+- **STOP-ICM**: If an `.md` or `.json` file changed in this repo, the hook MUST run `check-icm.ps1`. It MUST report a failure.
+- **STOP-ICM-LOAD**: If there is a new structure file and the session did not load `icm-architect`, the hook MUST remind. The agent then loads the skill and examines those files.
+- **STOP-NAMED**: This code applies to a turn that changed a file. If a named item is not loaded and the last reply has no `Chưa nạp:` line for it, the hook MUST remind.
+- **STOP-ONCE**: One reminder MUST contain all open items. The hook MUST remind only one time for each request.
+- **STOP-SILENT**: If the turn changed nothing, the hook MUST show nothing. A change by the owner between two requests MUST NOT count for the agent.
+
+### IV. A failed hook does not stop the work
+
+- **SAFE-OUTPUT**: Each run MUST end with exit code 0. It MUST print the correct JSON for that agent, or nothing. If the hook fails, the error MUST show in a warning or in stderr.
+- **SAFE-INPUT**: Incorrect input MUST NOT cause a refusal. The hook MUST write it to the log as an error.
+- **SAFE-SPEED**: The check before an edit MUST take less than 3 seconds when the computer does no other work.
+- **SAFE-LOG**: Each run MUST have a start line and an end line in the log. The hook MUST hide tokens and passwords with a known format in a command. Quoted comments, file content and chat content MUST NOT go into the log.
+- **SAFE-INSTALL**: Install and uninstall MUST NOT change other hooks and settings of the user.
+
+### V. The live hooks are the tested hooks
+
+- **LIVE-MATCH**: For each agent, the registered commands, tool filters, time limits and script copies MUST be the same as the current source installs. The hooks MUST be on. For Claude, they MUST NOT run together with the older set.
+- **LIVE-TRUST**: The six Codex hooks MUST be `trusted` and on. Codex does not run a hook that is not approved, and it shows no error.
+
+Only the owner can approve a Codex hook. Thus, if one of these two codes does not pass for Codex, the doctor MUST show `WAIT` and the necessary action. `WAIT` is not a failure. For Claude and agy, the result MUST be `FAIL`. It MUST also be `FAIL` if the check itself fails.
+
+### VI. Permitted differences
+
+| Agent | Difference | Reason |
 |---|---|---|
-| Claude | GUARD-UPSTREAM chặn bằng quyền trong `.claude/settings.json`; Codex và agy chặn trong hook | Codex và agy không có luật quyền tương đương |
-| Codex, agy | Không đọc được transcript thì GATE-RESEARCH cho qua và ghi `blind` vào log | Không chặn khi thiếu dữ liệu |
-| Codex | STOP-TEST không biết test đang chạy nền | Sự kiện `Stop` của Codex không có danh sách này |
-| agy | START-SKILL không chạy lại sau khi nén phiên | agy không có sự kiện nén |
-| agy, lượt Claude giao (`<run_permissions>`) | Bỏ GATE-RESEARCH, STOP-SOURCE, STOP-ICM. Lượt chỉ đọc thì bỏ mọi mã STOP | Lượt này không có mạng, Claude lo các bước đó |
+| Claude | Permission rules in `.claude/settings.json` do GUARD-UPSTREAM, not the hook | Codex and agy have no equivalent permission rules |
+| Codex, agy | If the hook cannot read the transcript, the four GATE codes let the edit pass and write `blind` to the log | The hook does not refuse without data |
+| Codex, agy | A full read of the `SKILL.md` of an installed skill counts as a load | There is no `Skill` tool |
+| Codex | STOP-TEST does not know about a test in the background | The `Stop` event of Codex has no such list |
+| agy | GATE-SKILL does not need a new load after compaction | There is no compaction event |
+| agy | There is no START-SKILL. GATE-SKILL applies to a subagent as to the main session | The hook cannot identify a subagent |
+| agy, a run that Claude started (`<run_permissions>`) | GATE-RESEARCH, STOP-SOURCE, STOP-ICM and the three NAMED codes do not apply. For a read-only run, no STOP code applies | There is no network. Claude writes the prompt and does those steps |
 
-Thêm một mã mới chỉ khi cùng một lỗi thật xảy ra hai lần. Mã nào nhắc nhầm quá nửa số lần thì bỏ.
+Add a new code only after the same real error occurs two times. Remove a code if more than half of its reminders are wrong.
 
-## Giới hạn an toàn
+## Safety limits
 
-- Doctor MUST chỉ ghi vào thư mục tạm của chính nó. Nó MUST NOT sửa cấu hình, trạng thái hay log thật
-  của agent nào. LIVE-TRUST mở chính `codex app-server` để hỏi, nên Codex có thể tự ghi log và state của nó
-  như mỗi lần mở. Python có thể ghi `__pycache__` cạnh mã nguồn.
-- Không agent nào được tự sửa `trusted_hash` hay tự duyệt hook trong Codex. Việc duyệt là của chủ repo.
-- Hook MUST NOT ghi nội dung file hay nội dung chat vào log.
-- Hook là hàng rào nhắc việc, không phải ranh giới bảo mật. Giới hạn đã biết ghi trong tài liệu hook,
-  không ghi ở đây.
+- The doctor MUST write only to its own temporary folder. It MUST NOT change the real config, state or log of an agent. There are two exceptions. Codex can write its log and state when LIVE-TRUST starts `codex app-server`. Python can write `__pycache__` next to the source.
+- An agent MUST NOT change `trusted_hash` or approve a hook in Codex. Only the owner approves hooks.
+- A hook reminds about work. It is not a security boundary. The hook guides show the known limits.
 
-## Quy trình khi đổi mã hook
+## Procedure to change hook code
 
-1. Đọc constitution này. Nếu hành vi mới chưa có mã, sửa constitution trước.
-2. Viết test cho thấy lỗi, rồi mới sửa mã. Đổi phần lõi hoặc phần dùng chung thì test cả ba agent.
-3. Chạy `python -X utf8 scripts/hook_doctor.py`. Kết quả MUST không còn mục `FAIL` về hành vi.
-4. Nếu `LIVE-MATCH` là `FAIL` hoặc `WAIT`, báo chủ repo để cài lại. Với Codex, chủ repo duyệt lại trong `/hooks`.
-5. Chạy doctor lần nữa. Chỉ được báo là xong khi mọi mục đều đạt, hoặc nói rõ mục nào còn chờ chủ repo.
+1. If the new behavior has no code, change the constitution first.
+2. Write a test that shows the error. Then change the code. If you change the core or the shared checks, test the three agents.
+3. Run `python -X utf8 scripts/hook_doctor.py`. The result MUST have no `FAIL` about behavior.
+4. If `LIVE-MATCH` is `FAIL` or `WAIT`, tell the owner to install again. For Codex, the owner approves the hooks again in `/hooks`.
+5. Run the doctor again. Report the work as complete only if all items pass. If an item waits for the owner, name it.
 
 ## Governance
 
-Constitution này đứng trên tài liệu hook và mã hook. Khi mâu thuẫn, sửa tài liệu hoặc mã.
+This constitution has priority over the hook guides and the hook code. If they do not agree, correct the guides or the code.
 
-- **Sửa đổi**: chỉ theo yêu cầu của chủ repo. Thêm hoặc bỏ một mã MUST đi cùng test tương ứng trong `scripts/test_claude_hooks.py`.
-- **Phiên bản**: MAJOR khi bỏ hoặc đổi nghĩa một mã, MINOR khi thêm mã hoặc mục, PATCH khi chỉ sửa chữ.
-- **Tuân thủ**: mỗi lần đổi mã hook MUST kèm kết quả doctor. Nới lỏng một luật để doctor đạt là vi phạm.
+- **Amendment**: Change this file only when the owner asks for it. If you add or remove a code, you MUST also add or remove its test in `scripts/test_claude_hooks.py`.
+- **Version**: MAJOR if you remove a code or change its meaning. MINOR if you add a code or a section. PATCH if you change only the words.
+- **Compliance**: Each change to hook code MUST include the result of the doctor. Do not make a rule weaker to get a pass.
 
-**Version**: 4.0.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-27
+**Version**: 5.0.2 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-27

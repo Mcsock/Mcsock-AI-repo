@@ -10,7 +10,7 @@ description: New machine setup, per-project copy and upstream sync.
 - Reference: `../personal-config/CONTEXT.md`
 
 ## New Machine
-Needs Git, Python 3.12+ and Windows PowerShell 5.1+. Start each agent once so `~/.claude`, `~/.codex` or `~/.gemini/config` exists. The repo can sit in any folder.
+You need Git, Python 3.12 or later and Windows PowerShell 5.1 or later. Start each agent one time. This makes `~/.claude`, `~/.codex` or `~/.gemini/config`. You can put the repo in any folder.
 
 ```powershell
 git clone https://github.com/Mcsock/Mcsock-AI-repo.git
@@ -19,31 +19,40 @@ powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -DryRun -Ins
 powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -Sync -Install
 ```
 
-Installs rules, core skills, the Codex vault, the five Antigravity packs (`~/.gemini/config/plugins/pack-*`, switched off until you enable them) and the pack skills the Claude rules name. CLI tools and MCP servers are not installed; `-Check` lists what is missing. Run `-Sync` again after moving the repo.
+This installs:
+- The global rules and the core skills.
+- The Codex vault.
+- The five Antigravity packs in `~/.gemini/config/plugins/pack-*`. They are off until you enable them.
+- The pack skills that the Claude rules name.
+
+This does not install CLI tools or MCP servers. `-Check` shows which ones are missing. If you move the repo, run `-Sync` again.
 
 ## Optional
-- The same rules in Codex: `python -I -B scripts/codex_hooks.py install`, then approve all four entries in `/hooks`. Codex skips hooks that are not approved, so approve again after every reinstall. See [Codex hooks](codex-hooks.md) for verification and removal.
-- The same rules in Antigravity CLI: `python -I scripts/agy_hooks.py install`, no approval needed. See [Antigravity hooks](agy-hooks.md).
-- Enforce the coding and design rules in Claude Code: `python scripts/claude_hooks.py install`, then start a new chat. Run it again after an update that changes which tools or session events are watched. See [rule-hooks.md](rule-hooks.md). Agent Doctor does not install or check it.
-- Delegate to Codex or Gemini from Claude Code: install the CLIs and plugins, see [anti-claudex](../anti-claudex/CONTEXT.md). Agent Doctor does not install them.
-- Large projects: `uv tool install graphifyy`. Without it the hook only says it is missing. Upgrade it the way it was installed: `uv tool upgrade graphifyy`, or `py -m pip install --user --upgrade graphifyy` for a pip install.
-- Slim existing Antigravity, Codex and `~/.agents` installs: `scripts/optimize-agent-budget.ps1 -DryRun`, then without `-DryRun`.
-- Config templates: `scripts/sync-personal-config.ps1 -Mode Apply -IncludeTemplates -DryRun`. Apply replaces rule files.
-- One project only: copy the single skill folder you need into its `.claude/skills/` or `.agents/skills/`.
+- Codex hooks: run `python -I -B -X utf8 scripts/codex_hooks.py install`. Then the owner approves all six entries in `/hooks`. Codex does not run a hook that is not approved. Thus approve them again after each installation. To check or remove them, read [Codex hooks](codex-hooks.md).
+- Antigravity CLI hooks: run `python -I scripts/agy_hooks.py install`. They need no approval. Read [Antigravity hooks](agy-hooks.md).
+- Claude Code hooks: run `python scripts/claude_hooks.py install`. Then start a new chat. If an update changes the tools or events that the hooks use, run it again. Read [rule-hooks.md](rule-hooks.md).
+- Agent Doctor does not install or check the hooks.
+- To use Codex or Gemini from Claude Code, install the CLIs and plugins. Read [anti-claudex](../anti-claudex/CONTEXT.md). Agent Doctor does not install them.
+- For large projects, run `uv tool install graphifyy`. If it is missing, the hook only tells you.
+- To upgrade `graphifyy` after a `uv` installation, run `uv tool upgrade graphifyy`. After a `pip` installation, run `py -m pip install --user --upgrade graphifyy`.
+- To make the Antigravity, Codex and `~/.agents` installations smaller, run `scripts/optimize-agent-budget.ps1 -DryRun`. Read the result. Then run it without `-DryRun`.
+- For the config templates, run `scripts/sync-personal-config.ps1 -Mode Apply -IncludeTemplates -DryRun`. Read the result. Then run it without `-DryRun`. `-Mode Apply` replaces the rule files.
+- For one project only, copy the skill folder to its `.claude/skills/` or `.agents/skills/`.
 
 ## Upstream sync
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\sync-upstream.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\check-icm.ps1
 ```
-Add `-Only name,name` for some repos. New upstream files hidden by their own `.gitignore` need `git add -f`.
+To sync only some repos, add `-Only name,name`. If the `.gitignore` of a repo hides a new upstream file, use `git add -f`.
 
-The sync leaves commits to you and keeps the previous folders in the temp path it prints. Then update the installed copies:
+The sync does not commit. It keeps the previous folders in a temporary path and prints that path. Then update the installed copies:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -DryRun
 powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -Sync
 ```
-`-Rollback` restores the last backup. `-Check` warns when `graphify` installed with `uv` or `pip install --user` differs from the repo version. It does not look in a custom `UV_TOOL_DIR` or a system-wide pip install.
+- `-Rollback` restores the last backup.
+- `-Check` compares the installed `graphify` with the repo version. It finds installations from `uv` and `pip install --user`. It does not find a custom `UV_TOOL_DIR` or a `pip` installation for all users.
 
 ## Check
-`scripts/agent-doctor.ps1 -Check` matches the installed files.
+`scripts/agent-doctor.ps1 -Check` exits 0 and shows `0 differences`.

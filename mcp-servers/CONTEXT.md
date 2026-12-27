@@ -9,7 +9,7 @@ description: 4 vendored MCP servers.
 ## Inputs
 - Reference: `../CONTEXT.md`
 
-Enable only the server the task needs.
+Enable only the server that the task needs.
 
 | Server | Entry | Enable when |
 |---|---|---|
@@ -20,7 +20,7 @@ Enable only the server the task needs.
 
 ## Client Config Snippets
 
-On Windows, if the client cannot start `npx`, set `"command": "cmd"` and put `"/c", "npx"` at the start of `args`.
+The snippets are here on purpose, because they are short and each server needs them. On Windows, if the client cannot start `npx`, set `"command": "cmd"`. Then put `"/c", "npx"` at the start of `args`.
 
 Core baseline (`context7` + `chrome-devtools`):
 ```json
@@ -42,4 +42,4 @@ Design / Figma add-on (`figma-context-mcp`):
 ```
 
 ## Check
-`scripts/check-icm.ps1` passes.
+`scripts/check-icm.ps1` exits 0.

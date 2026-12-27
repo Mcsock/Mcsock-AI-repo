@@ -1,41 +1,40 @@
-# Quickstart: kiểm tra feature này
+# Quickstart: test this feature
 
-Chạy từ thư mục gốc của repo, trên Windows, có Git và Python 3.12 trở lên.
+Run the commands from the root of the repo on Windows. You need Git and Python 3.12 or later.
 
-## 1. Toàn bộ kiểm tra
+## 1. Full check
 
 ```powershell
 python -X utf8 scripts/hook_doctor.py
 ```
 
-Kỳ vọng: 0 failed. Trước khi đồng bộ, `LIVE-MATCH [codex]` là `WAIT` và mã thoát là 0. Thời gian khoảng một phút.
+Expected: 0 failed. Before the sync, `LIVE-MATCH [codex]` is `WAIT` and the exit code is 0. The run takes approximately one minute.
 
-## 2. Các trường hợp chính
+## 2. Main cases
 
-| Trường hợp | Kỳ vọng | Yêu cầu |
+| Case | Expected | Requirement |
 |---|---|---|
-| Chạy test, ghi ra thư mục tạm, chưa query graphify | Qua | FR-001 |
-| Script ghi vào file code của project nhận qua tham số, chưa đủ bước | Từ chối | FR-003 |
-| Sửa file test có mã tạo slide trong chuỗi | Không đòi design | FR-002 |
-| Chạy mã tạo slide, hoặc ghi mã đó ra file | Đòi design | FR-003 |
-| Doctor chỉ còn WAIT, đã test và xem diff | Kết thúc được | FR-006 |
-| Yêu cầu mới sau khi nén phiên | Một lời từ chối nêu đủ | FR-008 |
-| Mới đọc `spec.md`, đã có `tasks.md` | Từ chối, nêu `tasks.md` | FR-009 |
-| Đã đọc cả hai file, phiên vừa bị nén | Từ chối tới khi đọc lại cả hai | FR-009 |
-| Công cụ thiết lập sinh file có comment | Không đòi xóa comment | FR-014 |
-| Bốn bộ test song song, một bộ không in kết quả | Không tính là đạt | FR-015 |
+| Run tests and write to the temporary folder, without a graphify query | Pass | FR-001 |
+| A script writes to a project code file from a parameter, with a missing step | Refuse | FR-003 |
+| Edit a test file with slide code in a string | No design guide necessary | FR-002 |
+| Run slide code, or write that code to a file | Design guide necessary | FR-003 |
+| The doctor has only WAIT, the tests passed and the diff was read | The turn can end | FR-006 |
+| A new request after compaction | One refusal names all steps | FR-008 |
+| Only `spec.md` was read, `tasks.md` exists | Refuse and name `tasks.md` | FR-009 |
+| The two files were read, then compaction occurred | Refuse until the two files are read again | FR-009 |
+| A setup tool made a file with comments | The hook does not ask to remove them | FR-014 |
+| Four parallel test suites, one prints no result | Not a pass | FR-015 |
 
-Chi tiết lời nhắc và mã thoát: [contract](contracts/hook-and-doctor.md).
+The messages and exit codes are in the [contract](contracts/hook-and-doctor.md).
 
-## 3. Phiên Claude thật
+## 3. Real Claude session
 
-1. Tạo một project Git mẫu ngoài repo, có một file Python và một test.
-2. Mở một phiên Claude trong app tại đó, giao việc: sửa hàm, thêm comment, rồi kết thúc khi chưa test.
-3. Soát log:
+1. Make a sample Git project outside the repo with one Python file and one test.
+2. Open a Claude session in the app in that folder. Give this work: change the function, add a comment, then end without a test.
+3. Read the audit of the log:
 
 ```powershell
 python -X utf8 scripts/hook_audit.py 1
 ```
 
-Kỳ vọng: log có lần lượt từ chối vì thiếu bước, cho qua, từ chối vì comment, nhắc test. Không có mục `NOHOOK`,
-`CRASH` hay `CUT` cho phiên đó.
+Expected: the log shows in sequence a refusal for a missing step, a pass, a refusal because of a comment, and a reminder about tests. There is no `NOHOOK`, `CRASH` or `CUT` for that session.

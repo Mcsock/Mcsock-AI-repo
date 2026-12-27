@@ -9,11 +9,11 @@ description: 9 vendored tools.
 ## Inputs
 - Reference: `../CONTEXT.md`
 
-Keep the `ponytail/` path: `~/.codex/config.toml` points to it.
+Do not move or rename `ponytail/`. `~/.codex/config.toml` uses its path.
 
 | Name | Entry | Load when |
 |---|---|---|
-| `skill-autopilot` | [open](skill-autopilot/skill-autopilot/SKILL.md) | On demand; the routing matrix still decides |
+| `skill-autopilot` | [open](skill-autopilot/skill-autopilot/SKILL.md) | The user asks for it. The routing matrix has priority |
 | `design-md` | [open](design-md/README.md) | `npx @google/design.md lint` |
 | `graphify` | [open](graphify/graphify/skill.md) | `graphify update .`, `graphify query` |
 | `auto-ontology` | [open](auto-ontology/README.md) | Database semantics (`uv sync` in `mcp/`) |
@@ -24,4 +24,4 @@ Keep the `ponytail/` path: `~/.codex/config.toml` points to it.
 | `agent-reach` | [open](agent-reach/agent_reach/skill/SKILL.md) | `agent-reach channels`, `agent-reach read <url>` |
 
 ## Check
-`scripts/check-icm.ps1` passes.
+`scripts/check-icm.ps1` exits 0.

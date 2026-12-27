@@ -8,14 +8,23 @@ description: "Select skills by task and verify results."
 ICM when applicable -> Global Rules -> Task Router -> Verification
 
 ## 1. ICM (priority 1)
-- Before designing, auditing or restructuring a multi-step workspace, knowledge bundle, context or system map, folder, docs tree or vault, read `~/.gemini/config/skills/icm-architect/SKILL.md`; verify zero broken links with its `scripts/`.
-- Not for single-file tasks or standard framework source trees.
+Read the full `~/.gemini/config/skills/icm-architect/SKILL.md` before you do one of these tasks:
+- Design, audit or change the structure of a workspace, folder, docs tree, vault, knowledge bundle, context map or system map.
+- Create a `CONTEXT.md` or an `AGENTS.md`.
+- Create a folder for Markdown documents.
+
+Then obey its steps. After the change, run `python -I ~/.gemini/config/skills/icm-architect/scripts/links.py <workspace folder>`. The result must be zero broken links.
+
+Do not load it for the standard source tree of a framework. Do not load it for a task on one file, unless the list above names that task.
 
 ## 3. Task Router
 
-One row per step. Use the fewest skills (usually 1–3) and load only needed references. Check a CLI exists and supports a flag before relying on it. Prefer a plugin, then a CLI, then an optional MCP server.
+- Use one row for each step.
+- Use the minimum number of skills, usually 1 to 3. Load only the references that the step needs.
+- Before you use a CLI or a flag, make sure that it is available.
+- Use a plugin first. If there is no plugin, use a CLI. Use an optional MCP server last.
 
-| Goal | Start here | Verify |
+| Goal | Use first | Verify |
 |---|---|---|
 | Quick fix | karpathy-guidelines, no-gold-plating, focused search | Reproduce and rerun the smallest check |
 | Design | ui-ux-pro-max, one design guide, browser tools | Inspect the affected states and viewport sizes |
@@ -25,11 +34,22 @@ One row per step. Use the fewest skills (usually 1–3) and load only needed ref
 | Research | research, first-party sources, relevant community evidence | Separate verified facts from hypotheses |
 | Desktop automation | agent-desktop-windows or chrome-devtools for browser tasks | Observe current state and confirm the result |
 
-Reference budgets per step: question 500–1,500 tokens, small edit 2,000–4,000, complex work up to 8,000. These are targets; split broad investigations by phase.
+Reference budgets for each step: 500–1,500 for a question, 2,000–4,000 for a small edit, 8,000 maximum for complex work. Divide a broad investigation into phases.
 
 ### Skills & CLIs
-- Disabled pack skills: read `~/.gemini/config/plugins/<pack>/skills/<skill>/SKILL.md` on demand. Names and packs: `<MCSOCK_REPO>/personal-config/skills.json`. If that file is not installed, read `<MCSOCK_REPO>/<path>/SKILL.md` with the path listed there. Packs: design (UI, brand, media), game-re (modding, reverse engineering), replica (clone apps), web-desktop-tools (browser audits, desktop, CLIs), dev-extra (TDD, research, planning, review). Design assets: `<MCSOCK_REPO>/design/`.
-- Prefer `~/.local/bin` CLIs when present (`rea`, `adb`, `apktool`, `rizin`, `objdump`, `graphify`, `um`, `specify`, `skillspector`, `agent-reach`, `cli-hub`; also `agent-desktop`, `ctx7`, `wrangler`, `firebase`, `gcloud`, `android`). If a disabled plugin MCP is required, emit `` `[<Name>](customization://<dir>)` ``.
+- To load a skill, read its full `SKILL.md`. Do this only when the step needs it.
+- Skills in a disabled pack are in `~/.gemini/config/plugins/<pack>/skills/<skill>/SKILL.md`. Their names and packs are in `<MCSOCK_REPO>/personal-config/skills.json`.
+- If that file is not installed, read `<MCSOCK_REPO>/<path>/SKILL.md`. The path is in the same `skills.json`.
+- Packs for product work: design (UI, brand, media), game-re (modding, reverse engineering), replica (clone apps).
+- Packs for tools and process: web-desktop-tools (browser audits, desktop, CLIs), dev-extra (TDD, research, planning, review).
+- Design assets are in `<MCSOCK_REPO>/design/`.
+- If these CLIs are in `~/.local/bin`, use them before a large optional MCP server: `rea`, `adb`, `apktool`, `rizin`, `objdump`, `graphify`, `um`, `specify`, `skillspector`, `agent-reach`, `cli-hub`, `agent-desktop`, `ctx7`, `wrangler`, `firebase`, `gcloud`, `android`.
+- If you need the MCP server of a disabled plugin, write `` `[<Name>](customization://<dir>)` ``.
 
 ## 6. Verification & Checkpoints
-- Check the result against the request. After the last code edit, run the targeted tests and review the diff, or say why that does not apply. Keep a short `PROGRESS.md` checkpoint (reuse the file) after major steps, before compaction or at handoff: verified results, open uncertainties (kept apart from plans), next actions. No credentials. Avoid unrelated tools while measuring performance.
+- Compare the result with the request.
+- After the last code edit, run the targeted tests and read the diff. If one of these does not apply, tell the user why.
+- Update `PROGRESS.md` after each major step, before compaction and before a handoff. Use the same file and keep it short.
+- Write three parts in it: verified results, open uncertainties and next actions. Do not mix uncertainties with plans.
+- Do not write credentials in it.
+- Do not use other tools while you measure performance.

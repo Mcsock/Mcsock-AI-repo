@@ -1,37 +1,37 @@
 ---
 title: anti-claudex
 type: contract
-description: Claude Code giao việc và nhờ Codex, Gemini (Antigravity) audit chéo.
+description: Claude Code gives work to Codex and Gemini (Antigravity) and asks them for audits.
 ---
 
 # anti-claudex: Antigravity + Claude Code + Codex
 
 ## Inputs
-- Reference: [codex.md](codex.md) để giao việc cho Codex, [gemini.md](gemini.md) để giao việc cho Gemini. Chỉ mở file cần dùng.
+- Reference: [codex.md](codex.md) to give work to Codex, [gemini.md](gemini.md) to give work to Gemini. Open only the file that you need.
 
-Claude Code là agent chính. Codex và Gemini (qua Antigravity CLI `agy`) nhận việc trong cùng thư mục rồi trả kết quả về cho Claude. Chỉ cần một chiều: Claude có hạn mức dài nhất nên giữ ngữ cảnh và điều phối, còn Codex và Gemini audit chéo hoặc nhận việc như subagent.
+Claude Code is the lead agent. Codex and Gemini (through Antigravity CLI, `agy`) work in the same folder and send the result to Claude. Work goes in one direction only. Claude keeps the context and controls the work, because Claude has the largest usage limit. Codex and Gemini audit the work or do a task as a subagent.
 
-| Chiều | Cách gọi |
+| Direction | Command |
 |---|---|
-| Claude → Codex | `/codex:...`, plugin của OpenAI |
-| Claude → Gemini | `/gemini:...`, plugin trong [gemini-plugin-cc](gemini-plugin-cc/README.md) |
-| Codex, Gemini → Claude, Codex ↔ Gemini | Không nối, có chủ đích. Cần hỏi thêm về việc đã giao thì Claude dùng `rescue --resume` |
+| Claude → Codex | `/codex:...`, the plugin from OpenAI |
+| Claude → Gemini | `/gemini:...`, the plugin in [gemini-plugin-cc](gemini-plugin-cc/README.md) |
+| Codex, Gemini → Claude, Codex ↔ Gemini | Not connected, on purpose. For more questions about a task, Claude uses `rescue --resume` |
 
-## Khi nào gọi
+## When to use a command
 
-| Lúc nào | Gọi gì |
+| Situation | Command |
 |---|---|
-| Thay đổi nhỏ | Claude tự kiểm tra |
-| Trước khi commit thay đổi đáng kể | `/codex:review` hoặc `/gemini:review` |
-| Phần rủi ro: đăng nhập, dữ liệu, tiền, thiết kế lớn | `adversarial-review` của cả hai; xem trước lỗi cả hai cùng báo |
-| Claude bị kẹt hoặc có việc tách riêng được | `/codex:rescue` hoặc `/gemini:rescue` |
+| Small change | None. Claude does the check |
+| Before a commit of an important change | `/codex:review` or `/gemini:review` |
+| Work with a risk: sign-in, data, money, large design | `adversarial-review` from the two agents. Read first the errors that the two agents report |
+| Claude cannot continue, or a task is separate | `/codex:rescue` or `/gemini:rescue` |
 
-## Quy tắc chung
+## General rules
 
-- Không để hai agent sửa cùng một file một lúc.
-- Claude kiểm chứng từng lỗi Codex hoặc Gemini báo rồi mới sửa.
-- Để review gate của cả hai plugin tắt.
-- Chỉ gọi CLI chính thức bằng đăng nhập của chính chủ. Không dùng proxy, không chép token, không xoay tài khoản.
+- Do not let two agents edit the same file at the same time.
+- If Codex or Gemini reports an error, Claude makes sure that it is real before a fix.
+- Only the owner starts a review command. Keep the review gates of the two plugins off.
+- Use only the official CLI with the sign-in of the owner. Do not use a proxy. Do not copy tokens. Do not change accounts.
 
 ## Check
-`/codex:setup` và `/gemini:setup` đều báo sẵn sàng.
+`/codex:setup` and `/gemini:setup` report that they are ready.

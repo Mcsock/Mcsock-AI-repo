@@ -1,4 +1,4 @@
-# Specification Quality Checklist: Hoàn thiện hook Claude Code
+# Specification Quality Checklist: Complete the Claude Code hook
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-12-27
@@ -31,6 +31,5 @@
 
 ## Notes
 
-- FR-009 đã được chủ repo chốt ngày 2026-12-27: đọc cả `spec.md` và `tasks.md`.
-- Spec có nêu tên file và công cụ (`spec.md`, graphify, doctor, constitution) vì chúng là đối tượng của luật, không
-  phải cách làm.
+- The owner decided FR-009 on 2026-12-27: read `spec.md` and `tasks.md`.
+- The spec names files and tools (`spec.md`, graphify, doctor, constitution), because the rules are about them. They are not implementation details.

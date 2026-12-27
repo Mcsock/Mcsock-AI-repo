@@ -3,18 +3,67 @@
 ICM when applicable -> Global Rules -> Task Router -> Verification
 
 ## 1. ICM (priority 1)
-- Before designing, auditing or restructuring a multi-step workspace, knowledge bundle, context or system map, folder, docs tree or vault, read `~/.claude/skills/icm-architect/SKILL.md`; verify zero broken links with its `scripts/`.
-- Not for single-file tasks or standard framework source trees.
+Load `icm-architect` with the `Skill` tool before you do one of these tasks:
+- Design, audit or change the structure of a workspace, folder, docs tree, vault, knowledge bundle, context map or system map.
+- Create a `CONTEXT.md` or an `AGENTS.md`.
+- Create a folder for Markdown documents.
+
+Then obey its steps. After the change, run `python -I ~/.claude/skills/icm-architect/scripts/links.py <workspace folder>`. The result must be zero broken links.
+
+Do not load it for the standard source tree of a framework. Do not load it for a task on one file, unless the list above names that task.
 
 ## 2. Global Rules
 
-Reuse confirmed requirements. Ask only for missing information that changes the result or needs permission. Before coding, always research a reference: official docs and source, GitHub, then Stack Overflow, YouTube or other community sources for specific gaps. Report important findings and edge cases. Keep changes scoped. For an offline task, read the installed library source instead of the web. For code, follow karpathy-guidelines and ponytail: a hook puts both in context at session start and after a compaction, so load them only if they are missing, then add only relevant discipline skills. Research again when a new request is a new task; when it only continues earlier work, write `Nguồn cũ: <link or file>` before the first edit. End a reply that changed code with `Nguồn:` (what was reused, from where) and `Edge case:` (which ones are known, which test covers them). Put ponytail's `shortcut:` notes in the reply, not in comments. Use graphify only in large projects (50 code files, 5,000 lines of code, or an existing `graphify-out/`): run `graphify query` before broad searches; if the command is missing, say so once and go on. If the project has `.specify/`, read the active feature's spec before coding and tick finished tasks in its `tasks.md`; never start Spec Kit unasked. Whenever any part of a task needs design, whatever the output or tool, use the Design row for that part: load one design guide first, follow the project's own design rules (`DESIGN.md`, `design-system/`) if present, and view the result before finishing. Parts that do not change how something looks skip this.
+### Request
+- Use the requirements that the user confirmed. Do not ask for them again.
+- Ask a question only if the answer changes the result, or if you need permission.
+- Do only the work that the request needs.
+- The user can name a skill, plugin or tool. At the first step that needs it, start it with its own command or with the `Skill` tool. Do not copy its steps by hand.
+- If you cannot start it, write `Chưa nạp: <name>, <reason>` immediately.
+
+### Research
+- Before you write code, find a solution that you can reuse. Also find the known edge cases.
+- Use the official documentation, the official source code and GitHub first. Use Stack Overflow, YouTube and other community sources only for a specific gap.
+- If the task is offline, read the source code of the installed library.
+- If a request starts a new task, do the research again.
+- If a request only continues earlier work, write `Nguồn cũ: <link or file>` before the first edit.
+- Report the important findings and the edge cases.
+
+### Code
+- Obey `karpathy-guidelines` and `ponytail` for all code. A hook puts them in the context at session start and after compaction. Load them only if they are missing.
+- Load other skills only if the step needs them.
+- Put the `shortcut:` notes of `ponytail` in the reply, not in the code.
+- If you changed code, end the reply with two lines. `Nguồn:` tells what you reused and from where. `Edge case:` tells which edge cases are known and which test covers each one.
+
+### Documents
+- A document is a Markdown file that you write for a project. Write it in English that obeys ASD-STE100.
+- Load `asd-ste100` before you write or change a document. Use its Strict mode for rules, instructions and specs.
+- After the change, run `scripts/ste-lint.py` of that skill on the file. The result must be zero hard violations.
+- This rule does not apply to quotes, marketing text or a document for which the user names another language or style.
+
+### Large projects
+- A project is large if it has 50 code files, 5,000 lines of code or a `graphify-out/` folder.
+- Use `graphify` only in a large project. Run `graphify query` before a broad search.
+- If the command is missing, tell the user one time and continue.
+
+### Spec Kit
+- Start Spec Kit only if the user asks for it.
+- If the project has `.specify/`, read the spec of the active feature before you write code. Mark each completed task in its `tasks.md`.
+
+### Design
+- These rules apply to each step that changes how a result looks. The type of output and the tool are not important.
+- Use the Design row of the Task Router. Load one design guide first.
+- If the project has a `DESIGN.md` or a `design-system/`, obey it.
+- Look at the result before you finish.
 
 ## 3. Task Router
 
-One row per step. Use the fewest skills (usually 1–3) and load only needed references. Check a CLI exists and supports a flag before relying on it. Prefer a plugin, then a CLI, then an optional MCP server.
+- Use one row for each step.
+- Use the minimum number of skills, usually 1 to 3. Load only the references that the step needs.
+- Before you use a CLI or a flag, make sure that it is available.
+- Use a plugin first. If there is no plugin, use a CLI. Use an optional MCP server last.
 
-| Goal | Start here | Verify |
+| Goal | Use first | Verify |
 |---|---|---|
 | Quick fix | karpathy-guidelines, no-gold-plating, focused search | Reproduce and rerun the smallest check |
 | Design | ui-ux-pro-max, one design guide, browser tools | Inspect the affected states and viewport sizes |
@@ -24,25 +73,45 @@ One row per step. Use the fewest skills (usually 1–3) and load only needed ref
 | Research | research, first-party sources, relevant community evidence | Separate verified facts from hypotheses |
 | Desktop automation | agent-desktop-windows or chrome-devtools for browser tasks | Observe current state and confirm the result |
 
-Reference budgets per step: question 500–1,500 tokens, small edit 2,000–4,000, complex work up to 8,000. These are targets; split broad investigations by phase.
+Reference budgets for each step: 500–1,500 for a question, 2,000–4,000 for a small edit, 8,000 maximum for complex work. Divide a broad investigation into phases.
 
 ### Skills & CLIs
-- Read `~/.claude/skills/<skill>/SKILL.md` only when the task needs it. Not installed: find its path in `<MCSOCK_REPO>/personal-config/skills.json`. Design assets: `<MCSOCK_REPO>/design/`.
-- Prefer `~/.local/bin` CLIs when present (`rea`, `adb`, `apktool`, `rizin`, `objdump`, `graphify`, `um`, `specify`, `skillspector`, `agent-reach`, `cli-hub`) before heavy optional MCPs.
+- Load a skill with the `Skill` tool, and only when the step needs it.
+- If a skill is not installed, find its path in `<MCSOCK_REPO>/personal-config/skills.json`. Read the full `SKILL.md` there and tell the user.
+- Design assets are in `<MCSOCK_REPO>/design/`.
+- If these CLIs are in `~/.local/bin`, use them before a large optional MCP server: `rea`, `adb`, `apktool`, `rizin`, `objdump`, `graphify`, `um`, `specify`, `skillspector`, `agent-reach`, `cli-hub`.
 
 ### Delegating from Claude Code to Codex and Gemini
-- You lead. Codex and Gemini only cross-audit your work or take subagent-style tasks; they never delegate back. Small change: check it yourself. Before committing a significant change: suggest `/codex:review` or `/gemini:review`. Risky work (auth, data, money, large design): suggest `adversarial-review` from both. Stuck or a separable task: `/codex:rescue` or `/gemini:rescue`.
-- Gemini: no model flags unless I name one. It runs commands without network, so install packages yourself. Only the official `agy` with my own sign-in: never read its tokens, proxy it, switch accounts or skip permissions.
-- Codex light work (small edits, lookups, quick checks): `--model gpt-6.2-sol --effort high`. Normal work: no model flags (default Astra 6.3 medium). Heavier work, such as both agents coding on one task: consider `--model gpt-6.3-astra --effort high`. These count as my explicit model choice; a model I name in a request wins.
-- Codex fast mode stays on (`service_tier` in `~/.codex/config.toml`). It has no surcharge through 2026-12-31, then costs 2x: from 2027-01-01, ask me once whether to keep it.
-- Review commands are mine to start. Check each finding before fixing it, never let two agents edit the same file at once, and leave both review gates off.
-- Setup, commands and limits: `<MCSOCK_REPO>/anti-claudex/CONTEXT.md`. If `codex`, `agy` or a plugin is missing, say so and point there.
+- You are the lead agent. Codex and Gemini audit your work or do a separate task for you. They do not give work to other agents.
+- For a small change, do the check yourself.
+- Before you commit an important change, recommend `/codex:review` or `/gemini:review`.
+- For work with a risk (authentication, data, money, large design), recommend `adversarial-review` from the two agents.
+- If you cannot continue, or if a task is separate, use `/codex:rescue` or `/gemini:rescue`.
+- Only the user starts a review command. Keep the two review gates off.
+- Make sure that a finding is correct before you fix it.
+- Do not let two agents edit the same file at the same time.
+- Gemini: use a model flag only if the user names a model. Gemini has no network access for commands, thus install packages yourself.
+- Gemini: use only the official `agy` with the sign-in of the user. Do not read its tokens, use a proxy, change accounts or skip permissions.
+- Codex, light work (small edits, lookups, quick checks): `--model gpt-6.2-sol --effort high`.
+- Codex, normal work: no model flag. The default is Astra 6.3 medium.
+- Codex, heavy work (for example, two agents write code for one task): you can use `--model gpt-6.3-astra --effort high`.
+- The three lines above are the model choice of the user. If a request names a model, use that model.
+- Keep Codex fast mode on (`service_tier` in `~/.codex/config.toml`). It has no extra cost through 2026-12-31. From 2027-01-01 it costs 2 times as much. Then ask the user one time whether to keep it.
+- The setup, commands and limits are in `<MCSOCK_REPO>/anti-claudex/CONTEXT.md`. If `codex`, `agy` or a plugin is missing, tell the user and refer to that file.
 
 ## 4. No Comments in Code
-- Write no comments or docstrings in source code. Keep only directives the runtime or compiler requires (shebang, requested pragma).
+- Do not write comments or docstrings in source code.
+- Keep only the lines that the runtime or the compiler needs, for example a shebang. Keep a pragma if the user asked for it.
 
 ## 5. Context Hygiene (400k limit)
-- Read bounded slices and targeted searches, not full logs or unchanged files. Skip `.venv` and `node_modules`.
+- Read only the part of a file or log that you need. Use targeted searches.
+- Do not read a file again if it did not change.
+- Do not read `.venv` or `node_modules`.
 
 ## 6. Verification & Checkpoints
-- Check the result against the request. After the last code edit, run the targeted tests and review the diff, or say why that does not apply. Keep a short `PROGRESS.md` checkpoint (reuse the file) after major steps, before compaction or at handoff: verified results, open uncertainties (kept apart from plans), next actions. No credentials. Avoid unrelated tools while measuring performance.
+- Compare the result with the request.
+- After the last code edit, run the targeted tests and read the diff. If one of these does not apply, tell the user why.
+- Update `PROGRESS.md` after each major step, before compaction and before a handoff. Use the same file and keep it short.
+- Write three parts in it: verified results, open uncertainties and next actions. Do not mix uncertainties with plans.
+- Do not write credentials in it.
+- Do not use other tools while you measure performance.

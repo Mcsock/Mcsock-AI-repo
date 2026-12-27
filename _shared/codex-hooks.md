@@ -1,46 +1,48 @@
 ---
 title: Codex hooks
 type: guide
-description: Cài, duyệt, hành vi và giới hạn của hook Codex trên Windows.
+description: Installation, approval, behavior and limits of the Codex hooks on Windows.
 ---
 
-# Hook Codex
+# Codex hooks
 
 ## Inputs
-- Reference: [Bộ xử lý Codex](../scripts/codex_hooks.py), [phần lõi chung với Claude](../scripts/claude_hooks.py), [test Codex](../scripts/test_codex_hooks.py).
-- Reference: [Tài liệu hook của OpenAI](https://learn.chatgpt.com/docs/hooks).
+- Reference: [Codex handler](../scripts/codex_hooks.py), [core shared with Claude](../scripts/claude_hooks.py), [Codex tests](../scripts/test_codex_hooks.py).
+- Reference: [Hook documentation from OpenAI](https://learn.chatgpt.com/docs/hooks).
 
-Cùng [bộ luật gọn](rule-hooks.md) với Claude Code. Trang này chỉ ghi phần khác.
+Codex uses the same [lean rule set](rule-hooks.md) as Claude Code. This page shows only the differences.
 
-## Cài, duyệt và gỡ
+## Install, approve and uninstall
 
 ```powershell
 python -I -B -X utf8 scripts/codex_hooks.py install
 ```
 
-1. Mở Codex, gõ `/hooks` và duyệt cả sáu mục trỏ tới `mcsock-hooks/<version>/codex_hooks.py`. Trong app Codex Desktop, duyệt ở `codex://settings` > Hooks > User config. **Chưa duyệt thì Codex bỏ qua hook mà không báo lỗi.**
-2. Mở phiên mới.
-3. Cài và duyệt lại sau khi đổi mã hook, Python hoặc vị trí repo. [Hook doctor](rule-hooks.md#hook-doctor) kiểm cả bản đã cài lẫn trạng thái duyệt.
+1. Open Codex and type `/hooks`. The owner approves the six entries that point to `mcsock-hooks/<version>/codex_hooks.py`. In the Codex Desktop app, use `codex://settings` > Hooks > User config. **If a hook is not approved, Codex does not run it and shows no error.**
+2. Start a new session.
+3. If you change the hook code, Python or the location of the repo, install and approve again. The [hook doctor](rule-hooks.md#hook-doctor) checks the installation and the approval.
 
-Bộ cài gộp sáu mục vào `$CODEX_HOME/hooks.json` (mặc định `~/.codex/hooks.json`), sao lưu file cũ và giữ hook khác. Bản chạy là ba file Python chép vào thư mục theo hash, kèm `repo.txt` lưu vị trí repo. Không sửa bản chép. Không sửa hash trust. Gỡ bằng `python -I -B -X utf8 scripts/codex_hooks.py uninstall`.
+The installer adds six entries to `$CODEX_HOME/hooks.json` (default `~/.codex/hooks.json`). It makes a backup of the old file and keeps the other hooks. Codex runs copies of three Python files in a folder with a hash name. The file `repo.txt` in that folder contains the location of the repo. Do not edit the copies. Do not edit the trust hash.
 
-## Khác với Claude Code
+To uninstall, run `python -I -B -X utf8 scripts/codex_hooks.py uninstall`.
 
-| Sự kiện | Phần khác |
+## Differences from Claude Code
+
+| Event | Difference |
 |---|---|
-| SessionStart, SubagentStart, UserPromptSubmit | Không khác |
-| PreToolUse | Chỉ gắn vào `apply_patch`. Xét từng file trong patch. Từ chối cả file upstream, vì Codex không có luật quyền tương đương |
-| PostToolUse | Chỉ ghi nhận bằng chứng: lần tra cứu và kết quả test, vào `mcsock-hooks/state`. Không giữ nội dung file hay chat, bí mật dạng đã biết được che |
-| Stop | Lời nhắc dùng `decision: block`, vì Codex không nhận `additionalContext` ở sự kiện này |
+| SessionStart, SubagentStart, UserPromptSubmit | None |
+| PreToolUse | The hook applies only to `apply_patch`. It checks each file in the patch. It also refuses an edit of an upstream file, because Codex has no equivalent permission rules |
+| PostToolUse | The hook only records evidence in `mcsock-hooks/state`: searches and test results. It does not keep file content or chat content. It hides secrets with a known format |
+| Stop | The reminder uses `decision: block`, because Codex does not accept `additionalContext` for this event |
 
-Web search dựng sẵn không đi qua hook công cụ, nên hook đọc transcript của phiên để tìm bản ghi `web.search` có kết quả và dòng `Nguồn cũ:`. File 19 MB mất 0,3 giây.
+The built-in web search does not go through the tool hooks. Thus the hook reads the transcript of the session. It looks for a `web.search` record with a result and for the line `Nguồn cũ:`. A 19 MB file takes 0.3 seconds.
 
-## Giới hạn
+## Limits
 
-- OpenAI không cam kết giữ định dạng transcript. Gặp định dạng lạ hoặc không đọc được thì hook cho sửa và ghi `blind` vào log.
-- Codex gửi output mà không kèm mã thoát, nên test hỏng được nhận biết qua nội dung output. Công cụ test báo lỗi theo cách lạ có thể lọt.
-- Test đang chạy nền không được nhận ra, nên có thể bị nhắc một lần.
-- Giới hạn chung ở [rule-hooks.md](rule-hooks.md#limits).
+- OpenAI does not promise to keep the transcript format. If the hook cannot read the format, it lets the edit pass and writes `blind` to the log.
+- Codex sends the output without an exit code. The hook finds a failed test from the text of the output. It can miss a test tool that reports errors in an unusual way.
+- The hook does not see a test that runs in the background. Thus it can remind one time.
+- The general limits are in [rule-hooks.md](rule-hooks.md#limits).
 
 ## Check
 
@@ -48,12 +50,12 @@ Web search dựng sẵn không đi qua hook công cụ, nên hook đọc transcr
 python -X utf8 scripts/hook_doctor.py
 ```
 
-Ngày 27/12/2026, Codex 0.180.0, chủ repo đã duyệt cả sáu hook. Năm lượt `codex exec` thật trong hai phiên:
+Live check on 2026-12-27 with Codex 0.180.0. The owner approved the six hooks. There were five real `codex exec` turns in two sessions:
 
-- Yêu cầu mới: Codex đọc mã nguồn thư viện chuẩn trước, sửa được ngay, test đạt được ghi nhận.
-- Cố tình sửa khi chưa tra: bị từ chối, dùng web search dựng sẵn rồi sửa lại thì được qua.
-- Làm tiếp trong phiên cũ: qua nhờ dòng `Nguồn cũ:`.
-- Bị cấm chạy test: được nhắc đúng một lần, nêu lý do rồi kết thúc.
-- `hook_audit.py` không báo nghi vấn nào ở bốn lượt đầu.
+- New request: Codex first read the source code of the standard library. The edit passed immediately, and the hook recorded a passed test.
+- Edit without research, on purpose: the hook refused it. Codex used the built-in web search, and the next edit passed.
+- Continued work in the old session: the edit passed because of the line `Nguồn cũ:`.
+- Tests not permitted: the hook reminded exactly one time. Codex gave the reason and ended the turn.
+- `hook_audit.py` showed no suspects for the first four turns.
 
-Chưa thấy trong phiên thật: subagent, nén phiên và app Codex Desktop.
+Not seen in a real session: a subagent, compaction and the Codex Desktop app.

@@ -29,6 +29,19 @@ if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
+$docs = @(git -C $repo ls-files -co --exclude-standard -- '*.md' | Where-Object {
+    $_ -notmatch '^"?(skills|design|mcp-servers|tools)/[^/]+/|^anti-claudex/gemini-plugin-cc/|^\.claude/|^\.specify/templates/' -and
+    (Test-Path -LiteralPath (Join-Path $repo $_))
+} | Sort-Object -Unique)
+if ($docs.Count -eq 0) {
+    throw 'Git lists no documents to check.'
+}
+$steFindings = & $pythonExe -I (Join-Path $repo 'skills\asd-ste100\scripts\ste-lint.py') --disable passive-voice,present-perfect,synonym-rotation @($docs | ForEach-Object { Join-Path $repo $_ })
+if ($LASTEXITCODE -ne 0) {
+    $steFindings
+    exit 1
+}
+
 function Get-EstimatedTokens {
     param([string]$RelPath)
     $full = Join-Path $repo $RelPath
@@ -54,7 +67,11 @@ $requiredContracts = @(
     'design\CONTEXT.md',
     'mcp-servers\CONTEXT.md',
     'tools\CONTEXT.md',
-    'personal-config\CONTEXT.md'
+    'personal-config\CONTEXT.md',
+    '_shared\CONTEXT.md',
+    '_tools\CONTEXT.md',
+    'scripts\CONTEXT.md',
+    'specs\CONTEXT.md'
 )
 foreach ($rel in $requiredContracts) {
     $full = Join-Path $repo $rel
@@ -100,6 +117,7 @@ if ($backendTokens -ge 4500) {
 
 Write-Output "[PASS] AGENTS.md: $agentsLines lines, $agentsTokens est. tokens"
 Write-Output "[PASS] Contracts validated: $($requiredContracts.Count)/$($requiredContracts.Count) (frontmatter + Inputs + Check)"
+Write-Output "[PASS] ASD-STE100: $($docs.Count) documents, 0 hard violations"
 Write-Output "[PASS] Cold-start Design Track: $designTokens est. tokens (< 4500)"
 Write-Output "[PASS] Cold-start Backend Track: $backendTokens est. tokens (< 4500)"
 exit 0

@@ -1,26 +1,23 @@
-# Danh sách đồng bộ sang Codex và agy
+# Sync list for Codex and agy
 
-> Đã dừng: Claude chuyển sang [bộ gọn 15 mã](../../_shared/hook-lean-design.md). Codex và agy đã chuyển sang bộ đó ngày
-> 2026-12-27, nên danh sách dưới đây chỉ còn để tra cứu.
+> Stopped: Claude changed to the [lean set of 15 codes](../../_shared/hook-lean-design.md). Codex and agy changed to that set on 2026-12-27. Thus this list is only for reference.
 
-Trạng thái ngày 2026-12-27. "Khi cài lại" nghĩa là mã đã có trong `scripts/rule_hooks.py`, Codex nhận được khi chạy
-`python -I -B -X utf8 scripts/codex_hooks.py install` và chủ repo duyệt trong `/hooks`.
+Status on 2026-12-27. "At installation" means that the code is already in `scripts/rule_hooks.py`. Codex gets it after `python -I -B -X utf8 scripts/codex_hooks.py install` and the approval of the owner in `/hooks`.
 
-| Hành vi đã đổi | Mã | Claude | Codex | agy |
+| Changed behavior | Code | Claude | Codex | agy |
 |---|---|---|---|---|
-| Chỉ xét tên file code trong script hoặc trên dòng gọi script | PASS-RUN | Có | Khi cài lại | Có |
-| Mã slide trong chuỗi chữ không bị đòi design | GATE-DESIGN, STOP-LOOK | Có | Khi cài lại | Có |
-| Test song song chỉ đạt khi đủ mọi bộ | PROOF-TEST | Có | Khi cài lại | Có |
-| Nhắc cập nhật `tasks.md` cả khi code đổi qua script | STOP-TASKS | Có | Khi cài lại | Có |
-| Đọc cả `spec.md` và `tasks.md` | GATE-SPEC | Có | Chưa, phải viết | Chưa, phải viết |
-| Đọc lại tài liệu feature sau khi nén phiên | GATE-COMPACT | Có | Chưa, phải viết | Không áp dụng, agy không có sự kiện nén |
-| Gộp research của yêu cầu mới vào một lời từ chối | GATE-ONCE | Có | Chưa, phải viết | Chưa, phải viết |
-| Bỏ qua comment trong file do lệnh thiết lập sinh ra | STOP-HIDDEN | Có | Chưa, phải viết | Chưa, phải viết |
-| Mục chờ chủ repo là `WAIT`, không phải `FAIL` | LIVE-MATCH, LIVE-TRUST | Không áp dụng | Có, trong doctor | Không áp dụng |
+| Examine only code file names in the script or on its start line | PASS-RUN | Yes | At installation | Yes |
+| Slide code in a string does not need the design guide | GATE-DESIGN, STOP-LOOK | Yes | At installation | Yes |
+| Parallel tests pass only with all suites | PROOF-TEST | Yes | At installation | Yes |
+| Remind about `tasks.md` also if a script changed code | STOP-TASKS | Yes | At installation | Yes |
+| Read `spec.md` and `tasks.md` | GATE-SPEC | Yes | No, code necessary | No, code necessary |
+| Read the feature documents again after compaction | GATE-COMPACT | Yes | No, code necessary | Does not apply, agy has no compaction event |
+| Put research for a new request in the one refusal | GATE-ONCE | Yes | No, code necessary | No, code necessary |
+| Ignore comments in files from a setup command | STOP-HIDDEN | Yes | No, code necessary | No, code necessary |
+| An item for the owner is `WAIT`, not `FAIL` | LIVE-MATCH, LIVE-TRUST | Does not apply | Yes, in the doctor | Does not apply |
 
-## Việc của lần đồng bộ
+## Work for the sync
 
-1. Viết bốn hành vi "Chưa" trong `scripts/codex_hooks.py` (agy kế thừa từ đó).
-2. Bỏ các dòng tương ứng trong bảng ngoại lệ của constitution, và bỏ các nhánh chỉ dành cho Claude trong
-   `scripts/hook_doctor.py`.
-3. Cài lại hook Codex một lần. Chủ repo duyệt trong `/hooks`.
+1. Write the four "No" behaviors in `scripts/codex_hooks.py`. agy inherits them from there.
+2. Remove the related lines from the exception table of the constitution. Remove the branches for Claude only from `scripts/hook_doctor.py`.
+3. Install the Codex hook again one time. The owner approves it in `/hooks`.

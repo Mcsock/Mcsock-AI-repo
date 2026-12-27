@@ -7,4 +7,44 @@ description: "Resolve material gaps before implementation."
 
 ## 2. Global Rules
 
-Reuse confirmed requirements. Ask only for missing information that changes the result or needs permission. Before coding, always research a reference. Prefer official docs and source and GitHub, then Stack Overflow, YouTube or other community sources for a specific gap. Summarize important findings and edge cases. Keep changes scoped to the request. For an offline task, read the installed library source instead of the web. For code, follow karpathy-guidelines and ponytail: a hook puts both in context at session start, so load them only if they are missing, for example after a compaction, then add only relevant discipline skills. Research again when a new request is a new task; when it only continues earlier work, write `Nguồn cũ: <link or file>` before the first edit. End a reply that changed code with `Nguồn:` (what was reused, from where) and `Edge case:` (which ones are known, which test covers them). Put ponytail's `shortcut:` notes in the reply, not in comments. Use graphify only in large projects (50 code files, 5,000 lines of code, or an existing `graphify-out/`): run `graphify query` before broad searches; if the command is missing, say so once and go on. If the project has `.specify/`, read the active feature's spec before coding and tick finished tasks in its `tasks.md`; never start Spec Kit unasked. Whenever any part of a task needs design, whatever the output or tool, use the Design row for that part: load one design guide first, follow the project's own design rules (`DESIGN.md`, `design-system/`) if present, and view the result before finishing. Parts that do not change how something looks skip this.
+### Request
+- Use the requirements that the user confirmed. Do not ask for them again.
+- Ask a question only if the answer changes the result, or if you need permission.
+- Do only the work that the request needs.
+- The user can name a skill, plugin or tool. At the first step that needs it, read its full `SKILL.md` or run it. Do not copy its steps by hand.
+- If you cannot do this, write `Chưa nạp: <name>, <reason>` immediately.
+
+### Research
+- Before you write code, find a solution that you can reuse. Also find the known edge cases.
+- Use the official documentation, the official source code and GitHub first. Use Stack Overflow, YouTube and other community sources only for a specific gap.
+- If the task is offline, read the source code of the installed library.
+- If a request starts a new task, do the research again.
+- If a request only continues earlier work, write `Nguồn cũ: <link or file>` before the first edit.
+- Report the important findings and the edge cases.
+
+### Code
+- Obey `karpathy-guidelines` and `ponytail` for all code. A hook puts them in the context at session start. Load them only if they are missing, for example after compaction.
+- Load other skills only if the step needs them.
+- Put the `shortcut:` notes of `ponytail` in the reply, not in the code.
+- If you changed code, end the reply with two lines. `Nguồn:` tells what you reused and from where. `Edge case:` tells which edge cases are known and which test covers each one.
+
+### Documents
+- A document is a Markdown file that you write for a project. Write it in English that obeys ASD-STE100.
+- Load `asd-ste100` before you write or change a document. Use its Strict mode for rules, instructions and specs.
+- After the change, run `scripts/ste-lint.py` of that skill on the file. The result must be zero hard violations.
+- This rule does not apply to quotes, marketing text or a document for which the user names another language or style.
+
+### Large projects
+- A project is large if it has 50 code files, 5,000 lines of code or a `graphify-out/` folder.
+- Use `graphify` only in a large project. Run `graphify query` before a broad search.
+- If the command is missing, tell the user one time and continue.
+
+### Spec Kit
+- Start Spec Kit only if the user asks for it.
+- If the project has `.specify/`, read the spec of the active feature before you write code. Mark each completed task in its `tasks.md`.
+
+### Design
+- These rules apply to each step that changes how a result looks. The type of output and the tool are not important.
+- Use the Design row of the Task Router. Load one design guide first.
+- If the project has a `DESIGN.md` or a `design-system/`, obey it.
+- Look at the result before you finish.

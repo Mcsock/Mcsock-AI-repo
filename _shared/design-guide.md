@@ -9,16 +9,20 @@ description: Design track sequences.
 ## Inputs
 - Reference: `../design/CONTEXT.md`
 
-Use this whenever part of a task needs design, whatever the output or tool. Pick one tool per layer. Skip backend tools. Read the project's `DESIGN.md` or `design-system/` first if it has one. No hook checks this, so do it yourself.
+- Use this guide for each step that changes how a result looks. The type of output and the tool are not important.
+- If the project has a `DESIGN.md` or a `design-system/`, read it first.
+- Select one combo. Use one tool for each layer.
+- Do not load backend tools.
+- No hook does this check. You must do it.
 
 | Combo | Sequence | Done when |
 |---|---|---|
 | D1 Design system | `ui-ux-pro-max` -> `design-md` lint and export -> `impeccable` or `hallmark` | Lint passes WCAG AA |
-| D2 Figma to code | `figma-context-mcp` -> `tailwindcss` + `shadcn-ui` or `astryx` (+ `magicui`) -> `chrome-devtools` | Matches Figma; accessibility and LCP clean |
-| D3 Motion and 3D | `motion`, `gsap-skills` or `three.js` | Smooth, respects reduced motion |
+| D2 Figma to code | `figma-context-mcp` -> `tailwindcss` + `shadcn-ui` or `astryx` (+ `magicui`) -> `chrome-devtools` | The result matches Figma. The accessibility and LCP checks pass |
+| D3 Motion and 3D | `motion`, `gsap-skills` or `three.js` | The motion is smooth. It obeys the reduced-motion setting |
 | D4 Media | `rembg` -> `remotion-skills`, `manim` or `excalidraw` | Output renders at target size |
 | D5 Clone and redesign | `replica-skills` recon and design -> `design-md` -> `shadcn-ui` + `impeccable` | Responsive check passes |
 | D6 Anything else people will see (slides, Canva, documents, posters, charts) | impeccable [craft floor](../design/impeccable/.agents/skills/impeccable/reference/craft-floor.md) -> make or edit -> image of the result | Readable at its real size, nothing cut off or overlapping |
 
 ## Check
-View an image of each changed page or state before finishing, or say it was not checked by eye.
+Look at an image of each changed page or state before you finish. If you cannot, tell the user that you did not look at the result.

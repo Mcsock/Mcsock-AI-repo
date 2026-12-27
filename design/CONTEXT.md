@@ -10,7 +10,7 @@ description: 13 vendored design repos plus 3 cross-references.
 - Reference: `../CONTEXT.md`
 - Reference: `../_shared/design-guide.md`
 
-Open one entry; do not scan the trees. Folder names must match `sync-upstream.ps1`.
+Open one entry. Do not search all of a vendored repo. The folder names must match `scripts/sync-upstream.ps1`.
 
 | Name | Entry | Load when |
 |---|---|---|
@@ -32,4 +32,4 @@ Open one entry; do not scan the trees. Folder names must match `sync-upstream.ps
 | `rembg` | [open](rembg/README.md) | Background removal |
 
 ## Check
-`scripts/check-icm.ps1` passes.
+`scripts/check-icm.ps1` exits 0.

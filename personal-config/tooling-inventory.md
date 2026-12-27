@@ -7,7 +7,7 @@ tags: [inventory, toolchain, mcp, cli]
 
 # Global Toolchain & Cross-Agent Inventory
 
-Non-secret reference for the full setup of CLI wrappers, MCP wiring, plugins and skills used with `Mcsock-AI-repo`. A new machine does not get all of it automatically; `agent-doctor.ps1 -Check` lists what is missing.
+Non-secret reference for the full setup of CLI wrappers, MCP wiring, plugins and skills used with `Mcsock-AI-repo`. The installer does not install all of it on a new computer. `agent-doctor.ps1 -Check` shows what is missing.
 
 ## 1. Git Global Defaults
 
@@ -26,18 +26,18 @@ Core baseline configured across Codex ([codex/config.template.toml](codex/config
 
 | MCP Server | Track | Purpose | Notes |
 |---|---|---|---|
-| `context7` | Backend + UI Libs | Official library documentation lookup | HTTPS endpoint in Codex; `npx @upstash/context7-mcp` in Antigravity |
-| `rea` *(on-demand RE)* | Backend / RE | Reverse Engineering (`ghidra`, `jadx`, `apktool`, `adb`, `wabt`, `rizin`, `objdump`) | Moved from Antigravity global `mcp_config.json` into disabled plugin `pack-game-re/mcp_config.json`; `enabled = false` by default in Codex `config.toml`; CLI `rea.cmd` stays available in `<USERPROFILE>\.local\bin` |
+| `context7` | Backend + UI Libs | Official library documentation lookup | HTTPS endpoint in Codex. `npx @upstash/context7-mcp` in Antigravity |
+| `rea` *(on-demand RE)* | Backend / RE | Reverse Engineering (`ghidra`, `jadx`, `apktool`, `adb`, `wabt`, `rizin`, `objdump`) | In Antigravity, it is in the disabled plugin `pack-game-re/mcp_config.json`. In Codex, `config.toml` has `enabled = false` by default. The CLI `rea.cmd` is in `<USERPROFILE>\.local\bin` |
 | `chrome-devtools` | Design + Web QA | Browser DOM, network, console, performance & a11y debugging | `--isolated --no-usage-statistics --no-performance-crux` |
 | `agent-desktop` | Desktop Auto | Windows desktop UI automation & accessibility tree | Global npm package `agent-desktop` |
-| `figma-context-mcp` *(optional per project)* | Design Track | Extract live Figma layout, tokens & component trees | Vendored in `mcp-servers/figma-context-mcp`; enable per Figma project with `FIGMA_API_KEY` |
+| `figma-context-mcp` *(optional per project)* | Design Track | Extract live Figma layout, tokens & component trees | Vendored in `mcp-servers/figma-context-mcp`. For a Figma project, enable it with `FIGMA_API_KEY` |
 
 ## 4. Antigravity Plugins & Preferences
 
 Recorded in [antigravity/plugins-and-settings.template.json](antigravity/plugins-and-settings.template.json):
 
 - Official plugins and preferences are listed in that template and installed by hand.
-- The five `pack-*` plugins come from [skills.json](skills.json); `agent-doctor.ps1 -Sync -Install` installs them switched off.
+- The five `pack-*` plugins come from [skills.json](skills.json). `agent-doctor.ps1 -Sync -Install` installs them. They are off until you enable them.
 
 ## 5. Skills
 

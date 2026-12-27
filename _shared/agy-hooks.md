@@ -1,64 +1,64 @@
 ---
 title: Antigravity hooks
 type: guide
-description: Cài đặt, hành vi và giới hạn của hook cho Antigravity CLI (agy) trên Windows.
+description: Installation, behavior and limits of the hooks for Antigravity CLI (agy) on Windows.
 ---
 
-# Hook Antigravity CLI
+# Antigravity CLI hooks
 
 ## Inputs
-- Reference: [Bộ xử lý agy](../scripts/agy_hooks.py), [phần dùng chung với Codex](../scripts/codex_hooks.py), [test](../scripts/test_agy_hooks.py).
-- Reference: [Tài liệu hook của Google](https://antigravity.google/docs/hooks).
+- Reference: [agy handler](../scripts/agy_hooks.py), [code shared with Codex](../scripts/codex_hooks.py), [tests](../scripts/test_agy_hooks.py).
+- Reference: [Hook documentation from Google](https://antigravity.google/docs/hooks).
 
-Cùng [bộ luật gọn](rule-hooks.md) với Claude Code. Trang này chỉ ghi phần khác.
+Antigravity uses the same [lean rule set](rule-hooks.md) as Claude Code. This page shows only the differences.
 
-## Cài và gỡ
+## Install and uninstall
 
 ```powershell
 python -I scripts/agy_hooks.py install
 python -I scripts/agy_hooks.py uninstall
 ```
 
-Bộ cài gộp nhóm `mcsock-rules` vào `~/.gemini/config/hooks.json`, sao lưu file cũ và giữ các nhóm khác. agy không bắt duyệt hook. Lệnh trỏ thẳng vào repo này, nên sửa mã hook có hiệu lực ngay. Cài lại sau khi di chuyển repo, đổi Python hoặc đổi danh sách công cụ cần theo dõi.
+The installer adds the group `mcsock-rules` to `~/.gemini/config/hooks.json`. It makes a backup of the old file and keeps the other groups. agy does not need an approval. The command points to this repo, thus a change to the hook code is live immediately. Install again if you move the repo, change Python or change the list of tools that the hook uses.
 
-## Chạy qua `/gemini:...`
+## Runs from `/gemini:...`
 
-Prompt của plugin bắt đầu bằng `<run_permissions>`, hook dựa vào đó để nhận ra lượt được Claude giao. Lượt này không có mạng.
+The prompt of the plugin starts with `<run_permissions>`. The hook uses this text to identify a run that Claude started. Such a run has no network.
 
-| Luật | agy chạy thường | Claude giao, được sửa file | Claude giao, chỉ đọc |
+| Rule | Usual agy run | Run from Claude, edits permitted | Run from Claude, read-only |
 |---|---|---|---|
-| Đưa sẵn hai skill, không sửa upstream | Có | Có | Có |
-| Research trước khi code, `Nguồn:` và `Edge case:` | Có | Không, Claude lo | Không |
-| Test và comment lúc kết thúc | Có | Có | Không |
-| Kiểm tra ICM của repo này | Có | Không, Claude lo | Không |
+| Give the two skills, no upstream edits | Yes | Yes | Yes |
+| Research before code, `Nguồn:` and `Edge case:` | Yes | No, Claude does this | No |
+| Tests and comments at the end | Yes | Yes | No |
+| ICM check of this repo | Yes | No, Claude does this | No |
 
-## Khác với Claude Code
+## Differences from Claude Code
 
-- Không có sự kiện "yêu cầu mới". Hook dùng `PreInvocation` với `invocationNum` 0 và so `lastUserInput`, vì sự kiện này cũng chạy khi agy thức dậy sau subagent.
-- `SessionStart` chạy cho cả subagent, nên subagent cũng nhận hai skill. Không phân biệt được subagent chỉ đọc.
-- Subagent kết thúc thì không bị kiểm tra; phiên gốc kiểm tra thay. Research của subagent được tính.
-- Phiên gốc gửi `Stop` cả khi subagent hoặc lệnh nền còn chạy (`fullyIdle` là false). Lần đó hook bỏ qua, lần sau mới kiểm.
-- Hook chỉ nhắc khi lượt kết thúc bình thường (`NO_TOOL_CALL`), không nhắc sau lỗi, hủy hoặc hết giới hạn.
-- Câu trả lời cuối được đọc từ transcript. Nếu chưa kịp ghi thì không đòi `Nguồn:` và `Edge case:`.
-- File upstream bị từ chối ngay trong hook, vì agy không có luật quyền tương đương.
-- `error` vẫn rỗng khi lệnh shell thất bại, nên hook đọc mã thoát trong `Command exited with code N.`.
+- There is no event for a new request. The hook uses `PreInvocation` with `invocationNum` 0 and compares `lastUserInput`. The reason: this event also occurs when agy starts again after a subagent.
+- `SessionStart` also runs for a subagent. Thus a subagent also gets the two skills. The hook cannot identify a read-only subagent.
+- The hook does not check a subagent at its end. The main session does that check. Research by the subagent counts.
+- The main session sends `Stop` also while a subagent or a background command runs (`fullyIdle` is false). The hook ignores that event and checks at the next one.
+- The hook reminds only after a usual end of the turn (`NO_TOOL_CALL`). It does not remind after an error, a cancellation or a limit.
+- The hook reads the last reply from the transcript. If the reply is not there yet, the hook does not ask for `Nguồn:` and `Edge case:`.
+- The hook itself refuses an edit of an upstream file, because agy has no equivalent permission rules.
+- `error` stays empty when a shell command fails. Thus the hook reads the exit code in `Command exited with code N.`.
 
-## Giới hạn
+## Limits
 
-- agy không có sự kiện nén phiên, nên hai skill không được đưa lại sau khi nén.
-- Chưa thử thật: `read_url_content` (agy CLI 1.6.4 báo không có công cụ này) và app Antigravity.
-- Giới hạn chung ở [rule-hooks.md](rule-hooks.md#limits).
+- agy has no compaction event. Thus the hook does not give the two skills again after compaction.
+- Not tested in a real session: `read_url_content` (agy CLI 1.6.4 reports that this tool does not exist) and the Antigravity app.
+- The general limits are in [rule-hooks.md](rule-hooks.md#limits).
 
 ## Check
 
-Ngày 27/12/2026, agy 1.6.4, ba lượt thật với bộ gọn, thêm hai lượt chỉ để ghi lại sự kiện:
+Live check on 2026-12-27 with agy 1.6.4. There were three real turns with the lean set, and two more turns only to record the events:
 
-- Yêu cầu mới: agy tự search rồi sửa code, được qua ngay.
-- Yêu cầu làm tiếp: lần sửa đầu bị từ chối vì chưa tra, agy ghi `Nguồn cũ:` nêu nguồn đã tra, lần sau được qua.
-- Cuối lượt chưa chạy test: bị nhắc đúng một lần rồi kết thúc, không kẹt. Câu trả lời có đủ `Nguồn:` và `Edge case:`.
-- Thứ tự sự kiện khi có subagent đúng như mô tả ở trên.
+- New request: agy did a search and then edited the code. The edit passed immediately.
+- Continued work: the hook refused the first edit, because there was no research. agy wrote `Nguồn cũ:` with a source from the session, and the next edit passed.
+- No test at the end of the turn: the hook reminded exactly one time. The turn then ended, and the reply had `Nguồn:` and `Edge case:`.
+- With a subagent, the events had the sequence that this page describes.
 
-Chưa thấy trong phiên thật: test đạt được ghi nhận, vì chế độ `-p` không cho chạy lệnh shell. Lượt giao từ Claude mới chạy bằng sự kiện giả lập.
+Not seen in a real session: a passed test that the hook records, because the `-p` mode does not permit shell commands. Runs from Claude were tested only with simulated events.
 
 ```powershell
 python -X utf8 scripts/hook_doctor.py

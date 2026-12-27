@@ -1,86 +1,81 @@
-# Bằng chứng từ log thật của hook Claude
+# Evidence from the real log of the Claude hook
 
-Nguồn: sáu phiên Claude ngày 2026-12-27 trong `~/.local/state/mcsock-agent/log/`, 254 lần hook chạy tính tới 13:04.
-Không lần nào thiếu dòng kết thúc hay ghi lỗi. Mã mới chạy từ khoảng 12:47; dòng có dấu (cũ) là bằng chứng của mã trước đó.
+Source: six Claude sessions on 2026-12-27 in `~/.local/state/mcsock-agent/log/`. There were 254 hook runs until 13:04. Each run has its end line, and no run has an error. The new code ran from approximately 12:47. The mark (old) shows evidence from the code before that.
 
-- **mẫu**: phiên `3f7ba42e`, chạy riêng để kiểm tra (T021), hoàn toàn bằng mã mới.
-- **làm việc**: các phiên `b256e868`, `fc1cea84`, `28d67c9f`.
+- **sample**: session `3f7ba42e`, run only for the test (T021), fully with the new code.
+- **work**: sessions `b256e868`, `fc1cea84`, `28d67c9f`.
 
-Tổng: 32 mã áp dụng cho Claude, gồm 14 đã thấy đủ, 6 thấy một phần, 3 mới chỉ thấy lúc báo nhầm, 1 bị sót, 8 chưa thấy.
-Doctor có kịch bản giả lập cho mọi mã và đều đạt.
+Total: 32 codes apply to Claude. 14 were fully seen, 6 were partly seen, 3 were seen only in a wrong report, 1 was missed and 8 were not seen. The doctor has a simulated scenario for each code, and all pass.
 
-## Bốn việc bắt buộc (FR-010)
+## The four necessary results (FR-010)
 
-| Việc | Log của phiên mẫu |
+| Result | Log of the sample session |
 |---|---|
-| Từ chối vì thiếu bước | 13:02:45, nêu `karpathy-guidelines`, `ponytail`, research |
-| Cho qua khi đủ bước | Cùng lệnh sửa, gửi lại sau khi làm đủ |
-| Từ chối vì comment | 13:03:01, gửi lại nguyên lệnh thì được qua |
-| Nhắc test khi kết thúc | 13:03:10, thiếu test và diff; 13:03:35 được kết thúc sau khi làm |
+| Refusal for a missing step | 13:02:45, names `karpathy-guidelines`, `ponytail`, research |
+| Pass after the steps | The same edit, sent again after the steps |
+| Refusal because of a comment | 13:03:01. The same command passed when it was sent again |
+| Reminder about tests at the end | 13:03:10, tests and diff missing. The turn ended at 13:03:35 after the work |
 
-## Đã thấy đủ
+## Fully seen
 
-| Mã | Bằng chứng |
+| Code | Evidence |
 |---|---|
-| GATE-SKILL, GATE-RESEARCH | Mẫu 13:02:45 |
-| GATE-REQUEST | Làm việc 09:40:16 (cũ), 13:02:08; gửi lại thì được qua |
-| GATE-COMMENT | Mẫu 13:03:01 |
-| START-STEPS | Mọi lần mở phiên, ví dụ mẫu 13:02:34 |
-| PASS-READY | Mẫu, lần gửi lại sau 13:02:45 |
-| PASS-DOC | Làm việc 12:35:50, 12:35:58, 12:38:45: ghi Markdown khi chưa đọc lại skill sau nén (cũ) |
-| PASS-READ | Làm việc 12:54:32, khi chưa đọc lại skill sau nén |
-| PASS-TEMP | Làm việc 12:54:42, 12:56:23, khi chưa đọc lại skill sau nén |
-| STOP-CHECK | Mẫu 13:03:10 |
-| STOP-HIDDEN | Làm việc 12:56:41: code sửa qua script trong thư mục tạm, bị nhắc thiếu hai skill |
-| STOP-DOCTOR | Làm việc 11:55:18 và 12:15:23 doctor hỏng nên bị nhắc (cũ); 12:56:41 và 13:00:05 doctor chỉ còn `WAIT` nên không nhắc |
-| STOP-DONE | Mẫu 13:03:35 |
-| SAFE-SPEED | Kiểm tra trước lệnh lâu nhất 1,2 giây |
+| GATE-SKILL, GATE-RESEARCH | Sample 13:02:45 |
+| GATE-REQUEST | Work 09:40:16 (old), 13:02:08. The command passed when it was sent again |
+| GATE-COMMENT | Sample 13:03:01 |
+| START-STEPS | Each session start, for example sample 13:02:34 |
+| PASS-READY | Sample, the second send after 13:02:45 |
+| PASS-DOC | Work 12:35:50, 12:35:58, 12:38:45: Markdown written before the skills were read again after compaction (old) |
+| PASS-READ | Work 12:54:32, before the skills were read again after compaction |
+| PASS-TEMP | Work 12:54:42, 12:56:23, before the skills were read again after compaction |
+| STOP-CHECK | Sample 13:03:10 |
+| STOP-HIDDEN | Work 12:56:41: a script in the temporary folder changed code. The hook reminded about the two skills |
+| STOP-DOCTOR | Work 11:55:18 and 12:15:23: the doctor failed and the hook reminded (old). 12:56:41 and 13:00:05: the doctor had only `WAIT` and the hook did not remind |
+| STOP-DONE | Sample 13:03:35 |
+| SAFE-SPEED | The longest check before a command took 1.2 seconds |
 
-## Thấy một phần
+## Partly seen
 
-| Mã | Đã thấy | Chưa thấy |
+| Code | Seen | Not seen |
 |---|---|---|
-| GATE-COMPACT | 12:10:04, 12:40:10: đòi lại hai skill (cũ) | Đòi đọc lại `spec.md` và `tasks.md`: mới có từ 12:47, sau đó code chỉ đổi qua script tạm |
-| GATE-ONCE | Mẫu 13:02:45: ba bước trong một lời từ chối | Gộp research của yêu cầu mới với bước khác: chưa gặp lại tình huống này |
-| PASS-RUN | 12:55:45: chạy doctor khi chưa đọc lại skill | Lệnh vừa chạy test vừa có script ghi vào nơi không rõ; các lệnh từng bị chặn nhầm chỉ mới được phát lại |
-| STOP-LOOP | 11:56:36, 12:16:40: không nhắc lại cùng trạng thái (cũ) | Giới hạn ba lần: chưa có chuỗi nhắc nào dài như vậy |
-| SAFE-OUTPUT | Mọi lần chạy đều có quyết định, không lỗi | Log không ghi mã thoát |
-| SAFE-LOG | Đủ dòng bắt đầu và kết thúc | Che mật khẩu thật: chưa có lệnh nào chứa. Ngược lại, chữ `pass: run` trong lời nhắc bị che nhầm thành `***` |
+| GATE-COMPACT | 12:10:04, 12:40:10: asked for the two skills again (old) | The new read of `spec.md` and `tasks.md`. This exists only from 12:47, and after that only a temporary script changed code |
+| GATE-ONCE | Sample 13:02:45: three steps in one refusal | Research for a new request together with another step. This situation did not occur again |
+| PASS-RUN | 12:55:45: the doctor ran before the skills were read again | A command that runs tests and also has a script with an unknown target. The wrongly refused commands were only played again |
+| STOP-LOOP | 11:56:36, 12:16:40: no second reminder for the same state (old) | The limit of three. No series of reminders was that long |
+| SAFE-OUTPUT | Each run has a decision and no error | The log does not record the exit code |
+| SAFE-LOG | All start and end lines | A real password that the hook hides. No command had one. But the hook wrongly replaced the text `pass: run` in a reminder with `***` |
 
-## Mới chỉ thấy lúc báo nhầm
+## Seen only in a wrong report
 
-| Mã | Báo nhầm | Hiện tại |
+| Code | Wrong report | Status |
 |---|---|---|
-| GATE-GRAPH | 11:12:46, 11:30:43: lệnh chạy test và script không sửa code (cũ) | Đã sửa; chưa có phiên thật nào thiếu query mà sửa code ở project lớn |
-| GATE-DESIGN | 12:08:55: mã slide nằm trong chuỗi chữ (cũ) | Đã sửa; chưa có việc design thật |
-| STOP-LOOK | 12:34:09 (cũ), 12:56:41: mã slide trong chuỗi chữ | Đã sửa sau 12:56; chưa có việc design thật |
+| GATE-GRAPH | 11:12:46, 11:30:43: a test command and a script that did not change code (old) | Corrected. No real session edited code in a large project without a query |
+| GATE-DESIGN | 12:08:55: slide code in a string (old) | Corrected. There was no real design work |
+| STOP-LOOK | 12:34:09 (old), 12:56:41: slide code in a string | Corrected after 12:56. There was no real design work |
 
-## Bị sót
+## Missed
 
-**STOP-TASKS**: 13:02:38 lượt được kết thúc mà không nhắc, dù code hook đổi lúc 12:58, sau lần cập nhật `tasks.md` lúc 12:56,
-và còn việc chưa đánh dấu. `stale_tasks` chỉ dựa vào lần sửa mà bước kiểm tra trước lệnh nhận ra. Code đổi qua một script
-tạm thì không có dấu đó. Kịch bản doctor chỉ sửa trực tiếp nên không phát hiện.
+**STOP-TASKS**: At 13:02:38, the turn ended without a reminder. The hook code changed at 12:58, after the last update of `tasks.md` at 12:56, and tasks were open. `stale_tasks` used only the edits that the check before a command saw. A temporary script that changes code leaves no such mark. The doctor scenario made only a direct edit, thus it did not find this.
 
-Đã sửa sau đó: lúc kết thúc lượt, hook ghi dấu theo file mà Git cho thấy đã đổi. Doctor có thêm kịch bản này cho cả ba
-agent. Chưa thấy lại trong log thật. Project không có Git vẫn chỉ dựa vào lần sửa thấy trước.
+This was corrected later. At the end of the turn, the hook now makes the mark from the files that Git shows as changed. The doctor has this scenario for the three agents. It was not seen in a real log after that. A project without Git still uses only the edits that the hook saw before.
 
-## Chưa thấy
+## Not seen
 
-| Mã | Vì sao |
+| Code | Reason |
 |---|---|
-| GATE-SPEC | Bản đòi cả hai file mới có từ 12:47; từ đó code của feature chỉ đổi qua script tạm |
-| GATE-ICM | Không phiên nào tạo `CONTEXT.md` mới |
-| GATE-UPSTREAM | Không phiên nào sửa thư mục upstream |
-| PASS-MENTION | Không có commit hay lệnh tương tự khi đang thiếu bước |
-| PROOF-FAILED | Không có lần đọc skill hoặc tìm kiếm nào bị lỗi rồi sửa code ngay |
-| PROOF-TEST | Không phiên nào kết thúc bằng test hỏng hoặc bằng nhóm test song song làm bằng chứng |
-| SAFE-INPUT | Claude Code chưa gửi dữ liệu hỏng lần nào |
-| SAFE-INSTALL | Không cài hay gỡ trong ngày; `LIVE-MATCH` của Claude vẫn đạt |
+| GATE-SPEC | The version that asks for the two files exists from 12:47. After that, only a temporary script changed the code of the feature |
+| GATE-ICM | No session made a new `CONTEXT.md` |
+| GATE-UPSTREAM | No session edited an upstream folder |
+| PASS-MENTION | There was no commit or similar command while a step was missing |
+| PROOF-FAILED | No failed skill read or search was followed immediately by a code edit |
+| PROOF-TEST | No session ended with a failed test, or with parallel tests as evidence |
+| SAFE-INPUT | Claude Code never sent incorrect data |
+| SAFE-INSTALL | There was no install or uninstall on that day. `LIVE-MATCH` of Claude still passes |
 
-## Thời gian (SC-006)
+## Time (SC-006)
 
-| Mốc | Đo được | Đạt |
+| Target | Measured | Pass |
 |---|---|---|
-| Trước lệnh, dưới 3 giây | Lâu nhất 1,2 giây | Có |
-| Kết thúc lượt khi hook không đổi, dưới 2 giây | Khoảng 0,2 đến 0,9 giây; 2,7 đến 4,3 giây nếu Markdown hoặc JSON của repo này đổi | Không, ở trường hợp sau |
-| Kết thúc lượt khi hook vừa đổi, dưới 30 giây | 26,3 đến 30,1 giây | Không, một lần vượt 0,1 giây |
+| Before a command, less than 3 seconds | Longest 1.2 seconds | Yes |
+| End of the turn without a hook change, less than 2 seconds | Approximately 0.2 to 0.9 seconds. 2.7 to 4.3 seconds if Markdown or JSON of this repo changed | No, in the second case |
+| End of the turn after a hook change, less than 30 seconds | 26.3 to 30.1 seconds | No, one time 0.1 second too long |

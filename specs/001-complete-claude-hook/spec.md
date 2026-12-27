@@ -1,6 +1,6 @@
-# Feature Specification: Hoàn thiện hook Claude Code
+# Feature Specification: Complete the Claude Code hook
 
-**Feature Branch**: `001-complete-claude-hook` (chưa tạo, đang làm trên `main`)
+**Feature Branch**: `001-complete-claude-hook` (not created, the work was on `main`)
 
 **Created**: 2026-12-27
 
@@ -8,226 +8,179 @@
 
 **Input**: User description: "Thôi hoàn thiện Claude hook đi rồi đồng bộ qua không muộn"
 
-## Bối cảnh
+## Background
 
-[Constitution](../../.specify/memory/constitution.md) 1.1.0 đã đạt trên phiên giả lập của Claude. Log các
-phiên Claude thật ngày 2026-12-27 cho thấy hook vẫn còn gây phiền khi dùng thật:
+[Constitution](../../.specify/memory/constitution.md) 1.1.0 passed in the simulated Claude session. The logs of real Claude sessions on 2026-12-27 show that the hook still causes problems in real use:
 
-| Quan sát trong log | Số lần | Đánh giá |
+| Observation in the log | Number | Result |
 |---|---|---|
-| Từ chối vì thiếu graphify, với một lệnh chỉ chạy test và ghi vào thư mục tạm | 2 trên 6 lần từ chối | Chặn nhầm |
-| Từ chối vì thiếu hướng dẫn design, với một lần sửa script test có nhắc tới thư viện tạo slide trong chuỗi chữ | 1 trên 6 | Chặn nhầm |
-| Nhắc "chưa có test đạt" dù test đã đạt, vì doctor hỏng ở mục Codex chưa cài lại | 2 trên 4 lần nhắc cuối lượt | Nhắc nhầm phần test. Một trong hai lần còn nhắc đúng về diff chưa xem |
-| Đòi xóa 219 comment trong script do công cụ chính thức sinh ra khi bật Spec Kit | 1 lần nhắc, sau khi viết bảng này | Nhắc nhầm |
-| Nhắc "chưa có test đạt" khi các bộ test chạy song song, kết quả ghi ra file rồi mới in dòng tóm tắt | Cùng lần nhắc đó | Nhắc nhầm |
-| Kết thúc lượt mất 26 đến 27 giây khi vừa đổi hook | 2 | Chậm nhưng trong giới hạn |
+| Refusal because of missing graphify, for a command that only ran tests and wrote to the temporary folder | 2 of 6 refusals | Wrong refusal |
+| Refusal because of a missing design guide, for an edit of a test script. The script had the name of a slide library in a string | 1 of 6 | Wrong refusal |
+| Reminder "no passed test", although the tests passed. The doctor failed because Codex was not installed again | 2 of 4 reminders at the end of a turn | Wrong about the tests. One of the two was correct about a diff that was not read |
+| Reminder to remove 219 comments in scripts that the official tool made for Spec Kit | 1 reminder, after this table was written | Wrong reminder |
+| Reminder "no passed test" when the test suites ran in parallel. The results went to files before the summary line | The same reminder | Wrong reminder |
+| The end of the turn took 26 to 27 seconds after a hook change | 2 | Slow, but in the limit |
 
 ## Clarifications
 
 ### Session 2026-12-27
 
-- Q: Khi không chắc lệnh có sửa code của project hay không, hook nên làm gì? → A: Chặn khi tên file code nằm trong script ghi file hoặc trên dòng gọi script đó. Tên ở phần khác của lệnh thì cho qua, cuối lượt kiểm lại.
-- Q: Sau khi phiên bị nén, Claude có phải đọc lại `spec.md` và `tasks.md` trước khi sửa code không? → A: Có, đọc lại cả hai sau mỗi lần nén.
-- Q: Cần bằng chứng tới mức nào từ phiên Claude thật thì mới coi hook Claude là xong? → A: Một phiên mẫu cho các luật chính, luật còn lại lấy từ log dùng hằng ngày.
+- Q: What must the hook do if it is not sure that a command changes project code? → A: Refuse if the name of a code file is in a script that writes files, or on the line that starts that script. If the name is in another part of the command, let it pass. Check again at the end of the turn.
+- Q: After compaction, must Claude read `spec.md` and `tasks.md` again before it edits code? → A: Yes. Read the two files again after each compaction.
+- Q: What evidence from a real Claude session is necessary to call the Claude hook complete? → A: One sample session for the main rules. For the other rules, use the log of daily work.
 
 ## User Scenarios & Testing *(mandatory)*
 
-### User Story 1 - Việc đúng luật không bị chặn nhầm (Priority: P1)
+### User Story 1 - No wrong refusal of permitted work (Priority: P1)
 
-Chủ repo giao việc cho Claude. Claude chạy test, đọc file, ghi file tạm hoặc sửa code có nhắc tới design
-trong một chuỗi chữ. Hook không đòi các bước không liên quan.
+The owner gives work to Claude. Claude runs tests, reads files, writes temporary files or edits code with a design name in a string. The hook does not ask for steps that do not apply.
 
-**Why this priority**: Constitution coi chặn nhầm nặng ngang bỏ lọt. Một nửa số lần từ chối trong log thật
-là nhầm. Mỗi lần như vậy Claude phải gửi lại cả lệnh dài.
+**Why this priority**: The constitution says that a wrong refusal is as bad as a missed error. Half of the refusals in the real log were wrong. Each time, Claude had to send a long command again.
 
-**Independent Test**: Phát lại đúng các lệnh từng bị chặn nhầm trong log, xem hook có cho qua không, rồi phát
-lại các lệnh từng bị chặn đúng, xem hook có vẫn chặn không.
+**Independent Test**: Play the commands from the log that were wrongly refused. They must pass. Then play the commands that were correctly refused. The hook must still refuse them.
 
 **Acceptance Scenarios**:
 
-1. **Given** project lớn chưa query graphify, **When** Claude chạy test và chỉ ghi kết quả vào thư mục tạm,
-   **Then** lệnh được qua ngay.
-2. **Given** chưa đọc hướng dẫn design, **When** Claude sửa một script có tên thư viện tạo slide nằm trong
-   chuỗi chữ, **Then** hook không đòi hướng dẫn design.
-3. **Given** chưa đọc hướng dẫn design, **When** Claude thật sự chạy script tạo slide, **Then** lệnh vẫn bị
-   từ chối.
-4. **Given** project lớn chưa query graphify, **When** Claude dùng lệnh shell để sửa một file code của project,
-   **Then** lệnh vẫn bị từ chối.
-5. **Given** project lớn chưa query graphify, **When** Claude chạy một script có ghi file, không rõ ghi vào đâu,
-   và tên một file code của project nằm trong script hoặc trên dòng gọi script, **Then** lệnh bị từ chối.
+1. **Given** no graphify query in a large project, **When** Claude runs tests, **Then** the command passes immediately. Claude writes only to the temporary folder.
+2. **Given** the design guide was not read, **When** Claude edits a script, **Then** the hook does not ask for the guide. The script has a slide library name in a string.
+3. **Given** the design guide was not read, **When** Claude really runs a slide script, **Then** the hook still refuses the command.
+4. **Given** no graphify query in a large project, **When** a shell command changes project code, **Then** the hook still refuses it.
+5. **Given** no graphify query in a large project, **When** a script writes to an unknown file, **Then** the hook looks for code file names. If a name is in the script or on the line that starts it, the hook refuses.
 
 ---
 
-### User Story 2 - Kết thúc lượt chỉ nhắc việc Claude còn phải làm (Priority: P1)
+### User Story 2 - The end of the turn reminds only about work for Claude (Priority: P1)
 
-Chủ repo đang hoàn thiện hook Claude và cố ý để Codex đồng bộ sau. Khi Claude đã test đạt và xem đủ diff,
-lượt được kết thúc. Việc chờ chủ repo, như cài lại và duyệt hook Codex, được báo riêng.
+The owner completes the Claude hook first and syncs Codex later, on purpose. If the tests passed and Claude read the full diff, the turn can end. Work for the owner, such as the installation and approval of the Codex hook, is in a separate report.
 
-**Why this priority**: Từ giờ tới lúc đồng bộ, lần đổi hook nào cũng làm doctor hỏng ở mục Codex. Nếu không
-sửa, Claude bị nhắc nhầm ở mọi lượt có đổi hook.
+**Why this priority**: Until the sync, each hook change makes the doctor fail for Codex. Without a correction, Claude gets a wrong reminder in each turn with a hook change.
 
-**Independent Test**: Đổi mã hook khi bản cài Codex còn cũ, chạy đủ test, xem diff rồi kết thúc lượt.
+**Independent Test**: Change the hook code while the Codex installation is old. Run all tests, read the diff and end the turn.
 
 **Acceptance Scenarios**:
 
-1. **Given** chỉ còn mục chờ chủ repo chưa đạt, **When** Claude đã test đạt và xem đủ diff, **Then** lượt được
-   kết thúc, không có lời nhắc nào.
-2. **Given** một mục về hành vi của hook bị hỏng, **When** Claude kết thúc lượt, **Then** Claude bị nhắc kèm
-   tên mục hỏng.
-3. **Given** một công cụ thiết lập project vừa sinh ra file mới có sẵn comment, **When** Claude kết thúc lượt,
-   **Then** Claude không bị đòi xóa các comment đó.
-4. **Given** các bộ test chạy song song và lệnh in ra kết quả đạt của từng bộ, **When** Claude kết thúc lượt,
-   **Then** lần chạy đó được tính là test đạt. Nếu một bộ hỏng thì không được tính.
-5. **Given** chủ repo tự chạy doctor, **When** bản cài Codex còn cũ, **Then** doctor vẫn nêu rõ mục đó và nói
-   ai cần làm gì.
+1. **Given** only items for the owner are open, **When** Claude completed the tests and the diff, **Then** the turn ends without a reminder.
+2. **Given** an item about hook behavior fails, **When** Claude ends the turn, **Then** the hook reminds and names the item.
+3. **Given** a project setup tool made files with comments, **When** Claude ends the turn, **Then** the hook does not remind about those comments.
+4. **Given** parallel suites print a pass for each suite, **When** Claude ends the turn, **Then** the run counts as a passed test. If a suite fails, it does not count.
+5. **Given** the owner runs the doctor, **When** the Codex installation is old, **Then** the doctor still shows that item and who must do what.
 
 ---
 
-### User Story 3 - Một lần từ chối nêu đủ mọi việc còn thiếu (Priority: P2)
+### User Story 3 - One refusal names all missing steps (Priority: P2)
 
-Khi bị từ chối, Claude làm hết các bước rồi gửi lại đúng một lần.
+After a refusal, Claude does all steps and sends the command again exactly one time.
 
-**Why this priority**: Hiện nay yêu cầu research cho việc mới được báo riêng, sau các bước khác. Một lần sửa
-có thể bị từ chối hai lần liên tiếp vì hai lý do khác nhau.
+**Why this priority**: At this time, the hook reports research for a new request separately, after the other steps. One edit can get two consecutive refusals for two different reasons.
 
-**Independent Test**: Tạo một phiên thiếu cả skill lẫn research cho yêu cầu mới, sửa code, đếm số lần bị từ
-chối.
+**Independent Test**: Make a session without the skills and without research for a new request. Edit code and count the refusals.
 
 **Acceptance Scenarios**:
 
-1. **Given** yêu cầu mới chưa research và phiên vừa bị nén, **When** Claude sửa code, **Then** một lời từ chối
-   duy nhất nêu cả hai skill và research.
-2. **Given** Claude đã làm đủ các bước vừa nêu, **When** gửi lại lệnh, **Then** lệnh được qua.
+1. **Given** a new request without research after compaction, **When** Claude edits code, **Then** one refusal names the two skills and the research.
+2. **Given** Claude did all these steps, **When** it sends the command again, **Then** the command passes.
 
 ---
 
-### User Story 4 - Hook được chứng minh trong phiên Claude thật (Priority: P2)
+### User Story 4 - Evidence from a real Claude session (Priority: P2)
 
-Chủ repo có bằng chứng từ phiên Claude Code thật, không chỉ từ phiên giả lập.
+The owner has evidence from a real Claude Code session, not only from a simulated session.
 
-**Why this priority**: Doctor giả lập sự kiện, nên không thấy được khi Claude Code đổi dữ liệu gửi cho hook.
-Đây là điều chưa kiểm chứng lớn nhất của các lần trước.
+**Why this priority**: The doctor simulates the events. Thus it does not see a change in the data that Claude Code sends to the hook. This was the largest open uncertainty of the earlier work.
 
-**Independent Test**: Chạy một phiên Claude thật trên một project mẫu dùng xong bỏ, rồi đối chiếu log của hook
-với những gì phiên đó đã làm.
+**Independent Test**: Run a real Claude session on a temporary sample project. Compare the hook log with the work of that session.
 
 **Acceptance Scenarios**:
 
-1. **Given** project mẫu, **When** một phiên Claude thật sửa code khi thiếu bước, làm đủ bước, sửa lại, thêm
-   comment rồi kết thúc khi chưa test, **Then** log cho thấy lần lượt: từ chối, cho qua, từ chối vì comment,
-   nhắc test.
-2. **Given** phiên đó đã xong, **When** xem kết quả soát log, **Then** không có lần gọi nào thiếu dòng log và
-   không có hook nào tự hỏng.
+1. **Given** the sample project, **When** a real Claude session does the four actions below, **Then** the log shows four results in sequence. They are a refusal, a pass, a refusal because of a comment and a reminder about tests.
+   - It edits code while a step is missing.
+   - It does the steps and edits again.
+   - It adds a comment.
+   - It ends the turn without a test.
+2. **Given** that session is complete, **When** the owner reads the audit of the log, **Then** each call has its log lines and no hook failed.
 
 ---
 
-### User Story 5 - Sẵn sàng để đồng bộ sang Codex và agy (Priority: P3)
+### User Story 5 - Ready for the sync to Codex and agy (Priority: P3)
 
-Khi phần Claude xong, chủ repo có danh sách ngắn những hành vi đã đổi và Codex, agy đã có hay chưa.
+When the Claude part is complete, the owner has a short list of the changed behavior. The list shows if Codex and agy have each change.
 
-**Why this priority**: Chủ repo muốn đồng bộ sau một lần, thay vì cài và duyệt lại hook Codex nhiều lần.
+**Why this priority**: The owner wants one sync, not many installations and approvals of the Codex hook.
 
-**Independent Test**: Đối chiếu danh sách với kết quả doctor của từng agent.
-
-**Acceptance Scenarios**:
-
-1. **Given** phần Claude đã xong, **When** chủ repo mở danh sách, **Then** mỗi hành vi đã đổi có trạng thái
-   riêng cho Codex và agy.
-
-### User Story 6 - Claude nắm đủ yêu cầu và việc còn lại của feature (Priority: P2)
-
-Trước khi sửa code của một feature Spec Kit, Claude đọc cả yêu cầu lẫn danh sách việc.
-
-**Why this priority**: Chủ repo chọn mức chặt nhất ngày 2026-12-27. Codex và agy đổi theo khi đồng bộ.
-
-**Independent Test**: Tạo project mẫu có feature, thử sửa code sau khi đọc từng file một.
+**Independent Test**: Compare the list with the doctor result of each agent.
 
 **Acceptance Scenarios**:
 
-1. **Given** feature có cả hai file, **When** Claude mới đọc một file rồi sửa code, **Then** bị từ chối và lời từ
-   chối nêu đúng file còn thiếu.
-2. **Given** Claude đã đọc cả hai file, **When** sửa code, **Then** được qua.
-3. **Given** feature chưa có `tasks.md`, **When** Claude đã đọc `spec.md` rồi sửa code, **Then** được qua.
-4. **Given** Claude đã đọc cả hai file, **When** phiên bị nén rồi Claude sửa code, **Then** bị từ chối tới khi đọc
-   lại cả hai.
+1. **Given** the Claude part is complete, **When** the owner opens the list, **Then** each changed behavior has a separate status for Codex and agy.
+
+### User Story 6 - Claude knows the requirements and the open work of the feature (Priority: P2)
+
+Before Claude edits code of a Spec Kit feature, it reads the requirements and the task list.
+
+**Why this priority**: The owner selected the strictest level on 2026-12-27. Codex and agy follow at the sync.
+
+**Independent Test**: Make a sample project with a feature. Try a code edit after each file is read.
+
+**Acceptance Scenarios**:
+
+1. **Given** the feature has the two files, **When** Claude read only one file and edits code, **Then** the hook refuses and names the missing file.
+2. **Given** Claude read the two files, **When** it edits code, **Then** the edit passes.
+3. **Given** the feature has no `tasks.md`, **When** Claude read `spec.md` and edits code, **Then** the edit passes.
+4. **Given** Claude read the two files, **When** it edits code after compaction, **Then** the hook refuses. The edit passes after Claude reads the two files again.
 
 ### Edge Cases
 
-- Một lệnh vừa chạy test vừa sửa code của project: vẫn phải bị chặn khi thiếu bước.
-- Một script có ghi file nhưng không rõ ghi vào đâu: chặn nếu tên file code của project nằm trong script hoặc trên
-  dòng gọi script. Tên chỉ nằm ở phần khác của lệnh thì cho qua. Nếu code thật sự đổi, bước kết thúc lượt phải
-  phát hiện.
-- Feature mới có `spec.md`, chưa có `tasks.md`: chỉ đòi `spec.md`. Khi `tasks.md` xuất hiện sau đó, lần sửa code
-  kế tiếp đòi đọc thêm file này.
-- Script tạo slide được ghi ra file ở lệnh này và chạy ở lệnh sau: vẫn phải đòi hướng dẫn design ở một trong
-  hai lệnh.
-- Cả mục chờ chủ repo lẫn mục hành vi cùng hỏng: phải nhắc mục hành vi.
-- Doctor chạy quá thời gian hoặc tự hỏng: phải nhắc, không được coi là đạt.
-- Phiên bị nén ngay giữa lúc đang làm một yêu cầu: hai skill và các file có sẵn trong `spec.md`,
-  `tasks.md` phải đọc lại, còn yêu cầu đó không thành yêu cầu mới.
+- One command runs tests and changes project code: the hook must still refuse if a step is missing.
+- A script writes to an unknown file: look for the name of a project code file. If it is in the script or on its start line, refuse. If the name is only in another part of the command, let it pass. If code really changes, the end of the turn must find it.
+- A new feature has `spec.md` but no `tasks.md`: ask only for `spec.md`. When `tasks.md` appears later, the next code edit also needs that file.
+- One command writes a slide script to a file, and the next command runs it. One of the two commands must still need the design guide.
+- An item for the owner and a behavior item fail together: remind about the behavior item.
+- The doctor takes too much time or fails: remind. This is not a pass.
+- Compaction occurs during a request: Claude must read the two skills, `spec.md` and `tasks.md` again. The request does not become a new request.
 
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
 
-- **FR-001**: Hook MUST cho qua lệnh chạy test, đọc hoặc ghi vào thư mục tạm, dù lệnh có nhắc tên file code
-  của project. Ngoại lệ duy nhất: script có ghi file mà không rõ đích, và tên file code nằm trong script hoặc trên
-  dòng gọi script, MUST bị chặn khi thiếu bước.
-- **FR-002**: Hook MUST chỉ đòi hướng dẫn design khi giao diện hoặc tài liệu trình bày thật sự được tạo hay
-  sửa, không phải khi tên thư viện chỉ nằm trong chuỗi chữ.
-- **FR-003**: Mọi lần sửa code và mọi việc design đang bị chặn đúng MUST vẫn bị chặn sau khi áp dụng FR-001 và
-  FR-002.
-- **FR-004**: Code của project đổi bằng một lệnh đã được cho qua theo FR-001 MUST bị phát hiện khi kết thúc
-  lượt.
-- **FR-005**: Kết quả doctor MUST tách mục hỏng về hành vi khỏi mục đang chờ chủ repo.
-- **FR-006**: Khi chỉ còn mục chờ chủ repo, hook MUST NOT nhắc khi kết thúc lượt, và lần chạy doctor đầy đủ
-  MUST được tính là test đạt.
-- **FR-014**: Hook MUST NOT đòi xóa comment trong file do công cụ thiết lập project sinh ra. Comment do Claude
-  viết MUST vẫn bị nhắc.
-- **FR-015**: Test chạy song song MUST được tính là đạt khi lệnh in ra kết quả đạt của mọi bộ, và MUST NOT
-  được tính khi có bộ hỏng hoặc thiếu kết quả.
-- **FR-007**: Mục chờ chủ repo MUST vẫn hiện trong kết quả doctor, kèm việc cần làm.
-- **FR-008**: Khi thiếu nhiều bước, kể cả research cho yêu cầu mới, hook MUST nêu tất cả trong một lần từ chối.
-- **FR-009**: Khi project có feature Spec Kit, Claude MUST đọc cả `spec.md` và `tasks.md` của feature đang làm
-  trước khi sửa code. File nào chưa có thì không bị đòi. Chỉ đọc `plan.md` hoặc chỉ gọi một lệnh speckit thì
-  chưa đủ. Sau mỗi lần phiên bị nén, Claude MUST đọc lại các file này trước lần sửa code kế tiếp.
-- **FR-010**: Một phiên Claude thật trên project mẫu MUST cho thấy đủ bốn việc: từ chối vì thiếu bước, cho qua khi
-  đủ bước, từ chối vì comment, nhắc test khi kết thúc. Thiếu một việc thì feature chưa xong. Các mã GATE, PASS,
-  PROOF, STOP, START và SAFE còn lại MUST được đối chiếu với log dùng hằng ngày; mã nào chưa thấy thì ghi rõ vì
-  sao.
-- **FR-011**: MUST có danh sách đồng bộ nêu từng hành vi đã đổi và trạng thái ở Codex, agy.
-- **FR-012**: Mỗi hành vi mới hoặc đổi nghĩa MUST được ghi vào constitution và có kịch bản trong doctor trước
-  khi coi là xong.
-- **FR-013**: Việc này MUST NOT cài lại hay duyệt hook Codex, và MUST NOT làm hỏng mục nào đang đạt của Codex
-  và agy.
+- **FR-001**: The hook MUST let a command pass if it runs tests, reads, or writes to the temporary folder. This also applies if the command contains the name of a project code file. There is one exception, for a script that writes to an unknown file. The name of a code file can be in the script or on its start line. If a step is then missing, the hook MUST refuse.
+- **FR-002**: The hook MUST ask for the design guide only if a user interface or a presentation document is really made or changed. A library name in a string is not sufficient.
+- **FR-003**: Each code edit and each design task that the hook correctly refused MUST still be refused after FR-001 and FR-002.
+- **FR-004**: If a command that passed because of FR-001 changes project code, the hook MUST find this at the end of the turn.
+- **FR-005**: The doctor result MUST show behavior failures separately from items that wait for the owner.
+- **FR-006**: If only items for the owner are open, the hook MUST NOT remind at the end of the turn. The full doctor run MUST count as a passed test.
+- **FR-014**: The hook MUST NOT ask for the removal of comments in files that a project setup tool made. It MUST still remind about comments that Claude wrote.
+- **FR-015**: Parallel tests MUST count as passed if the command prints a pass for each suite. They MUST NOT count if a suite fails or a result is missing.
+- **FR-007**: The doctor result MUST still show the items for the owner, with the necessary action.
+- **FR-008**: If more than one step is missing, also research for a new request, the hook MUST name all of them in one refusal.
+- **FR-009**: If the project has a Spec Kit feature, Claude MUST read `spec.md` and `tasks.md` of the active feature before a code edit. The hook does not ask for a file that does not exist. A read of `plan.md` alone or a speckit command alone is not sufficient. After each compaction, Claude MUST read these files again before the next code edit.
+- **FR-010**: One real Claude session on a sample project MUST show four results. They are a refusal for a missing step and a pass after the steps. The other two are a refusal because of a comment and a reminder about tests. If one is missing, the feature is not complete. The other GATE, PASS, PROOF, STOP, START and SAFE codes MUST be compared with the log of daily work. If a code was not seen, write the reason.
+- **FR-011**: There MUST be a sync list with each changed behavior and its status in Codex and agy.
+- **FR-012**: Each new or changed behavior MUST be in the constitution and have a scenario in the doctor before it is complete.
+- **FR-013**: This work MUST NOT install or approve the Codex hook. It MUST NOT break an item that passes for Codex and agy.
 
 ### Key Entities
 
-- **Lần từ chối**: một lệnh bị chặn, các bước còn thiếu, và đánh giá đúng hay nhầm.
-- **Lời nhắc cuối lượt**: những kiểm tra còn thiếu của Claude khi muốn kết thúc.
-- **Mục chờ chủ repo**: mục chưa đạt mà chỉ chủ repo xử lý được, như cài lại hoặc duyệt hook.
-- **Danh sách đồng bộ**: hành vi đã đổi và trạng thái của từng agent.
+- **Refusal**: a command that the hook stopped, the missing steps, and if the refusal was correct.
+- **Reminder at the end of the turn**: the open checks when Claude wants to end the turn.
+- **Item for the owner**: an open item that only the owner can complete, for example an installation or approval.
+- **Sync list**: the changed behavior and the status of each agent.
 
 ## Success Criteria *(mandatory)*
 
 ### Measurable Outcomes
 
-- **SC-001**: Phát lại 3 lần chặn nhầm trong log: cả 3 được qua. Mọi kịch bản phải chặn vẫn bị chặn.
-- **SC-002**: Khi chỉ còn mục chờ chủ repo, số lời nhắc cuối lượt là 0.
-- **SC-003**: Một lần sửa thiếu nhiều bước bị từ chối đúng 1 lần, rồi được qua sau khi làm đủ.
-- **SC-004**: Mọi mục doctor về hành vi đạt cho cả ba agent. Riêng Claude đạt cả mục về bản đang cài.
-- **SC-005**: Phiên Claude thật có 0 lần gọi thiếu log và 0 lần hook tự hỏng.
-- **SC-006**: Kiểm tra trước lệnh xong dưới 3 giây. Kết thúc lượt xong dưới 2 giây khi hook không đổi, dưới 30
-  giây khi hook vừa đổi.
-- **SC-007**: Danh sách đồng bộ có đủ mọi hành vi đã đổi trong feature này.
+- **SC-001**: Play the 3 wrong refusals from the log. All 3 pass. Each scenario that must be refused is still refused.
+- **SC-002**: If only items for the owner are open, there are 0 reminders at the end of the turn.
+- **SC-003**: An edit with more than one missing step gets exactly 1 refusal. It passes after the steps.
+- **SC-004**: All doctor items about behavior pass for the three agents. For Claude, the item about the live installation also passes.
+- **SC-005**: The real Claude session has 0 calls without a log line and 0 failed hooks.
+- **SC-006**: The check before a command takes less than 3 seconds. The end of the turn takes less than 2 seconds if the hook did not change, and less than 30 seconds after a hook change.
+- **SC-007**: The sync list has each behavior that changed in this feature.
 
 ## Assumptions
 
-- "Hoàn thiện" nghĩa là hết chặn nhầm và nhắc nhầm đã thấy trong log, và có bằng chứng từ phiên thật. Không
-  thêm luật mới cho Claude, trừ FR-009 do chủ repo chọn.
-- "Đồng bộ qua" là một việc riêng, làm sau feature này. Phần mã dùng chung có thể đổi hành vi của agy ngay, vì
-  agy chạy thẳng từ repo. Codex giữ bản đang cài cho tới lần đồng bộ.
-- Phiên Claude thật chạy trên một project mẫu tạm, tốn một ít hạn mức của tài khoản Claude đang dùng.
-- Nằm ngoài phạm vi: thao tác chuột trong ứng dụng design, chất lượng nguồn research, và chặn trước các lần
-  sửa code do một file script khác thực hiện. Bước kết thúc lượt vẫn bắt được trường hợp cuối.
-- Sửa constitution theo FR-012 được coi là nằm trong yêu cầu này của chủ repo.
+- "Complete" means that the wrong refusals and reminders in the log are gone, and that there is evidence from a real session. There are no new rules for Claude, except FR-009, which the owner selected.
+- The sync is separate work after this feature. The shared code can change the behavior of agy immediately, because agy runs from the repo. Codex keeps its installed copy until the sync.
+- The real Claude session runs on a temporary sample project. It uses a small part of the usage limit of the Claude account.
+- Out of scope: mouse actions in a design app, the quality of research sources, and a refusal before a script file changes code. The end of the turn still finds the last case.
+- A change to the constitution for FR-012 is part of this request of the owner.
