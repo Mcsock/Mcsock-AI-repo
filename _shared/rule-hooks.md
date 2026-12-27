@@ -41,7 +41,7 @@ python -X utf8 scripts/hook_audit.py 14 my-project
 - `install` merges into `~/.claude/settings.json`, keeps other settings and hooks, and saves a `.bak` copy beside it. It applies to every project.
 - `report` reads local session logs and counts sessions that loaded each skill and searched a source before the first code edit.
 - Run `install` again after moving this repo or Python. If the script is missing, the hooks do nothing.
-- The hooks start Python directly, without Git Bash (about 85 ms per call instead of 200). This needs Claude Code 2.1.139 or later; an older install keeps working until `install` runs again.
+- The hooks start Python directly, without Git Bash (about 90 ms per call with the log, instead of 200). This needs Claude Code 2.1.139 or later; an older install keeps working until `install` runs again.
 
 ## Log and audit
 
@@ -85,6 +85,7 @@ The log stays on this computer for 60 days. It holds no file content, heredoc te
 - The first code check of a session counts the project's files. In this repo that takes about 0.2 seconds. The result is kept for the session; if `git` fails, the count is tried again at the next edit.
 - Comments written by a Python script, `echo` or a PowerShell here-string are not refused, but the Stop check reports them.
 - The snapshot takes about 0.45 seconds in this repo, once per request that may change files. It stores hashes, sizes and times, no source text.
+- The Git and ICM checks at Stop share 50 seconds. A Git check that runs out of time is skipped; the audit shows it as BLIND when Git gave no state.
 - A file that Git writes again with the same content, by a branch switch or a pull, is not a change.
 - The Stop check cannot tell who made a change: edits by the user or another session count too. Say so when it asks.
 - New and deleted files need a test run but no diff view. The time of a deletion is unknown, so an earlier test run can count for it. A command that runs tests and then edits code counts as tested.
@@ -96,4 +97,4 @@ The log stays on this computer for 60 days. It holds no file content, heredoc te
 
 ## Check
 
-`python scripts/test_rule_hooks.py`
+`python scripts/test_rule_hooks.py` also tests [hook_audit.py](../scripts/hook_audit.py).

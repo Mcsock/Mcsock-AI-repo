@@ -43,6 +43,7 @@ uv tool install graphifyy
 | Kiểm tra, đồng bộ, hoàn tác | [agent-doctor.md](./_shared/agent-doctor.md) |
 | Chọn skill theo việc | [routing-matrix.md](./_shared/routing-matrix.md) |
 | Hook bắt agent theo rule code và thiết kế | [Claude Code](./_shared/rule-hooks.md), [Codex](./_shared/codex-hooks.md) |
+| Xem log hook và tìm chỗ bị lọt | [Log and audit](./_shared/rule-hooks.md#log-and-audit) |
 | Nối Antigravity, Claude Code và Codex | [anti-claudex](./anti-claudex/CONTEXT.md) |
 | Skill chưa cài | [skills.json](./personal-config/skills.json) |
 | MCP server | [mcp-servers](./mcp-servers/CONTEXT.md) |

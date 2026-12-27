@@ -7,7 +7,7 @@ description: Cài đặt, kiểm thử và bàn giao hook Codex trên Windows.
 # Hook Codex và phần cần kiểm tra tiếp
 
 ## Inputs
-- Reference: [Bộ xử lý Codex](../scripts/codex_hooks.py), [hàm dùng chung với Claude](../scripts/rule_hooks.py), [test Codex](../scripts/test_codex_hooks.py).
+- Reference: [Bộ xử lý Codex](../scripts/codex_hooks.py), [hàm dùng chung với Claude](../scripts/rule_hooks.py), [lệnh xem log](../scripts/hook_audit.py), [test Codex](../scripts/test_codex_hooks.py).
 - Reference: [Sự kiện, định dạng và quyền chạy hook của OpenAI](https://learn.chatgpt.com/docs/hooks).
 
 **Hook Codex cũng bắt research trước khi code.** Chủ repo đã bỏ quyết định loại trừ trước đó. Cách ghi nhận khác Claude, xem [Research](#research).
@@ -80,6 +80,8 @@ Hook Codex ghi chung log với hook Claude. Cách đọc log và chạy `hook_au
 - Script chỉ đọc file upstream không còn bị chặn. Bộ cài kiểm tra lại `hooks.json` ngay trước khi thay và biên dịch sẵn `rule_hooks.py`.
 - `DESIGN.md` và `spec.md` của project khác, `git diff --stat`, đọc vài dòng đầu của skill không còn được tính.
 - `read_file`, `view_image` và `Skill` chỉ còn đi qua `PostToolUse`, bớt một lần chạy hook cho mỗi lần đọc.
+- Văn bản nằm sau một dòng thụt đầu trùng tên mốc heredoc không còn bị tính là lệnh đã chạy.
+- `Stop` có 60 giây thay vì 30, các bước Git và ICM bên trong dùng chung 50 giây.
 - Còn hở: diff bị Codex cắt bớt không được tính, hãy xem từng file. Lệnh chạy test rồi mới sửa code vẫn được tính là đã test. Các giới hạn khác của `Stop` giống [hook Claude](rule-hooks.md#limits).
 
 **Đã sửa ngày 26/12/2026**
@@ -98,6 +100,12 @@ Hook Codex ghi chung log với hook Claude. Cách đọc log và chạy `hook_au
 
 ## Check
 
+Kết quả ngày 27/12/2026 trên Windows, Codex CLI 0.180.0
+
+- Sau khi duyệt lại, một phiên `codex exec` thật trên project Git nhỏ ghi đủ 21 lần hook chạy, khớp với bản ghi của Codex. Lần sửa đầu bị từ chối vì chưa research, qua sau khi dùng web search. Đây là lần đầu thấy bước này trong phiên thật.
+- `Stop` thấy đủ ba file đã đổi, gồm một file do script sửa, và công nhận test cùng diff đã xem.
+- 41 test Codex và 87 test Claude đều qua.
+
 Kết quả ngày 26/12/2026 trên Windows, Codex CLI 0.180.0-alpha.5.1
 
 - `hooks/list` báo cả bốn hook người dùng và ba hook plugin Ponytail là `trusted`. Không có cảnh báo cấu hình.
@@ -106,7 +114,7 @@ Kết quả ngày 26/12/2026 trên Windows, Codex CLI 0.180.0-alpha.5.1
 - Lệnh đã cài qua bài thử với dữ liệu sự kiện giả lập, kể cả `Stop`, `fork`, `compact` và đầu ra test lỗi. Chưa xác nhận trực tiếp fork/compact thật và dịch vụ design thật.
 - Sau bản sửa, một phiên `codex exec` thật (0.180.0, sandbox `workspace-write`) đã chạy trọn luồng: ghi nhận việc đọc skill, cho sửa code, không chặn ghi Markdown qua biến, và giữ lại ở `Stop` khi test thất bại. Test đạt thì kết thúc được. Phiên này đọc skill trước khi sửa nên không gặp bước từ chối.
 - Phần research, bốn phiên `codex exec` thật sau khi duyệt lại: web search dựng sẵn được nhận ra từ transcript (2 phiên) và đọc mã nguồn thư viện chuẩn được tính (1 phiên), đều sửa code ngay. Yêu cầu tiếp theo trong phiên cũ bị từ chối một lần, gửi lại thì qua.
-- Lần sửa đầu khi chưa research mới kiểm tra bằng sự kiện giả lập gửi vào bản đã cài, kèm transcript Codex thật không có search: bị chặn cả ba lần, qua sau khi dùng Context7. Trong phiên thật chưa gặp, vì Codex luôn research trước theo global rules.
+- Lần sửa đầu khi chưa research mới kiểm tra bằng sự kiện giả lập gửi vào bản đã cài, kèm transcript Codex thật không có search: bị chặn cả ba lần, qua sau khi dùng Context7. Ngày đó chưa gặp trong phiên thật, vì Codex luôn research trước theo global rules.
 
 ```powershell
 python -I -B -X utf8 scripts/test_codex_hooks.py
