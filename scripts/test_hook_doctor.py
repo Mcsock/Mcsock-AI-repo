@@ -22,8 +22,10 @@ class DoctorTests(unittest.TestCase):
 
     def test_every_agent_plays_every_rule(self):
         rules = {name for name in dir(base.ClaudeTests) if name.startswith('test_')}
-        for script, missing in (('test_codex_hooks', {'test_stop_test_waits_for_a_background_run', 'test_safe_install_replaces_the_older_set'}),
-                                ('test_agy_hooks', {'test_stop_test_waits_for_a_background_run', 'test_safe_install_replaces_the_older_set'})):
+        for script, missing in (('test_codex_hooks', {'test_stop_test_waits_for_a_background_run', 'test_safe_install_replaces_the_older_set', 'test_gate_ste_after_the_command_of_the_owner',
+                                                      'test_gate_icm_after_the_command_of_the_owner'}),
+                                ('test_agy_hooks', {'test_stop_test_waits_for_a_background_run', 'test_safe_install_replaces_the_older_set', 'test_gate_ste_after_the_command_of_the_owner',
+                                                      'test_gate_icm_after_the_command_of_the_owner'})):
             played = {name.split('.')[1] for part in doctor.tests_in(f'{script}.py') for name in part}
             self.assertEqual(missing, rules - played)
 

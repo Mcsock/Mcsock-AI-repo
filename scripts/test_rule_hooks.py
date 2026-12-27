@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 from unittest.mock import patch
 
@@ -147,6 +148,17 @@ class RuleTests(unittest.TestCase):
         self.git('commit', '-qm', 'x')
         self.assertEqual(['a.py'], self.changed(base))
 
+    def test_a_document_that_moves_in_a_commit_is_seen(self):
+        self.repo('a.py', 'a.md')
+        base = self.base()
+        self.git('mv', 'a.md', 'b.md')
+        self.git('mv', 'a.py', 'b.py')
+        self.git('commit', '-qm', 'y')
+        state = rules.work_state(self.project)
+        self.assertIn('b.md', rules.changed_code(self.project, base, state, lambda root, name: True))
+        self.assertNotIn('b.py', rules.changed_code(self.project, base, state))
+        self.assertEqual([], [*rules.added_lines(self.project, base, rules.changed_code(self.project, base, state, rules.own_document))])
+
     def test_moved_commits_are_not_changes(self):
         self.repo('a.py')
         self.git('branch', 'trunk')
@@ -162,6 +174,88 @@ class RuleTests(unittest.TestCase):
         base = self.base()
         self.git('reset', '-q', '--soft', 'HEAD~1')
         self.assertEqual([], self.changed(base))
+
+    def test_what_counts_as_a_document(self):
+        for name, counts in (('CONTEXT.md', True), ('skills/CONTEXT.md', True), ('specs/001-x/spec.md', True), ('README.MD', True), ('skills/a/SKILL.md', False),
+                             ('.claude/skills/a/SKILL.md', False), ('.specify/templates/a.md', False), ('.specify/memory/constitution.md', True),
+                             ('anti-claudex/gemini-plugin-cc/README.md', False), ('anti-claudex/CONTEXT.md', True), ('a.json', False)):
+            self.assertEqual(counts, rules.is_document(rules.REPO / name), name)
+        self.assertTrue(rules.is_document(self.project / '.claude/a.md'))
+        unchecked = re.search(r"-notmatch '([^']+)'", (HERE / 'check-icm.ps1').read_text(encoding='utf-8'))[1].split('|^')
+        self.assertEqual(sorted(unchecked[1:]), sorted(rules.UNCHECKED.pattern.split('|')))
+
+    def structure(self, *names, root=None, head='HEAD'):
+        return rules.structure_files(root or self.project, head, names)
+
+    def test_what_counts_as_a_structure_file(self):
+        names = ('CONTEXT.md', 'AGENTS.md', 'new.md', 'docs/CONTEXT.md', 'docs/new.md', 'fresh/new.md', 'docs/fresh/new.MD', 'tài liệu/new.md', 'tài liệu/b c.md',
+                 'a file/new.md', 'fresh/a.txt', 'my-CONTEXT.md', 'docs/context.md')
+        empty = ['CONTEXT.md', 'AGENTS.md', *names[3:-3], 'docs/context.md']
+        self.git('init', '-q')
+        self.assertEqual(empty, self.structure(*names))
+        for name in ('docs/old.md', 'tài liệu/b c.md', 'a file'):
+            (self.project / name).parent.mkdir(exist_ok=True)
+            self.put(name, 'x\n')
+        self.repo()
+        self.git('commit', '-qm', 'x')
+        (self.project / 'fresh').mkdir()
+        self.assertEqual(['CONTEXT.md', 'AGENTS.md', 'docs/CONTEXT.md', 'fresh/new.md', 'docs/fresh/new.MD', 'a file/new.md'], self.structure(*names))
+        self.assertEqual([], self.structure('docs/old.md'))
+        self.assertEqual(empty, self.structure(*names, head='(initial)'))
+        self.assertEqual([], self.structure())
+
+    def test_structure_files_of_this_repo(self):
+        with patch.object(rules, 'REPO', self.project):
+            self.put('old.md', 'x\n')
+            self.repo()
+            self.git('commit', '-qm', 'x')
+            self.assertEqual(['new.md', '.claude/new.md', 'skills/new.md'], self.structure('old.md', 'new.md', '.claude/new.md', 'skills/new.md', 'skills/vendor/new.md'))
+
+    def test_structure_files_without_git(self):
+        rules.FACTS.clear()
+        self.assertEqual([], self.structure('docs/CONTEXT.md'))
+        self.assertEqual('failed', rules.FACTS['git'])
+
+    def test_what_adds_text(self):
+        old = '- [ ] T1 Do the *first* step.\n- [X] T2 Stop, then go.\n'
+        for new, adds in ((old, False), (old.replace('[ ]', '[x]').replace('[X]', '[ ]'), False), ('- [ ] T1 Do the step.\n', False), ('', False),
+                          (old.replace('\n', '\r\n  '), False), (old + 'x', True), (old.replace('Stop, then go', 'Go, then stop'), True),
+                          (old.replace('first', 'second'), True), (old.replace('[ ] T1', '[x] T1 done'), True)):
+            self.assertEqual(adds, rules.adds(rules.words(old), rules.words(new)), new)
+        self.assertTrue(rules.adds([], rules.words('\ud83d broken')))
+
+    def test_vietnamese_text(self):
+        for text, lines in (('Kết quả là đúng.', {1}), ('Good.\n\n- Mở tệp rồi đọc.', {3}), (unicodedata.normalize('NFD', 'Chạy lệnh này'), {1}), ('| a | giới hạn |', {1}),
+                            ('A café, a naïve façade, Müller and Đorđe.', set()), ('Nguyễn Văn Đức wrote it.', set()), ('He said "chạy lệnh này\nngay bây giờ" to us.', set()),
+                            ('Write `Chưa nạp: <tên>`.', set()), ('``a ` lệnh``', set()), ('```\nchạy lệnh\n```\nEnd.', set()), ('~~~\nchạy lệnh', set()), ('> chạy lệnh', set()),
+                            ('**Nguồn:** a\nNguồn cũ: b\nChưa nạp: c', set()), ('Nguồn: đọc tệp', {1}), ('See [it](a.md#chạy-lệnh).', set()),
+                            ('A 5" pipe.\n\nChạy lệnh này.\n\nA 6" pipe.', {3}), ('“chạy lệnh” and more', set()), ('```\nx\n```\nchạy lệnh', {4})):
+            self.assertEqual(lines, rules.vietnamese(text), text)
+
+    def test_lines_that_a_turn_adds(self):
+        for name, text in (('a.md', 'One.\n\nTwo; old.\n'), ('b.md', 'Alpha line.\nBeta line.\n'), ('c.md', 'Gamma line.\nOne.\n'), ('d.md', 'Long text here.\n')):
+            self.put(name, text)
+        self.repo()
+        self.git('commit', '-qm', 'x')
+        self.put('a.md', 'One.\n\nTwo; old.\nThe owner wrote this.\n')
+        base = self.base()
+        self.put('a.md', 'New.\nOne.\n\nTwo; old.\nThe owner wrote this.\n')
+        (self.project / 'b.md').rename(self.project / 'e.md')
+        self.put('c.md', 'Gamma line.\nOne.\nOne.\n')
+        self.put('d.md', 'Long text.\n')
+        self.put('f.md', 'Fresh.\n')
+
+        def added():
+            changed = rules.changed_code(self.project, base, rules.work_state(self.project), rules.own_document)
+            return rules.added_lines(self.project, base, changed)
+
+        wanted = {'a.md': {1}, 'c.md': {3}, 'f.md': {1}}
+        self.assertEqual(wanted, added())
+        self.git('add', '.')
+        self.git('commit', '-qm', 'y')
+        self.assertEqual(wanted, added())
+        base['files']['a.md'][1] = None
+        self.assertEqual({'c.md': {3}, 'f.md': {1}}, added())
 
     def test_every_pattern_is_fast(self):
         anchored = 'BARE_ADDRESS', 'NOT_A_RUN', 'HARMLESS'

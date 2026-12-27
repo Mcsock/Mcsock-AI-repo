@@ -1,6 +1,6 @@
 # Mcsock Hooks Constitution
 
-This is the rule set for the three agents. It has 23 codes. Each code in bold is one rule that a test can check. There are no codes outside this list.
+This is the rule set for the three agents. It has 25 codes. Each code in bold is one rule that a test can check. There are no codes outside this list.
 
 - Hook code: the core and Claude Code are in `scripts/claude_hooks.py`. Codex is in `scripts/codex_hooks.py`. Antigravity CLI (agy) is in `scripts/agy_hooks.py`. The shared checks are in `scripts/rule_hooks.py`.
 - The test suite of each agent MUST run the same scenarios for each code, except for the differences in section VI.
@@ -31,10 +31,11 @@ In this section, "refuse" means that the hook stops the file edit tool. The same
 - **GATE-RESEARCH**: The hook MUST refuse an edit of a code file if the agent did no research for this request. The code of the project itself is not research. A line `Nguồn cũ:` that names a source from earlier in the session MUST count as research. A failed search MUST NOT count.
 - **GATE-SKILL**: The hook MUST refuse an edit of a code file if the main session did not load `karpathy-guidelines` and `ponytail`. After compaction, the session MUST load the two skills again, because they can be gone from the context. If code changed in another way before the load, the hook MUST name it at the end of the turn. A session without code edits MUST NOT need these skills.
 - **GATE-ICM**: The hook MUST refuse a new structure file if the session did not load `icm-architect`. This also applies in a Spec Kit phase. One load MUST be sufficient for the full session.
-- **GATE-NAMED**: This code applies to a request that names one or more items. If the agent loaded none of them, the hook MUST refuse a file edit in the project. A line `Chưa nạp: <name>, <reason>` for each missing name MUST be sufficient for this code. That line MUST NOT open GATE-SKILL or GATE-ICM.
+- **GATE-STE**: The hook MUST refuse an edit of a document if the session did not load `asd-ste100`. This also applies in a Spec Kit phase. One load MUST be sufficient for the full session.
+- **GATE-NAMED**: This code applies to a request that names one or more items. If the agent loaded none of them, the hook MUST refuse a file edit in the project. A line `Chưa nạp: <name>, <reason>` for each missing name MUST be sufficient for this code. That line MUST NOT open GATE-SKILL, GATE-ICM or GATE-STE.
 - **GUARD-UPSTREAM**: A file edit tool MUST NOT change an upstream folder. If an upstream file changes in another way, the hook MUST name it at the end of the turn.
 
-If a skill for GATE-SKILL or GATE-ICM is not installed, that code MUST let the edit pass. It MUST write this to the log and tell the user one time. These two codes refuse an edit and do not preload the skills, because only some sessions need them. A pointer line in `AGENTS.md` was not sufficient, because agents ignored it.
+If a skill for GATE-SKILL, GATE-ICM or GATE-STE is not installed, that code MUST let the edit pass. It MUST write this to the log and tell the user one time. These three codes refuse an edit and do not preload the skills, because only some sessions need them. A pointer line in `AGENTS.md` was not sufficient, because agents ignored it.
 
 #### Structure file
 
@@ -43,6 +44,15 @@ A structure file is an `.md` file that is not in the current commit of a Git pro
 - Its name is `CONTEXT.md` or `AGENTS.md`.
 - It is in a subfolder that the current commit does not have. This is also true if `mkdir` made the folder before.
 - It is in this repo, in any folder.
+
+#### Document
+
+A document is an `.md` file in a Git project. An agent MUST write each document in English that obeys ASD-STE100. The reason: each agent must read a rule in only one way.
+
+- A file that Git ignores and an upstream file MUST NOT count. In this repo, a file that `check-icm.ps1` does not check MUST NOT count.
+- An edit that only removes text or changes a checkbox MUST NOT count.
+- Quotes, code and the fixed labels of this constitution, for example `Nguồn:`, can stay in another language.
+- The owner can name another language or style for a document. The agent then writes this in the last reply. GATE-STE still applies, because a hook cannot check this exception.
 
 #### Load
 
@@ -75,6 +85,10 @@ In this section, a change to a file MUST count if it comes from a file edit tool
 - **STOP-SOURCE**: If code changed without research, the hook MUST remind. It MUST also remind if the last reply has no `Nguồn:` or no `Edge case:`.
 - **STOP-ICM**: If an `.md` or `.json` file changed in this repo, the hook MUST run `check-icm.ps1`. It MUST report a failure.
 - **STOP-ICM-LOAD**: If there is a new structure file and the session did not load `icm-architect`, the hook MUST remind. The agent then loads the skill and examines those files.
+- **STOP-STE**: This code applies to a turn that changed a document. The hook MUST remind if one or more of these conditions are true:
+  - The session did not load `asd-ste100`.
+  - The linter `ste-lint.py` of that skill finds a hard violation in a changed line. The rule `synonym-rotation` MUST NOT count, because it also reports correct words.
+  - A changed line has Vietnamese text that is not a quote, code or a fixed label. The linter does not find this error.
 - **STOP-NAMED**: This code applies to a turn that changed a file. If a named item is not loaded and the last reply has no `Chưa nạp:` line for it, the hook MUST remind.
 - **STOP-ONCE**: One reminder MUST contain all open items. The hook MUST remind only one time for each request.
 - **STOP-SILENT**: If the turn changed nothing, the hook MUST show nothing. A change by the owner between two requests MUST NOT count for the agent.
@@ -99,7 +113,7 @@ Only the owner can approve a Codex hook. Thus, if one of these two codes does no
 | Agent | Difference | Reason |
 |---|---|---|
 | Claude | Permission rules in `.claude/settings.json` do GUARD-UPSTREAM, not the hook | Codex and agy have no equivalent permission rules |
-| Codex, agy | If the hook cannot read the transcript, the four GATE codes let the edit pass and write `blind` to the log | The hook does not refuse without data |
+| Codex, agy | If the hook cannot read the transcript, the five GATE codes let the edit pass and write `blind` to the log | The hook does not refuse without data |
 | Codex, agy | A full read of the `SKILL.md` of an installed skill counts as a load | There is no `Skill` tool |
 | Codex | STOP-TEST does not know about a test in the background | The `Stop` event of Codex has no such list |
 | agy | GATE-SKILL does not need a new load after compaction | There is no compaction event |
@@ -130,4 +144,4 @@ This constitution has priority over the hook guides and the hook code. If they d
 - **Version**: MAJOR if you remove a code or change its meaning. MINOR if you add a code or a section. PATCH if you change only the words.
 - **Compliance**: Each change to hook code MUST include the result of the doctor. Do not make a rule weaker to get a pass.
 
-**Version**: 5.0.2 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-27
+**Version**: 5.1.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-27

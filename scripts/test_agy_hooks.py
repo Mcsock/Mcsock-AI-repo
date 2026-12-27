@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from pathlib import Path
 import re
 import subprocess
@@ -22,6 +23,24 @@ class Player(base.Steps, doctor.Agy):
         self.child = ''
         return text
 
+    def editing(self, name, old, new):
+        return 'edit_file', {'Path': str(self.project / name), 'Target': old, 'Replacement': new}
+
+    def load(self, skill=base.STE, ok=True):
+        path = self.skill(skill)
+        text = path.read_text(encoding='utf-8')
+        self.finish('read_file', {'Path': str(path)}, f'Showing lines 1-{len(text.splitlines())} of {len(text.splitlines())}\n{text}', ok)
+
+    def skim(self, skill=base.STE):
+        text = self.skill(skill).read_text(encoding='utf-8')
+        self.finish('read_file', {'Path': str(self.skill(skill)), 'EndLine': 60}, '\n'.join(text.splitlines()[:60]), True)
+
+    @contextmanager
+    def subagent(self):
+        self.child = 'child'
+        yield
+        self.child = ''
+
 
 class AgyTests(codex.CodexTests):
     agent, kind, hooks = 'agy', Player, 5
@@ -39,7 +58,7 @@ class AgyTests(codex.CodexTests):
 
 class AgyOnlyTests(unittest.TestCase):
     setUpClass, make, player = classmethod(AgyTests.setUpClass.__func__), classmethod(AgyTests.make.__func__), AgyTests.player
-    agent, kind = 'agy', Player
+    agent, kind, writer, own_repo, copied = 'agy', Player, AgyTests.writer, AgyTests.own_repo, AgyTests.copied
 
     def test_delegated_run(self):
         a = self.player()
@@ -69,6 +88,45 @@ class AgyOnlyTests(unittest.TestCase):
         a.request(READ_ONLY)
         a.change()
         self.assertIsNone(a.stop())
+
+    def test_documents_in_a_run_from_claude(self):
+        a = self.writer()
+        a.request(DELEGATED)
+        self.assertIn(base.STE, a.ask_write('new.md', 'New text.\n'))
+        a.change('new.md', 'Stop; then go.\n')
+        said = a.stop()
+        self.assertIn('did not load', said)
+        self.assertIn('new.md:1 semicolon', said)
+        a.stop(again=True)
+        a.request(READ_ONLY)
+        self.assertIn(base.STE, a.ask_write('b.md', 'New text.\n'))
+        a.change('b.md', 'Stop; then go.\n')
+        self.assertIsNone(a.stop())
+
+    def test_structure_files_in_a_run_from_claude(self):
+        a = self.writer(skills=(base.ICM,))
+        a.request(DELEGATED)
+        self.assertIn(base.ICM, a.ask_write('docs/new.md', 'New text.\n') or '')
+        a.change('docs/new.md', 'New text.\n')
+        self.assertIn(f'{base.ICM}: docs/new.md', a.stop() or '')
+        a.stop(again=True)
+        a.request(READ_ONLY)
+        self.assertIn(base.ICM, a.ask_write('more/b.md', 'New text.\n') or '')
+        a.change('more/b.md', 'New text.\n')
+        self.assertIsNone(a.stop())
+
+    def test_a_run_from_claude_skips_the_check_of_this_repo(self):
+        a = self.own_repo()
+        a.request(DELEGATED)
+        a.change('notes.md', 'New text.\n')
+        self.assertIsNone(a.stop())
+
+    def test_text_that_is_added_to_the_end_of_a_document(self):
+        a = self.writer()
+        a.put('notes.md', 'Old text.\n')
+        for more, passes in (({}, True), ({'Append': True}, False)):
+            said = a.ask('write_file', {'Path': str(a.project / 'notes.md'), 'Content': 'Old text.\n', **more})
+            self.assertEqual(passes, said is None, more)
 
     def test_only_a_finished_turn_is_checked(self):
         a = self.player()

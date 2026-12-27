@@ -25,7 +25,9 @@ The files show the status. If there is no `plan.md`, only the spec is complete. 
 | Feature | Note |
 |---|---|
 | [001-complete-claude-hook](001-complete-claude-hook/spec.md) | Closed. The [lean hook set](../_shared/hook-lean-design.md) replaced it |
-| [002-load-named-skills](002-load-named-skills/spec.md) | Active |
+| [002-load-named-skills](002-load-named-skills/spec.md) | Open for the codes about a named item. The owner must answer FR-012 first |
+| [003-enforce-ste-documents](003-enforce-ste-documents/spec.md) | Complete. The owner must install the Codex hooks again |
+| [004-enforce-icm-load](004-enforce-icm-load/spec.md) | Complete. It replaces the part of spec 002 about `icm-architect`. The owner must install the Codex hooks again |
 
 ## Broken on purpose
 A Spec Kit step can use more than 8,000 tokens. The upstream skill uses 2,000 to 5,700 tokens. The step also needs the constitution and the spec. Keep the constitution and the spec short. Do not change the skill.

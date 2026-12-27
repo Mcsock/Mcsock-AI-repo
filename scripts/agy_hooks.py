@@ -33,8 +33,10 @@ READ_ONLY = re.compile(r'<run_permissions>(?:(?!</run_permissions>).)*This run i
 
 
 def map_tool(name, args):
+    if name == 'write_file' and not args.get('Append'):
+        return 'Write', {'file_path': str(args.get('Path') or ''), 'content': str(args.get('Content') or '')}
     if name in ('write_file', 'edit_file'):
-        return 'Write' if name == 'write_file' else 'Edit', {'file_path': str(args.get('Path') or '')}
+        return 'Edit', {'file_path': str(args.get('Path') or ''), 'old_string': args.get('Target'), 'new_string': args.get('Replacement') or args.get('Content')}
     if name == 'run_command':
         return 'Bash', {'command': str(args.get('CommandLine') or '')}
     if name == 'read_file':
@@ -80,6 +82,8 @@ def translate_output(event, out):
     inner = out.get('hookSpecificOutput') or {}
     if event == 'PreToolUse' and inner.get('permissionDecision') == 'deny':
         return {'decision': 'deny', 'reason': inner.get('permissionDecisionReason', '')}
+    if event == 'PreToolUse' and out.get('systemMessage'):
+        return {'decision': 'allow', 'reason': out['systemMessage']}
     if event == 'SessionStart' and inner.get('additionalContext'):
         return {'injectSteps': [{'systemMessage': {'systemMessage': inner['additionalContext']}}]}
     if out.get('decision') == 'block':
@@ -149,7 +153,7 @@ def handle(raw, data):
     if kind:
         lean.STEPS = STEPS
         lean.researched = lambda data, since: 'delegated'
-        lean.check_links = lambda: None
+        lean.check_links = lambda *_: None
     return {'SessionStart': lambda: lean.start(data), 'PreInvocation': lambda: prompt(data), 'PreToolUse': lambda: codex.before(data),
             'PostToolUse': lambda: codex.after(data) if data['tool_response'] else None, 'Stop': lambda: stop(raw, data, kind)}[event]()
 

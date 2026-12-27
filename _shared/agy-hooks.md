@@ -30,6 +30,8 @@ The prompt of the plugin starts with `<run_permissions>`. The hook uses this tex
 | Give the two skills, no upstream edits | Yes | Yes | Yes |
 | Research before code, `Nguồn:` and `Edge case:` | Yes | No, Claude does this | No |
 | Tests and comments at the end | Yes | Yes | No |
+| Skill before structure files and documents | Yes | Yes | Yes |
+| Structure files and documents at the end | Yes | Yes | No |
 | ICM check of this repo | Yes | No, Claude does this | No |
 
 ## Differences from Claude Code
@@ -41,6 +43,8 @@ The prompt of the plugin starts with `<run_permissions>`. The hook uses this tex
 - The hook reminds only after a usual end of the turn (`NO_TOOL_CALL`). It does not remind after an error, a cancellation or a limit.
 - The hook reads the last reply from the transcript. If the reply is not there yet, the hook does not ask for `Nguồn:` and `Edge case:`.
 - The hook itself refuses an edit of an upstream file, because agy has no equivalent permission rules.
+- agy has no `Skill` tool. A load of `icm-architect` or `asd-ste100` is a `read_file` call or a command that shows all the text of its `SKILL.md`. The refusal gives the path.
+- If one of the two skills is not installed, the hook answers `allow` with a reason, because agy has no system message for this event.
 - `error` stays empty when a shell command fails. Thus the hook reads the exit code in `Command exited with code N.`.
 
 ## Limits
@@ -58,7 +62,7 @@ Live check on 2026-12-27 with agy 1.6.4. There were three real turns with the le
 - No test at the end of the turn: the hook reminded exactly one time. The turn then ended, and the reply had `Nguồn:` and `Edge case:`.
 - With a subagent, the events had the sequence that this page describes.
 
-Not seen in a real session: a passed test that the hook records, because the `-p` mode does not permit shell commands. Runs from Claude were tested only with simulated events.
+Not seen in a real session: the refusal for a document or a structure file. Also a passed test that the hook records, because the `-p` mode does not permit shell commands. Runs from Claude were tested only with simulated events.
 
 ```powershell
 python -X utf8 scripts/hook_doctor.py

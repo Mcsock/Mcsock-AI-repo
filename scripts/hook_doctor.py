@@ -92,9 +92,10 @@ class Box:
 
 class Agent:
     shape = staticmethod(shapes)
+    notice = staticmethod(lambda text: {'systemMessage': text})
 
     def __init__(self, box, case):
-        self.box, self.sid, self.turn, self.fired = box, uuid.uuid4().hex, 0, 0
+        self.box, self.sid, self.turn, self.fired, self.notices = box, uuid.uuid4().hex, 0, 0, []
         self.new_call()
         self.project = box.home / 'work' / case
         self.project.mkdir(parents=True)
@@ -146,6 +147,8 @@ class Agent:
                 fits = [text for text in leaves(out) if text and self.shape(event, text) == out]
                 if fits:
                     said = fits[0]
+                elif event == 'PreToolUse' and (told := [text for text in leaves(out) if self.notice(text) == out]):
+                    self.notices += told
                 else:
                     self.box.problems.append(f'{event} {key}: wrong format: {json.dumps(out)[:300]}')
         return said
@@ -276,6 +279,7 @@ class Codex(Agent):
 
 class Agy(Agent):
     shape = staticmethod(agy_shapes)
+    notice = staticmethod(lambda text: {'decision': 'allow', 'reason': text})
     child = ''
 
     def data(self, event, **more):

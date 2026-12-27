@@ -10,6 +10,7 @@ import rule_hooks as rules
 
 WATCHED = '^(Edit|Write|NotebookEdit)$'
 READERS = re.compile(r'^(?:Explore|Plan|web-fetch|claude-code-guide|statusline-setup)$|rescue')
+LINTED = re.compile(r':\d+:\d+ [a-z-]+: ')
 AUTOMATIC = re.compile(r'\s*<(?!cross-session)[a-z]')
 READER = re.compile(r'(?i)(?:^|[;&|(\n])[ \t]*(?:cat|sed|head|tail|rg|grep|Get-Content|gc|Select-String)\s+([^\n;|]+)')
 LIBRARY = re.compile(rules.LIBRARY.pattern + r'|[\\/](?:(?:mini|ana)conda|miniforge)\d*[\\/](?:envs[\\/][^\\/]+[\\/])?lib[\\/]', re.I)
@@ -18,6 +19,7 @@ CLAIM = re.compile(r'(?i)(?:nguồn cũ|prior source)\W{0,4}:?([^\n]+)')
 SOURCE = re.compile(r'''https?://[^\s)>\]`"'*]+|[\w.:~@-]*[\\/][\w.\\/:@-]+''')
 CLOSING = {'`Nguồn:` (what was reused or checked, and from where)': re.compile(r'(?i)\b(?:nguồn(?: cũ)?|sources?)\W{0,4}(?::|\n)'),
            '`Edge case:` (which ones are known, and which test covers them)': re.compile(r'(?i)\bedge[ -]?cases?\W{0,4}(?::|\n)')}
+HOW = 'Load it with the `Skill` tool (skill: {skill})'
 LIMIT = 9_500
 WHERE = ('installed library source or a repo already on this computer, Context7 or official docs, GitHub repos and issues (`gh search`), '
          'then Stack Overflow or other community sources')
@@ -94,12 +96,14 @@ def snapshot(cwd):
     begun, root = time.time_ns(), rules.git_root(Path(cwd or '.').resolve())
     state = rules.work_state(root) if root else None
     rules.FACTS['snapshot'] = 'no repo' if not root else 'new' if state else 'failed'
-    files, code = {}, 0
+    files, code, documents = {}, 0, 0
     for name in state[1] if state else ():
-        path, watched = root / name, rules.watched(root, name)
-        code += watched
-        comments = [rules.digest(line) for line in rules.file_comments(path).elements()] if watched and code <= 40 else None
-        files[name] = [rules.stamp(path), comments, rules.digest(rules.file_text(path)) if watched else None]
+        path, watched, document = root / name, rules.watched(root, name), rules.own_document(root, name)
+        code, documents = code + watched, documents + document
+        lines = [rules.digest(line) for line in rules.file_comments(path).elements()] if watched and code <= 40 else None
+        if document and documents <= 200:
+            lines = [rules.words(line) for line in rules.file_text(path).splitlines()]
+        files[name] = [rules.stamp(path), lines, rules.digest(rules.file_text(path)) if watched or document else None]
     return {'root': str(root) if state else None, 'head': state[0] if state else '', 'time': begun - 20_000_000, 'files': files}
 
 
@@ -163,31 +167,103 @@ def researched(data, since):
                           for log in logs(data) for source in claims(log, since) for text in earlier) else None
 
 
-def pre(data):
-    given = data.get('tool_input') or {}
-    name = given.get('file_path') or given.get('notebook_path')
-    path = rules.resolve(name, data.get('cwd')) if name else None
-    if not path or not rules.is_code(path) or rules.upstream(path):
-        return
-    rules.FACTS['code'] = [path]
+def loaded(data, skill):
+    if not logs(data):
+        rules.FACTS['blind'] = 'no transcript'
+        return 'unknown'
+    for log in logs(data):
+        for name, given, *_ in rules.finished_calls(log):
+            if name == 'Skill' and str(given.get('skill')).lstrip('/').rpartition(':')[2] == skill:
+                return 'load'
+
+
+def research_done(data):
     session = data.get('session_id')
     since = load(session).get('since', 0)
     passed = rules.mark(session, f'researched|{since}')
     if passed.exists():
-        return
-    if not logs(data):
-        rules.FACTS['blind'] = 'no transcript'
-        return
-    for wait in (0, 0.5):
-        time.sleep(wait)
-        if found := researched(data, since):
-            rules.FACTS['research'] = found
-            return rules.set_mark(passed)
-    rules.FACTS.update(rule='research', missing=['research'])
-    return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny', 'permissionDecisionReason': (
+        return True
+    if found := researched(data, since):
+        rules.FACTS['research'] = found
+        rules.set_mark(passed)
+    return found
+
+
+def skill_loaded(data, skill):
+    passed = rules.mark(data.get('session_id'), f'loaded|{skill}')
+    if passed.exists():
+        return True
+    if (found := loaded(data, skill)) == 'load':
+        rules.set_mark(passed)
+    return found
+
+
+def adds_text(path, given):
+    old, new = (rules.file_text(path), given['content']) if 'content' in given else (given.get('old_string'), given.get('new_string'))
+    return rules.adds(rules.words(str(old or '')), rules.words(str(new or '')))
+
+
+def skills_for(path, given):
+    root = rules.git_root(path)
+    if not root or path.suffix.lower() != '.md' or given.get('gone'):
+        return []
+    found = [skill for skill, applies in ((rules.ICM, rules.structure_files(root, 'HEAD', [path.relative_to(root).as_posix()])),
+                                          (rules.STE, rules.is_document(path) and adds_text(path, given))) if applies]
+    return found if found and rules.git(root, 'check-ignore', '-q', str(path)) is None else []
+
+
+def how(skill):
+    return HOW.replace('{skill}', skill)
+
+
+NOT_LOADED = (', and this session did not load the skill {skill} yet. The same call stays refused until it is loaded. '
+              '{how}, follow it, then send the edit again. One load is enough for the session.')
+STEPS_BEFORE = {
+    'research': (
         'Research comes before code, and nothing was looked up for this request yet. The same call stays refused until it is done. '
         f'Find something to reuse and the known edge cases in {WHERE}. If this request only continues earlier work, write a line '
-        '`Nguồn cũ: <link or file>` that names a source you looked up earlier in this session, then send the edit again.')}}
+        '`Nguồn cũ: <link or file>` that names a source you looked up earlier in this session, then send the edit again.'),
+    rules.ICM: 'This `.md` file is not in the current commit, and it is a routing file, is in a new folder or is in the repo of these rules' + NOT_LOADED,
+    rules.STE: 'A document must be in English that obeys ASD-STE100' + NOT_LOADED}
+
+
+def step_done(data, step):
+    return research_done(data) if step == 'research' else skill_loaded(data, step)
+
+
+def pre(data):
+    given = data.get('tool_input') or {}
+    return gate(data, [{**given, 'file_path': given.get('file_path') or given.get('notebook_path')}])
+
+
+def gate(data, edits):
+    paths = [(rules.resolve(given['file_path'], data.get('cwd')), given) for given in edits if given['file_path']]
+    paths = [(path, given) for path, given in paths if not rules.upstream(path)]
+    missing = []
+    if code := [path for path, _ in paths if rules.is_code(path)]:
+        rules.FACTS['code'] = code
+        missing.append('research')
+    needed = {skill for path, given in paths for skill in skills_for(path, given)}
+    needed = [skill for skill in rules.DOCUMENT_SKILLS if skill in needed]
+    missing += [skill for skill in needed if rules.installed(skill)]
+    if absent := [skill for skill in needed if skill not in missing]:
+        rules.FACTS['absent'] = absent
+    if missing and not logs(data):
+        rules.FACTS['blind'] = 'no transcript'
+        return
+    for wait in (0, 0.5) if missing else ():
+        time.sleep(wait)
+        missing = [step for step in missing if not step_done(data, step)]
+        if not missing:
+            break
+    if missing:
+        rules.FACTS.update(rule=missing[0], missing=missing)
+        return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
+                                       'permissionDecisionReason': '\n'.join(STEPS_BEFORE[step].replace('{how}', how(step)).replace('{skill}', step) for step in missing)}}
+    if untold := [skill for skill in absent if not rules.mark(data.get('session_id'), f'absent|{skill}').exists()]:
+        for skill in untold:
+            rules.set_mark(rules.mark(data.get('session_id'), f'absent|{skill}'))
+        return {'systemMessage': f'Not installed on this computer: the skill {" and the skill ".join(untold)}. This document is written without it.'}
 
 
 def test_time(data, since):
@@ -201,7 +277,7 @@ def test_time(data, since):
     return tested
 
 
-def check_links():
+def check_links(root, seen):
     script = rules.REPO / 'scripts/check-icm.ps1'
     try:
         done = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script)],
@@ -209,7 +285,34 @@ def check_links():
     except (OSError, subprocess.TimeoutExpired) as error:
         return f'scripts/check-icm.ps1 could not run: {error}'
     lines = [line for line in (done.stdout + done.stderr).splitlines() if line and '[PASS]' not in line]
+    known = tuple(f'{root.as_posix()}/{name}:{line}:'.lower() for name, line, _ in seen)
+    left = [line for line in lines if not line.replace('\\', '/').lower().startswith(known)]
+    if len(left) < len(lines) and not any(LINTED.search(line) for line in left):
+        return None
+    lines = left
     return 'scripts/check-icm.ps1 failed:\n' + '\n'.join(lines[-8:])[:1200] if done.returncode else None
+
+
+def not_loaded(data, skill, key, what, names):
+    if not names or not rules.installed(skill) or skill_loaded(data, skill):
+        return {}
+    return {key: f'{len(names)} {what}, but this session did not load the skill {skill}: {", ".join([*names][:5])}. {how(skill)}, then check these files against it'}
+
+
+def document_problems(data, root, turn, state):
+    added = rules.added_lines(root, turn, rules.changed_code(root, turn, state, rules.own_document))
+    if not added:
+        return {}, []
+    left = not_loaded(data, rules.STE, 'ste-load', 'documents changed', added)
+    found = rules.lint(root, added) if rules.installed(rules.STE) else []
+    foreign = [f'{name}:{line}' for name, lines in added.items() for line in sorted(lines & rules.vietnamese(rules.file_text(root / name)))]
+    if found:
+        left['ste-lint'] = (f'{len(found)} hard ASD-STE100 violations in changed lines: '
+                            f'{", ".join(f"{name}:{line} {rule}" for name, line, rule in found[:5])}. Correct them')
+    if foreign:
+        left['ste-language'] = (f'Vietnamese text in {len(foreign)} changed lines: {", ".join(foreign[:5])}. Write documents in English. '
+                                'If the user named another language for this document, say so in the reply')
+    return left, found
 
 
 def open_problems(data, root, turn, state):
@@ -235,7 +338,11 @@ def open_problems(data, root, turn, state):
     if foreign:
         left['upstream'] = (f'{len(foreign)} files changed in vendored upstream folders: {", ".join(foreign[:5])}. Undo only your own change; '
                             'leave what the user or an upstream sync did')
-    if root == rules.REPO and any(Path(name).suffix in ('.md', '.json') and name not in foreign for name in others) and (failed := check_links()):
+    made = rules.structure_files(root, turn['head'], sorted(rules.changed_code(root, turn, state, rules.own_note)))
+    left.update(not_loaded(data, rules.ICM, 'icm-load', 'new structure files', made))
+    documents, seen = document_problems(data, root, turn, state)
+    left.update(documents)
+    if root == rules.REPO and any(Path(name).suffix in ('.md', '.json') and name not in foreign for name in others) and (failed := check_links(root, seen)):
         left['links'] = failed
     return left, [*code][:6]
 
@@ -246,11 +353,11 @@ def testing(data):
 
 def stop(data):
     session, turn = data.get('session_id'), load(data.get('session_id'))
-    if not turn.get('open'):
+    if not turn.get('open') and 'files' not in turn:
         if not turn:
             rules.FACTS['git'] = 'no snapshot'
         return
-    closed, root = {'open': False, 'since': turn['since']}, Path(turn['root']) if turn['root'] else None
+    closed, root = {**turn, 'open': False}, Path(turn['root']) if turn['root'] else None
     if not root:
         rules.FACTS['git'] = 'no repo'
         return save(session, closed)
@@ -259,9 +366,12 @@ def stop(data):
     if not state:
         save(session, closed)
         return {'systemMessage': 'Rule hook: git status failed, so the changes of this turn were not checked.'}
+    closed['seen'] = rules.digest(json.dumps([state[0], *([name, rules.stamp(root / name)] for name in state[1])]))
+    if turn.get('seen') == closed['seen']:
+        return
     left, code = open_problems(data, root, turn, state)
     rules.FACTS['left'] = [*left]
-    told = turn.get('told') or data.get('stop_hook_active')
+    told = turn.get('told')
     if 'tests' in left and not told and testing(data):
         rules.FACTS['dropped'] = 'tests still running'
         return

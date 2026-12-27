@@ -82,6 +82,14 @@ BARE_ADDRESS = re.compile(r'(?!localhost|127\.)[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)')
 LIBRARY = re.compile(r'[\\/](?:site-packages|node_modules|c?python[\w.-]*[\\/]lib|lib[\\/]python[\d.]+)[\\/]', re.I)
 BOOT = ('import os, sys; path, mode = sys.argv[1:]; found = os.path.isfile(path); sys.path.insert(0, os.path.dirname(path)); '
         'found and __import__("rule_hooks").main(mode)')
+ICM, STE = DOCUMENT_SKILLS = 'icm-architect', 'asd-ste100'
+ROUTING = 'CONTEXT.md', 'AGENTS.md'
+UNCHECKED = re.compile(r'anti-claudex/gemini-plugin-cc/|\.claude/|\.specify/templates/')
+WORD = re.compile(r'\w+|[^\w\s]')
+CHECKBOX = re.compile(r'\[[ xX]\]')
+VIETNAMESE = re.compile('[\u1ea0-\u1ef9ăđơư]')
+NOT_PROSE = re.compile(r'^[ \t>]*(`{3,}|~{3,}).*?(?:^[ \t>]*\1|\Z)|^[ \t]*>[^\n]*|\]\([^)\n]*\)|\b(?:Nguồn(?: cũ)?|Chưa nạp)(?=\W{0,4}:)'
+                       r'|``(?:[^`\n]|`(?!`)|\n(?!\s*\n))+``' + ''.join(rf'|{begin}(?:[^{end}\n]|\n(?!\s*\n))+{end}' for begin, end in ('``', '""', '“”')), re.S | re.M)
 INLINE_SCRIPT = re.compile(r'(?ms)^# /// \w+$.*?^# ///$')
 
 
@@ -293,7 +301,7 @@ def finished_calls(log, failed=False):
             message = row.get('message')
             content = message.get('content') if isinstance(message, dict) else None
             if isinstance(content, str):
-                typed = re.match(r'\s*<command-name>/?([\w:.-]+)', content)
+                typed = re.match(r'\s*(?:<command-message>[^<]*</command-message>\s*)?<command-name>/?([\w:.-]+)', content)
                 if typed and row.get('type') == 'user':
                     yield 'Skill', {'skill': typed[1]}, row.get('cwd'), False, '', when, True
             for block in content if isinstance(content, list) else []:
@@ -418,6 +426,19 @@ def upstream(path):
     return len(parts) > 2 and parts[0] in SHELVES
 
 
+def is_document(path):
+    return (path.suffix.lower() == '.md' and not upstream(path)
+            and not (path.is_relative_to(REPO) and UNCHECKED.match(path.relative_to(REPO).as_posix())))
+
+
+def own_document(root, name):
+    return is_document(root / name)
+
+
+def own_note(root, name):
+    return language(root / name) == 'md' and (root / name).is_file()
+
+
 def git_root(path):
     root = above(path, '.git')
     return None if root and Path.home().is_relative_to(root) else root
@@ -430,6 +451,18 @@ def git(root, *args, given=None):
     except (OSError, subprocess.TimeoutExpired):
         return None
     return None if result.returncode else result.stdout
+
+
+def structure_files(root, head, names):
+    names = [name for name in names if name.lower().endswith('.md') and not upstream(root / name)]
+    asked = [path for name in names for path in (name, f'{name.rpartition("/")[0]}/')]
+    shown = git(root, 'cat-file', '--batch-check', given=''.join(f'{head}:{path}\n' for path in asked).encode('utf-8', 'replace')) if names else b''
+    if shown is None:
+        FACTS['git'] = 'failed'
+        return []
+    known = {path for path, line in zip(asked, shown.split(b'\n')) if not line.endswith(b' missing')}
+    return [name for name in names if name not in known
+            and (root == REPO or name.rpartition('/')[2] in ROUTING or '/' in name and f'{name.rpartition("/")[0]}/' not in known)]
 
 
 def work_state(root):
@@ -473,7 +506,7 @@ def watched(root, name):
     return language(path) in CODE and not scratch(path) and not upstream(path)
 
 
-def changed_code(root, base, state):
+def changed_code(root, base, state, wanted=watched):
     names, changed = dict(state[1]), {}
     if state[0] != base['head']:
         log = git(root, 'log', '--no-merges', '--no-renames', '--format=', '--name-status', '-z', f'--since=@{base["time"] // 10**9}',
@@ -488,32 +521,101 @@ def changed_code(root, base, state):
             moved = moved.decode('utf-8', 'replace').split('\0')
             names = {name: new for name, new in names.items() if name in base['files'] or name in moved or new and name in state[1]}
     for name, new in names.items():
-        if not watched(root, name):
+        if not wanted(root, name):
             continue
         now, old = stamp(root / name), base['files'].get(name)
-        if old and (old[0] == now or (text := file_text(root / name)) and old[-1] == digest(text)) or now and now[0] < base['time'] and not (name in state[1] and not old):
+        if old and (old[0] == now or (text := file_text(root / name)) and old[-1] == digest(text)) or now and now[0] < base['time'] and (old or name not in state[1] and language(root / name) != 'md'):
             continue
         changed[name] = max(now[0] if now else 0, base['time']), new or not now
     return changed
+
+
+def committed(root, head, names):
+    blobs, texts = git(root, 'cat-file', '--batch', given=''.join(f'{head}:{name}\n' for name in names).encode()) if names else b'', {}
+    if blobs is None:
+        return None
+    for name in names:
+        about, _, blobs = blobs.partition(b'\n')
+        size = about.rsplit(b' ', 1)[-1]
+        if b' blob ' in about and size.isdigit():
+            texts[name], blobs = blobs[:int(size)].decode('utf-8', 'replace').replace('\r\n', '\n'), blobs[int(size) + 1:]
+    return texts
 
 
 def added_comments(session, root, base, changed):
     names = [name for name in changed if (base['files'].get(name) or [0, 0])[1] is not None][:60]
     clean = [name for name in names if name not in base['files']]
     before, after = Counter(), Counter()
-    blobs = git(root, 'cat-file', '--batch', given=''.join(f'{base["head"]}:{name}\n' for name in clean).encode()) if clean else b''
-    if blobs is None:
+    texts = committed(root, base['head'], clean)
+    if texts is None:
         names = [name for name in names if name not in clean]
-    for name in clean:
-        head, _, blobs = (blobs or b'').partition(b'\n')
-        size = head.rsplit(b' ', 1)[-1]
-        if b' blob ' in head and size.isdigit():
-            text, blobs = blobs[:int(size)].decode('utf-8', 'replace').replace('\r\n', '\n'), blobs[int(size) + 1:]
-            before.update(digest(line) for line in comments(text, language(Path(name))).elements())
+    for name, text in (texts or {}).items():
+        before.update(digest(line) for line in comments(text, language(Path(name))).elements())
     for name in names:
         before.update((base['files'].get(name) or [0, []])[1])
         after.update(file_comments(root / name))
     return [line for line, count in after.items() if count > before[digest(line)] and not mark(session, f'comment ok|{line}').exists()]
+
+
+def words(text):
+    import zlib
+    return [zlib.crc32(word.encode('utf-8', 'replace')) for word in WORD.findall(CHECKBOX.sub('[]', text))]
+
+
+def adds(old, new):
+    rest = iter(old)
+    return not all(word in rest for word in new)
+
+
+def added_lines(root, base, changed):
+    names = [name for name in changed if is_document(root / name) and (base['files'].get(name) or [0, 0])[1] is not None][:60]
+    clean = [name for name in names if name not in base['files']]
+    texts = committed(root, base['head'], clean)
+    if texts is None:
+        names = [name for name in names if name not in clean]
+    spare, found = Counter(), {}
+    for name in names:
+        before = base['files'][name][1] if name in base['files'] else [words(line) for line in texts.get(name, '').splitlines()]
+        after = [words(line) for line in file_text(root / name).splitlines()]
+        own, new = Counter(map(tuple, before)), []
+        for number, line in enumerate(map(tuple, after), 1):
+            if own[line]:
+                own[line] -= 1
+            elif line:
+                new.append((number, line))
+        spare.update(own)
+        if adds(*([word for line in lines for word in line] for lines in (before, after))):
+            found[name] = new
+    for name, new in found.items():
+        found[name] = set()
+        for number, line in new:
+            if spare[line]:
+                spare[line] -= 1
+            else:
+                found[name].add(number)
+    return {name: numbers for name, numbers in found.items() if numbers}
+
+
+def vietnamese(text):
+    import unicodedata
+    text = NOT_PROSE.sub(lambda match: re.sub(r'\S', ' ', match[0]), unicodedata.normalize('NFC', text))
+    return {number for number, line in enumerate(text.splitlines(), 1)
+            if any(word[0].islower() and VIETNAMESE.search(word) for word in WORD.findall(line))}
+
+
+def lint(root, added):
+    import subprocess
+    names = [name for name in added if '\ufffd' not in file_text(root / name)]
+    if not names:
+        return []
+    command = [sys.executable, '-I', '-X', 'utf8', str(SKILLS / STE / 'scripts/ste-lint.py'), '--json', '--disable', 'synonym-rotation', *names]
+    try:
+        done = subprocess.run(command, cwd=root, capture_output=True, timeout=time_left(20))
+        found = json.loads(done.stdout)['violations']
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        FACTS['linter'] = 'failed'
+        return []
+    return [(item['file'], item['line'], item['rule']) for item in found if item['level'] == 'advisory-free' and item['line'] in added[item['file']]]
 
 
 def comments(text, ext):

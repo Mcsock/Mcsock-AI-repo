@@ -31,7 +31,7 @@ SEARCH_FAILED = re.compile(r"(?im)^curl: \(\d+\)|^error connecting to|^gh: |^HTT
                            r"|^(?:\x1b\[[\d;]*m)*(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm) ?: "
                            r"|\bThe term '[^'\n]+' is not recognized as|^'[^'\n]+' is not recognized as an internal")
 WEB_RECORD = re.compile(r'(?i)web.?search')
-HEADER = re.compile(r'^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$', re.M)
+HEADER = re.compile(r'^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$', re.M)
 STATUS = re.compile(r'(?im)^(?:Process exited with code |Exit code:\s*)(-?\d+)\b')
 UPSTREAM = 'Vendored upstream files are read-only. Use the upstream sync workflow.'
 
@@ -137,6 +137,18 @@ def researched(data, since, read=transcript):
         return 'unknown'
 
 
+def loaded(data, skill, read=transcript):
+    if any(row['skill'] == skill for row in kept(data['session_id'], 'load')):
+        return 'load'
+    if not read(data)[0]:
+        rules.FACTS['blind'] = 'no readable transcript'
+        return 'unknown'
+
+
+def plain(text):
+    return re.sub(r'[^a-zA-Z0-9]+', '', text)
+
+
 def test_time(data, since):
     tested = 0
     for row in sorted(kept(data['session_id'], 'test'), key=lambda row: row['t']):
@@ -163,13 +175,27 @@ def after(data):
     if found:
         sources = ' '.join(dict.fromkeys(lean.SOURCE.findall(words)))[:4000]
         keep(data['session_id'], 'research', text=rules.hide(f'{json.dumps(given, ensure_ascii=False)} {sources}'))
+    shown = plain(output) if ok and tool in ('Bash', 'Read') else ''
+    for skill in rules.DOCUMENT_SKILLS if shown else ():
+        if (text := plain(rules.file_text(rules.SKILLS / skill / 'SKILL.md'))) and text in shown:
+            keep(data['session_id'], 'load', skill=skill)
     rules.FACTS.update(ok=ok, tested=tested, **({'research': 'recorded'} if found else {}))
 
 
-def targets(data):
-    if data['tool_name'] == 'apply_patch':
-        return HEADER.findall(str((data.get('tool_input') or {}).get('command', '')).replace('\r\n', '\n'))
-    return [data['tool_input']['file_path']]
+def edits(data):
+    if data['tool_name'] != 'apply_patch':
+        return [data['tool_input']]
+    found, old, new = [], [], []
+    for line in str((data.get('tool_input') or {}).get('command', '')).replace('\r\n', '\n').split('\n'):
+        if header := HEADER.match(line):
+            old, new = [], []
+            if header[1] == 'Move to' and found:
+                found[-1][3] = True
+            found.append([header[2], old, new, header[1] == 'Delete File'])
+        elif line[:1] in (' ', '-', '+'):
+            for side in (old, new) if line[0] == ' ' else (old,) if line[0] == '-' else (new,):
+                side.append(line[1:])
+    return [{'file_path': name, 'old_string': '\n'.join(old), 'new_string': '\n'.join(new), 'gone': gone} for name, old, new, gone in found]
 
 
 def deny(reason):
@@ -177,13 +203,11 @@ def deny(reason):
 
 
 def before(data):
-    names = targets(data)
-    if any(rules.upstream(rules.resolve(name, data['cwd'])) for name in names):
+    changes = edits(data)
+    if any(rules.upstream(rules.resolve(given['file_path'], data['cwd'])) for given in changes):
         rules.FACTS['rule'] = 'upstream'
         return deny(UPSTREAM)
-    for name in names:
-        if said := lean.pre({**data, 'tool_input': {'file_path': name}}):
-            return said
+    return lean.gate(data, changes)
 
 
 def stop(data):
@@ -203,7 +227,9 @@ def handle(data):
 def adopt(read=transcript):
     lean.logs = lambda data: [data]
     lean.researched = lambda data, since: researched(data, since, read)
+    lean.loaded = lambda data, skill: loaded(data, skill, read)
     lean.test_time = test_time
+    lean.HOW = f'Read all of {rules.SKILLS.as_posix()}/{{skill}}/SKILL.md with one command (a shortened output does not count)'
 
 
 def configure(install):

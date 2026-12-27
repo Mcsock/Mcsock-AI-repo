@@ -8,7 +8,7 @@ description: The lean hook set of Claude Code, Codex and Antigravity, the hook d
 
 The three agents use one rule set. The core is [claude_hooks.py](../scripts/claude_hooks.py). [Codex](codex-hooks.md) and [Antigravity](agy-hooks.md) use the same core, but they read the evidence in a different way. This page is about Claude Code. The pages of Codex and Antigravity show only the differences.
 
-The hooks do three things. They put the necessary text in the context at the start. They check the research before a file edit. They read Git one time at the end. They do not predict which files a shell command will write.
+The hooks do three things. They put the necessary text in the context at the start. They check the research and the two document skills before a file edit. They read Git one time at the end. They do not predict which files a shell command will write.
 
 The rules are in the [constitution](../.specify/memory/constitution.md). The reasons for a small set are in the [design](hook-lean-design.md) and in [rule-adherence.md](rule-adherence.md).
 
@@ -17,8 +17,10 @@ The rules are in the [constitution](../.specify/memory/constitution.md). The rea
 | SessionStart, SubagentStart | Skills in context | The hook adds the text of `karpathy-guidelines` and `ponytail`, and the sequence for research. This is approximately 1,700 tokens. It does not do this on resume or fork, because the text is already there. A read-only subagent gets nothing |
 | SessionStart | Notes | The hook adds one line for each item that exists: `PROGRESS.md`, a Spec Kit feature with open tasks, a graphify graph, a design document |
 | PreToolUse on `Edit`, `Write`, `NotebookEdit` | Research before code | The hook refuses an edit of a code file until the agent does research for this request. The list of accepted research is below. The same call sent again is also refused |
+| PreToolUse on the same tools | Skill before structure files | The hook refuses an edit of a structure file until the session loads the skill `icm-architect`. The definition is below |
+| PreToolUse on the same tools | Skill before documents | The hook refuses an edit that adds text to a document until the session loads the skill `asd-ste100`. For the two skills, one refusal names all missing steps, and one load is enough for the session |
 | UserPromptSubmit | Snapshot | The hook records the Git state. Thus Stop sees only the changes after the request |
-| Stop | One reminder | The hook shows all open items in one message. The list of items is below. The next stop always passes |
+| Stop | One reminder | The hook shows all open items in one message. The list of items is below. After a reminder, the next stop always passes. If another Stop hook continues the work and files change, the hook checks again |
 | Permission rules | No upstream edits | [settings.json](../.claude/settings.json) of this repo denies edits in `skills/*/`, `design/*/`, `mcp-servers/*/` and `tools/*/` |
 
 Accepted research:
@@ -28,12 +30,35 @@ Accepted research:
 - The source code of an installed library.
 - A line `Nguồn cũ: <link or file>` that names a source from earlier in the session.
 
+Accepted loads of `icm-architect` and `asd-ste100`:
+- A successful call of the `Skill` tool.
+- The command `/icm-architect` or `/asd-ste100` that the owner types.
+
+A part of the `SKILL.md` file, a failed call, a different skill or a line `Chưa nạp:` is not a load.
+
+A structure file is an `.md` file that is not in the current commit. One of these conditions must also be true:
+- Its name is `CONTEXT.md` or `AGENTS.md`.
+- The current commit does not have its folder. A folder that `mkdir` made is new until a commit contains it.
+- It is in this repo.
+
+A file that Git ignores, an upstream file, a deleted file and a file outside a Git project do not count.
+
+These edits of a document do not need `asd-ste100`:
+- An edit that only removes text or changes a checkbox.
+- An edit of a file that Git ignores, of an upstream file or of a file outside a Git project.
+
+If one of the two skills is not installed, the edit passes without it. The hook tells the owner one time for each session and writes `absent` to the log.
+
 Items that Stop reminds about:
 - No test passed after the last code change.
 - The change contains new comments.
 - Code changed without research.
 - The reply has no `Nguồn:` or no `Edge case:`.
 - Upstream files changed.
+- The turn made or changed a structure file, but the session did not load `icm-architect`. A commit or a move in the turn does not hide the file.
+- A document has new text, but the session did not load `asd-ste100`.
+- The linter of `asd-ste100` finds a hard violation in a changed line of a document.
+- A changed line of a document has Vietnamese text.
 - In this repo: `check-icm.ps1` fails after a change to an `.md` or `.json` file.
 
 ## Use
@@ -77,7 +102,7 @@ The hooks of the three agents write to `~/.local/state/mcsock-agent/log/`. There
 - The start line has the project folder, tool, short action, call id and transcript path.
 - The end line has `decision`, `rule`, evidence, `ms` and `error`.
 
-The evidence shows the code files, the missing steps and the snapshot. At Stop, it shows the changed files, the tests and the open items.
+The evidence shows the code files, the missing steps (`missing`), the skills that are not installed (`absent`) and the snapshot. At Stop, it shows the changed files, the tests and the open items. It shows `linter: failed` if the linter did not run.
 
 Do this review after you work in other projects:
 
@@ -117,6 +142,24 @@ Research:
 - Claude Code writes the transcript with a delay. The hook waits half a second and reads it again. If the hook does not see a new `Nguồn cũ` line, send the edit again.
 - A command can read a library file through a shell variable (`grep x "$f"`). It is research only if the output shows the path.
 
+Structure files:
+- A hook shows that the agent loaded `icm-architect`. It does not show that the agent obeyed the skill.
+- A file that is on the disk but not in the commit stays a structure file. Thus an edit of it also needs the skill, also if the edit only changes a checkbox.
+- `PROGRESS.md` has no exemption. A new `PROGRESS.md` in this repo needs the skill.
+- The hook compares names in the form that Git uses. `context.md` is not `CONTEXT.md`.
+- A copy of this repo in another folder, for example a worktree, is a different project for the third condition.
+- If Git cannot read the commit, the rule does not apply. The log shows `git: failed`.
+
+Documents:
+- A document is an `.md` file. In this repo, the hook ignores `.claude/`, `.specify/templates/` and `anti-claudex/gemini-plugin-cc/`.
+- A hook shows that the agent loaded the skill. It does not show that the text is correct in all details.
+- The Vietnamese check looks for words with letters that are special to Vietnamese. It ignores code, quotes, link targets, words that start with a capital letter and the fixed labels, for example `Nguồn:`. It does not find other languages or Vietnamese without marks.
+- If the user asks for a document in another language, the hook still reminds one time. Then tell the user this in the reply.
+- The linter reports a long sentence at its first line. If you change only a subsequent line of that sentence, Stop does not report it.
+- Stop does not check a file larger than 400 KB. It checks a maximum of 60 changed documents. If more than 200 documents have changes before the request, it does not check the remaining ones.
+- If a line moves to another document, it is not new text.
+- A subagent that has no `Skill` tool cannot load a skill. Then the main session must load it or edit the file.
+
 Changes:
 - The hook does not refuse code that a shell command or script writes. Stop finds that code through Git. In a project without Git, only the check before an edit operates.
 - Stop reads only the repo of the folder where the request started. It does not see changes in another repo.
@@ -124,11 +167,12 @@ Changes:
 - After an interruption, the snapshot stays. Stop still checks the earlier changes, but not those that a reminder already named.
 - If an edit makes a file the same as its last commit, Stop does not see a change.
 - Stop cannot know who made a change. It also counts edits by the user or by another session. If this occurs, tell the user in the reply.
-- The snapshot contains hashes, sizes and times. It contains no source text. In this repo, it takes approximately 0.4 seconds.
+- The snapshot contains hashes, sizes and times. For a changed document, it contains one checksum for each word. It contains no source text. In this repo, it takes approximately 0.4 seconds.
 
 Tests and comments:
 - The hook finds a test run by its command name (`pytest`, `npm test`, `go test`, `python test_x.py`). It does not see a custom wrapper.
 - A failed run cancels an earlier pass. For parallel suites, the number of passes must be equal to the number of suites.
+- If another Stop hook (for example `/goal`) continues the work after a reminder, there is no second reminder. The log still shows the open items.
 - While a test runs in the background, Stop shows nothing. It checks at the next stop.
 - The hook also reminds about tests when the user said that tests can wait. Then tell the user this instead of a test run.
 - The hook can report an old comment as new one time. This occurs if a setup tool made the file or if one word of the comment changed.
