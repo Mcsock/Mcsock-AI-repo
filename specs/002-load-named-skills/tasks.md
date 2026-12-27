@@ -110,6 +110,15 @@ description: "Tasks for START-NAMED, GATE-SKILL, GATE-NAMED, STOP-NAMED and STAR
 - [X] T044 [US6] Run all suites, the doctor and `--prove`. Measure the time of the two checks again (SC-005)
 - [X] T045 [US6] Tell in `skills/CONTEXT.md`, `design/CONTEXT.md`, `mcp-servers/CONTEXT.md` and `tools/CONTEXT.md` that the hooks read the table
 
+## Phase 10: Loose names (FR-031 to FR-033)
+
+- [X] T046 [US6] Add tests that fail to `scripts/test_rule_hooks.py` and `scripts/test_claude_hooks.py` for a name without separators, a short form, an incorrect letter and a family. Test the words that must not count
+- [X] T047 [US6] Change the search in `scripts/rule_hooks.py`. Fill `Named item.family` as [data-model.md](data-model.md) defines it
+- [X] T048 [US6] Count a load of the family in `scripts/claude_hooks.py` and `scripts/codex_hooks.py`
+- [X] T049 [US6] Add the cases and the breaks to `scripts/hook_doctor.py`. Compare the names in the old requests again (SC-002)
+- [X] T050 [US6] Describe the loose names in `_shared/rule-hooks.md`
+- [X] T051 [US4] Correct `prompt` in `scripts/claude_hooks.py`: a request after a note of the app is a new request. Add a test that fails to `scripts/test_claude_hooks.py` and a break to `scripts/hook_doctor.py`
+
 ## Dependencies
 
 - Phase 1 comes first. Phase 2 blocks all stories.

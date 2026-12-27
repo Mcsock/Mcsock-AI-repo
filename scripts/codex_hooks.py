@@ -154,7 +154,7 @@ def loaded(data, skill):
 
 
 def used(data, item, since):
-    return any(opened(data, name) for name in (item['name'], item.get('skill'), item['file']) if name) or any(row['name'] == item['name'] and row['t'] >= since for row in kept(data['session_id'], 'named'))
+    return any(opened(data, name) for name in (item['name'], item.get('skill'), item['file'], *item.get('family', ())) if name) or any(row['name'] == item['name'] and row['t'] >= since for row in kept(data['session_id'], 'named'))
 
 
 def code_loads(data):

@@ -1413,6 +1413,10 @@ def gate_research_found(a):
     refused(a.edits('a.py', 'x = 2', 'x = 3'))
     a.say(f'Nguồn cũ: {LINK}')
     passes(a.edits('a.py', 'x = 2', 'x = 3'))
+    a.end()
+    a.end(again=True)
+    a.request('<system-reminder>A note of the app</system-reminder>\n\nSửa tiếp a.py')
+    refused(a.edits('a.py', 'x = 3', 'x = 4'))
 
 
 @case('A file edit tool MUST NOT change an upstream folder', agents=('codex', 'agy'), home='repo')
@@ -1552,9 +1556,10 @@ def start_named_items(a):
     refused(a.heard, 'ponytail', 'pager:', 'atlas', 'pagerctl', 'at the first step that needs it', 'not its steps by hand', '`Chưa nạp: no-such-skill, <reason>` now')
 
 
-@case('Upper case and lower case, hyphen and space, and `/` and `／` MUST be equal', '`icm` means `icm-architect`')
+@case('Upper case and lower case, and `/` and `／` MUST be equal', '`icm` means `icm-architect`', 'The separator is not important', '`spec-kit`, `spec kit` and `speckit` MUST be equal')
 def start_named_spelling(a):
-    for text, name in (('theo KARPATHY Guidelines', 'karpathy-guidelines'), ('／ponytail', 'ponytail'), ('theo cấu trúc icm', ICM)):
+    for text, name in (('theo KARPATHY Guidelines', 'karpathy-guidelines'), ('theo karpathyguidelines', 'karpathy-guidelines'), ('／ponytail', 'ponytail'), ('theo cấu trúc icm', ICM)):
+        a.next()
         a.request(text)
         refused(a.heard, name)
 
@@ -1569,8 +1574,21 @@ def start_named_table(a):
     refused(a.heard, 'sample-pack', entry.as_posix())
 
 
+@case('a short form MUST also count', 'The name without the words skill, skills and mcp is also a short form', 'one incorrect letter in a word of seven or more letters MUST NOT prevent the match',
+      'A short form that fits two items MUST NOT count', home='repo')
+def start_named_loose(a):
+    a.put('skills/CONTEXT.md', TABLE + ''.join(f'| `{name}` | [open](sample-pack/README.md) | x |\n' for name in ('acme-demo-lab', 'zanzibar-skills', 'red-pair-one', 'red-pair-two')))
+    for text, name in (('dùng demo lab', 'acme-demo-lab'), ('dùng zanzibar', 'zanzibar-skills'), ('dùng zanzbiar', 'zanzibar-skills')):
+        a.next()
+        a.request(text)
+        refused(a.heard, name)
+    a.next()
+    a.request('dùng red pair, demo và lab')
+    silent(a.heard)
+
+
 @case('Some names are also common words (`research`, `run`, `docs`), names of agents (`codex`, `gemini`, `claude`) or names of software libraries (`tailwindcss`, `three.js`, `motion`)',
-      'They count only with `/` before them, or with the word skill, tool or plugin next to them', home='repo')
+      'Some short forms are also usual words (`ui ux`, `replica`)', 'They count only with `/` before them, or with the word skill, tool or plugin next to them', home='repo')
 def start_named_common_words(a):
     skill = a.project / {'claude': '.claude', 'codex': '.agents', 'agy': '.agents'}[a.box.agent] / 'skills/research/SKILL.md'
     a.put(skill, 'Body of research\n')
@@ -1683,6 +1701,15 @@ def gate_named_table_skill(a):
     refused(a.heard, 'ponytail')
     refused(a.adds('data.txt', 'x\n'), 'lazy-pack', 'ponytail')
     a.opens('ponytail')
+    passes(a.adds('data.txt', 'x\n'))
+
+
+@case('A load of an installed skill of the same family also counts', home='repo')
+def gate_named_table_family(a):
+    a.put(a.skill('samplepack-plan'), 'Body of the plan skill\n')
+    a.request('làm theo sample-pack')
+    refused(a.adds('data.txt', 'x\n'), 'sample-pack', 'samplepack-plan')
+    a.opens('samplepack-plan')
     passes(a.adds('data.txt', 'x\n'))
 
 
@@ -1891,6 +1918,7 @@ BREAKS = [
     (('stop_ste_small_changes',), RULES, 'if adds(*([word for line in lines for word in line] for lines in (before, after))):', 'if True:'),
     (('stop_ste_ignored_file', 'stop_icm_load_usual_files'), RULES, "'--no-renames', '-uall')", "'--no-renames', '-uall', '--ignored').replace(b'! ', b'? ')"),
     (('gate_research_none', 'gate_research_found'), CORE, "missing.append('research')", 'pass'),
+    (('gate_research_found',), CORE, ' and not rules.untagged(text).strip()', ''),
     (('stop_test_result',), CORE, 'if not tested:', 'if False:'),
     (('stop_comment_new',), CORE, 'if found := rules.added_comments(session, root, turn, code):', 'if found := []:'),
     (('stop_source_missing',), CORE, "if not researched(data, turn['since']):", 'if False:'),
@@ -1901,8 +1929,15 @@ BREAKS = [
     (('start_skill_main_session',), CORE, "return context('SessionStart', (STEPS + ", "return context('SessionStart', (with_skills('') + "),
     (('start_skill_long',), CORE, 'LIMIT = 9_500', 'LIMIT = 99_500'),
     (('start_named_skill', 'start_named_items', 'start_named_spelling', 'start_named_common_words'), CORE, "    if items:\n        rules.FACTS['named']", "    if False:\n        rules.FACTS['named']"),
-    (('start_named_spelling',), RULES, r"return re.sub(r'(?:\\-|_|\\ )+', '[-_ ]', re.escape(name))", 'return re.escape(name)'),
-    (('start_named_common_words',), RULES, 'if name not in COMMON or near:', 'if True:'),
+    (('start_named_spelling',), RULES, "return re.sub(r'[^\\w:]|_', '', name.lower())", 'return name.lower()'),
+    (('start_named_loose',), RULES, 'for size in range(2, len(words))', 'for size in ()'),
+    (('start_named_loose',), RULES, "''.join(core(name)), *(", '*('),
+    (('start_named_loose',), RULES, "return {word, *(word[:at] + word[at + 1:] for at in range(1, len(word)))}", 'return {word}'),
+    (('start_named_loose',), RULES, 'if len(items) == 1 else None', 'if items else None'),
+    (('gate_named_table_family',), RULES, "found[name.lower()]['family'] = family", 'pass'),
+    (('gate_named_table_family',), CORE, ", *item.get('family', ()))) or", ')) or', ('claude',)),
+    (('gate_named_table_family',), CODEX, ", *item.get('family', ()))", ')', ('codex', 'agy')),
+    (('start_named_common_words',), RULES, "if not {squash(item['name']), key} & common or near:", 'if True:'),
     (('gate_skill_missing', 'gate_named_line'), CORE, 'needed.update(rules.CODE_SKILLS)', 'pass'),
     (('gate_skill_compaction',), CORE, "if data.get('source') in ('compact', 'clear'):", 'if False:'),
     (('gate_skill_compaction',), CODEX, "keep(data['session_id'], 'compact')", 'pass', ('codex',)),

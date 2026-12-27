@@ -1,6 +1,7 @@
 from collections import Counter
 from functools import cache
 import hashlib
+from itertools import combinations
 import json
 import os
 from pathlib import Path
@@ -95,12 +96,15 @@ AGENT = 'claude'
 FOLDERS = {'claude': ('.claude/skills',), 'codex': ('.codex/skills', '.agents/skills'),
            'agy': ('.gemini/config/skills', '.agents/skills', '.gemini/antigravity-cli/skills', '.gemini/skills')}
 COMMON = set("""agy astryx brand browser canva chemistry chrome claude cloudflare code-review codebase-design codex computer-use data design design-system docs documents domain-modeling
-    excalidraw find-docs firebase flutter gemini genomics github gmail handoff implement loop-me magicui manim motion npm npx opencode pages pdf pip plan pr presentations prototype rembg research retro reverse-engineering
-    review run setup shadcn-ui sites slides specify spreadsheets status synced tailwindcss teach template-creator three.js to-spec triage troubleshooting um uv uvw uvx visualize wait-what wizard""".split())
+    excalidraw fable-5 find-docs firebase flutter gemini genomics github gmail gsap handoff implement loop-me magicui manim motion npm npx opencode pages pdf pip plan pr pro-max presentations prototype rembg remotion replica research retro reverse-engineering
+    review run setup shadcn-ui sites slides specify spreadsheets status synced tailwindcss teach template-creator three.js to-spec triage troubleshooting ui-ux um uv uvw uvx visualize wait-what wizard""".split())
 BUILTIN = set("""add-dir agents autocompact btw clear color compact config context copy cost dev diff doctor effort etc exit export fast feedback fork goal help home hooks ide keybindings
     login logout mcp memory mnt model new opt output-style permissions plugin plugins quit reload-plugins remote-control rename resume rewind sandbox settings skills stats status statusline
     tasks terminal-setup theme tmp undo upgrade usage usr var vim voice""".split())
 ALIASES = {'icm': 'icm-architect'}
+GENERIC = {'skill', 'skills', 'mcp'}
+WORD = re.compile(r'[^\W_]+')
+GAP = re.compile(r'[-_ ]{1,3}|[.:]')
 TAG = re.compile(r'<([a-z][\w-]*)[^<>]*>')
 UNTYPED = re.compile(r'```.*?(?:```|\Z)|\[[^\[\]\n]*\]\([^()\n]*\)|https?://\S+', re.S)
 TOKEN = re.compile(r'[\w.~$%@:+*/\\#=&?-]+')
@@ -465,12 +469,13 @@ def catalog(cwd):
             add(name, 'server')
         if file and file.name == 'SKILL.md' and (own := skills.get(file.parent.name.lower())):
             found[name.lower()].update(file=own['file'], skill=own['name'])
+        elif family := [skill['name'] for key, skill in skills.items() if key.startswith(f'{"".join(core(name))}-')]:
+            found[name.lower()]['family'] = family
     return found
 
 
-def typed(text, dotted):
-    import unicodedata
-    text, kept, at, single = unicodedata.normalize('NFC', text).replace('／', '/'), [], 0, set()
+def untagged(text):
+    kept, at, single = [], 0, set()
     for tag in TAG.finditer(text):
         if tag.start() < at or tag[1] in single:
             continue
@@ -480,12 +485,36 @@ def typed(text, dotted):
             continue
         kept.append(text[at:tag.start()])
         at = text.find('>', end) + 1 or len(text)
-    text = UNTYPED.sub(' ', ' '.join((*kept, text[at:])))
+    return ' '.join((*kept, text[at:]))
+
+
+def typed(text, dotted):
+    import unicodedata
+    text = UNTYPED.sub(' ', untagged(unicodedata.normalize('NFC', text).replace('／', '/')))
     return TOKEN.sub(lambda token: ' ' if FILE_NAME.search(token[0].rstrip('.:/')) and token[0].rstrip('.:/?').removeprefix('/').lower() not in dotted else token[0], text)
 
 
 def spelled(name):
-    return re.sub(r'(?:\\-|_|\\ )+', '[-_ ]', re.escape(name))
+    return re.sub(r'(?:\\-|_|\\ )+', '[-_ ]*', re.escape(name))
+
+
+def squash(name):
+    return re.sub(r'[^\w:]|_', '', name.lower())
+
+
+def core(name):
+    words = WORD.findall(name.lower())
+    return [word for word in words if word not in GENERIC] or words
+
+
+def short_forms(name):
+    words = WORD.findall(name.lower())
+    parts = [part for size in range(2, len(words)) for part in combinations(words, size)]
+    return {squash(name), ''.join(core(name)), *(''.join(part) for part in parts if part[0] == words[0] or len({*part} - GENERIC) > 1)}
+
+
+def misspelled(word):
+    return {word, *(word[:at] + word[at + 1:] for at in range(1, len(word)))}
 
 
 def named(text, cwd):
@@ -493,19 +522,55 @@ def named(text, cwd):
     text = typed(text, {name for name, item in known.items() if '.' in name and 'entry' in item['kinds']})
     known.update({short: known[name] for short, name in ALIASES.items() if name in known})
 
+    common, whole, short, right = {squash(name) for name in COMMON}, {}, {}, {}
+    for name, item in known.items():
+        whole.setdefault(squash(name), []).append(item)
+    for name in (name for name in tables() if name.lower() in known):
+        for form in short_forms(name):
+            short.setdefault(form, []).append(known[name.lower()])
+        for word in WORD.findall(name.lower()):
+            if len(word) > 6 and word.isalpha():
+                right.update(dict.fromkeys(misspelled(word), word))
+
+    @cache
+    def corrected(word):
+        return word if not 5 < len(word) < 31 else next((right[form] for form in (word, *misspelled(word)) if form in right), word)
+
+    def exact(count, shown, form, _):
+        items = [item for item in whole.get(form, ()) if count <= len(WORD.findall(item['name'])) or len(form) > 5]
+        return max(items, key=lambda item: (item['name'].lower() == shown.lower(), 'entry' in item['kinds']), default=None), form
+
+    def loose(count, shown, _, form):
+        items = short.get(form, ())
+        return items[0] if len(items) == 1 else None, form
+
     def command(match):
         name = match[1].rstrip('.:').lower()
         if name in known or name not in BUILTIN:
-            found[match.start()] = known.get(ALIASES.get(name, name)) or {'name': ALIASES.get(name, name), 'kinds': [], 'here': False, 'file': ''}
+            found[match.start()] = known.get(ALIASES.get(name, name)) or exact(1, name, squash(name), '')[0] or loose(1, name, '', squash(name))[0] or {'name': ALIASES.get(name, name), 'kinds': [], 'here': False, 'file': ''}
         return ' ' * len(match[0])
 
     text = COMMAND.sub(command, text)
-    names = '|'.join(spelled(name) for name in sorted(known, key=len, reverse=True))
-    for match in re.finditer(rf'(?i)(?<![\w-])(?:{names})(?![\w-])', text) if names else ():
-        name = next(name for name in known if re.fullmatch(spelled(name), match[0], re.I))
-        near = re.search(r'(?i)(?<![\w-])(?:skill|tool|plugin)s?\W{1,3}$', text[:match.start()][-12:]) or re.match(r'(?i)\W{1,3}(?:skill|tool|plugin)s?(?![\w-])', text[match.end():][:12])
-        if name not in COMMON or near:
-            found[match.start()] = known[name]
+    words, after = [*WORD.finditer(text)], 0
+    most = max((len(WORD.findall(name)) for name in known), default=0) + 1
+    for at, first in enumerate(words):
+        start, spans, form, fixed = first.start(), [], '', ''
+        if start < after or text[start - 1:start] in ('-', '_'):
+            continue
+        for count, word in enumerate(words[at:at + most], 1):
+            gap = text[words[at + count - 2].end():word.start()] if count > 1 else ''
+            if count > 1 and not GAP.fullmatch(gap):
+                break
+            form, fixed = form + gap.strip('-_ .') + word[0].lower(), fixed + corrected(word[0].lower())
+            if text[word.end():word.end() + 1] not in ('-', '_'):
+                spans.insert(0, (word.end(), (count, text[start:word.end()], form, fixed)))
+        item, key, stop = next(((item, key, end) for find in (exact, loose) for end, span in spans for item, key in (find(*span),) if item), (None, '', 0))
+        if not item:
+            continue
+        after = stop
+        near = re.search(r'(?i)(?<![\w-])(?:skill|tool|plugin)s?\W{1,3}$', text[max(0, start - 12):start]) or re.match(r'(?i)\W{1,3}(?:skill|tool|plugin)s?(?![\w-])', text[stop:stop + 12])
+        if not {squash(item['name']), key} & common or near:
+            found[start] = item
     return [*{item['name']: item for _, item in sorted(found.items(), key=lambda pair: pair[0])}.values()]
 
 

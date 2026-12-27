@@ -11,7 +11,7 @@ import rule_hooks as rules
 WATCHED = '^(Edit|Write|NotebookEdit)$'
 READERS = re.compile(r'^(?:Explore|Plan|web-fetch|claude-code-guide|statusline-setup)$|rescue')
 LINTED = re.compile(r':\d+:\d+ [a-z-]+: ')
-AUTOMATIC = re.compile(r'\s*<(?!cross-session)[a-z]')
+AUTOMATIC = re.compile(r'\s*<(?!cross-session|pasted_content)[a-z]')
 READER = re.compile(r'(?i)(?:^|[;&|(\n])[ \t]*(?:cat|sed|head|tail|rg|grep|Get-Content|gc|Select-String)\s+([^\n;|]+)')
 LIBRARY = re.compile(rules.LIBRARY.pattern + r'|[\\/](?:(?:mini|ana)conda|miniforge)\d*[\\/](?:envs[\\/][^\\/]+[\\/])?lib[\\/]', re.I)
 CLONE = re.compile(rules.CALL + r'(?:gh(?:\.exe)?\s+repo\s+(?:view|clone)|git\s+clone)\s')
@@ -126,7 +126,8 @@ def way(item, text):
     if rules.AGENT == 'claude' and re.match(rf'\s*/{re.escape(name)}(?!\S)', text):
         return 'the command of the user already loads it, follow it'
     return ', or '.join(words for kind, words in (('skill', how(name, item['file'])), ('plugin', 'start a command, a skill or an agent of this plugin'),
-                                                  ('entry', how(item['skill'], item['file']) if item.get('skill') else f'read all of {item["file"]} in one call, a part does not count'),
+                                                  ('entry', how(item['skill'], item['file']) if item.get('skill') else f'read all of {item["file"]} in one call, a part does not count' + (
+                                                      f', or load the skill of this family that fits the step ({", ".join(item["family"])})' if item.get('family') else '')),
                                                   ('cli', f'run the command `{name}`'), ('mcp', 'call a tool of this MCP server'),
                                                   ('server', 'call a tool of the MCP server with this name')) if kind in kinds)
 
@@ -141,15 +142,15 @@ def told(items, text):
 def prompt(data):
     session, now, text = data.get('session_id'), time.time_ns(), str(data.get('prompt'))
     turn = load(session)
-    automatic = turn and AUTOMATIC.match(text)
+    automatic = turn and AUTOMATIC.match(text) and not rules.untagged(text).strip()
     items, before = items_in(data), turn.get('named') or []
     fresh = [item for item in items if item not in before]
     if turn.get('open') and (automatic or not turn.get('told')):
         if fresh:
             save(session, {**turn, 'named': before + fresh})
         return told(fresh, text)
-    save(session, {**snapshot(data.get('cwd')), 'open': True, 'since': turn['since'] if automatic else now, 'named': before + fresh if automatic else items})
-    return told(fresh if automatic else items, text)
+    save(session, {**snapshot(data.get('cwd')), 'open': True, 'since': turn['since'] if automatic else now, 'named': before if automatic else items})
+    return told(items, text)
 
 
 def reference(word, cwd):
@@ -223,7 +224,7 @@ def loaded(data, skill):
 def used(data, item, since):
     entry = Path(item['file']) if 'entry' in item['kinds'] and item['here'] and not item.get('skill') else None
     whole = rules.plain(rules.file_text(entry)) if entry else ''
-    return any(rules.same(item.get('skill') or item['name'], skill_of(name, given)) or when >= since and rules.operated(item, name, given)
+    return any(any(rules.same(skill, skill_of(name, given)) for skill in (item.get('skill') or item['name'], *item.get('family', ()))) or when >= since and rules.operated(item, name, given)
                or whole and name in ('Read', 'Bash', 'PowerShell') and entry.name in str(given) and whole in rules.plain(text)
                for log in logs(data) for name, given, _, _, text, when, _ in rules.finished_calls(log))
 

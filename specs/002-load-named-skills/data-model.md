@@ -11,9 +11,10 @@ One record in the list `named` of the turn state. [research.md](research.md) R5 
 | `here` | True if the agent that runs has the item |
 | `file` | The path of `SKILL.md` for a skill, the path of the entry file for `entry`, else empty |
 | `skill` | Only for `entry`: the installed skill to which the entry file belongs. The field is not there if there is no such skill |
+| `family` | Only for `entry` without `skill`: the installed skills of the same family, for example the `speckit-*` skills. The field is not there if there is no such skill |
 
 Rules:
-- A new request replaces the list. A second message in an open turn adds to it. An automatic message does not remove a name. If the owner typed text after its tags, the names in that text are added.
+- A new request replaces the list. A second message in an open turn adds to it. An automatic message does not remove a name. A message is automatic only if it has no text outside its tags. A message that contains only pasted text is a request of the owner.
 - A name is one time in the list.
 
 ## Load of a code skill

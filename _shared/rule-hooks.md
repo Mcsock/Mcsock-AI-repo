@@ -47,13 +47,20 @@ A request names an item if the words that the user typed contain one of these:
 - A name in the first column of an ICM table. These are the tables in the `CONTEXT.md` of `skills/`, `design/`, `mcp-servers/` and `tools/`. This applies in each project, also if the item is not installed.
 - A command in the form `/name`.
 
-Some names are also common words, agents or software libraries, for example `research`, `codex` and `motion`. They count only with `/` before them, or with the word skill, tool or plugin next to them. The list is `COMMON` in [rule_hooks.py](../scripts/rule_hooks.py).
+The match is loose:
+- The separator and the case of letters are not important. `spec-kit`, `spec kit` and `speckit` are equal. This applies to each kind of item.
+- For a name in an ICM table, a short form counts. It has two or more words of the name in the same order, for example "figma mcp" for `figma-context-mcp`.
+- For a name in an ICM table, the name without the words skill, skills and mcp also counts, for example "karpathy" for `karpathy-skills`.
+- For a name in an ICM table, one incorrect letter in a word of seven or more letters is permitted, for example "hallmrak". The first letter must be correct.
+- A short form that fits two items does not count.
+
+Some names are also common words, agents or software libraries, for example `research`, `codex` and `motion`. Some short forms are also usual words, for example "ui ux" and "replica". All these count only with `/` before them, or with the word skill, tool or plugin next to them. The list is `COMMON` in [rule_hooks.py](../scripts/rule_hooks.py).
 
 Accepted use of a named item:
 - Skill: one load in the session.
 - Plugin: a command, a skill, an agent or an MCP tool of that plugin in this request.
 - CLI or MCP server: a command of that CLI or a call of that server in this request.
-- Item of an ICM table without an installed skill of that name: a read of the full entry file in one call. It is valid for the session. If the entry file belongs to an installed skill, the agent loads that skill. A call of the MCP server with that name also counts.
+- Item of an ICM table without an installed skill of that name: a read of the full entry file in one call. It is valid for the session. If the entry file belongs to an installed skill, the agent loads that skill. A load of a skill of the same family also counts, for example `speckit-plan` for `spec-kit`. A call of the MCP server with that name also counts.
 
 A structure file is an `.md` file that is not in the current commit. One of these conditions must also be true:
 - Its name is `CONTEXT.md` or `AGENTS.md`.
@@ -175,7 +182,9 @@ Research:
 Named items:
 - A hook shows that an item started. It does not show that the agent obeyed it.
 - A request that only talks about an item, for example "the plugin codex", also counts.
-- The words must be the name. For `google-demo-lab`, the words "demo lab" do not count.
+- One word of a longer name does not count. For `google-demo-lab`, "demo lab" counts, but "demo" does not.
+- A skill that is not in an ICM table has no short forms. For `game-recon`, "recon" does not count.
+- A short form of a new repo can be a usual phrase. If the hook then reminds incorrectly, add that phrase to `COMMON`.
 - The hook ignores a name in a path, a link, a code block or pasted text with tags.
 - The hook does not know a plugin that only the desktop app supplies. For an item in the table of `mcp-servers/`, it still sees a call of the server.
 - If one call does not show all of an entry file, write the `Chưa nạp:` line.
@@ -202,6 +211,7 @@ Changes:
 - The hook does not refuse code that a shell command or script writes. Stop finds that code through Git. In a project without Git, only the check before an edit operates.
 - Stop reads only the repo of the folder where the request started. It does not see changes in another repo.
 - If the user sends a request while Claude works, it is part of the same turn.
+- A message that has only text in tags is automatic, for example the end of a background task. It is not a new request. Text outside the tags makes it a new request.
 - After an interruption, the snapshot stays. Stop still checks the earlier changes, but not those that a reminder already named.
 - If an edit makes a file the same as its last commit, Stop does not see a change.
 - Stop cannot know who made a change. It also counts edits by the user or by another session. If this occurs, tell the user in the reply.

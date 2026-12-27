@@ -199,6 +199,27 @@ class ClaudeTests(unittest.TestCase):
         a.request('dùng skill của dự án')
         self.assertIsNone(a.heard)
 
+    def test_request_after_the_tags_of_the_app(self):
+        note = '<system-reminder>\nLinked sessions now: graphify\n</system-reminder>\n\n'
+        for number, (text, new) in enumerate(((note + 'làm luôn', True), ('<ide_opened_file>a.py</ide_opened_file>làm luôn', True), ('<pasted_content id="a1">\nx\n</pasted_content id="a1">', True), ('<b> làm luôn', True),
+                                                (note, False), ('<task-notification>\n<task-id>x</task-id>\ndone\n</task-notification>\n', False))):
+            with self.subTest(text):
+                a = self.player(self.make(f'tags-{number}'))
+                a.request(note + 'dùng ponytail và karpathy guidelines')
+                self.assertIn('ponytail', a.heard)
+                self.assertNotIn('graphify', a.heard)
+                a.lookup()
+                a.load('ponytail')
+                self.assertIsNone(a.ask_write('b.py', 'x = 1\n'))
+                a.say('Chưa nạp: karpathy-guidelines, đã nạp trước đó')
+                a.stop()
+                a.request(text)
+                self.assertIsNone(a.heard)
+                self.assertEqual(new, a.ask_write('b.py', 'x = 1\n') is not None)
+                a.change('data.txt', 'y\n')
+                a.stop()
+                self.assertEqual(new, 'named' not in self.rows(a)[-1])
+
     def test_start_named_skill_of_the_project(self):
         a = self.fresh()
         a.put(f'{".claude" if self.agent == "claude" else ".agents"}/skills/shop-rules/SKILL.md', 'Body of shop\n')
@@ -952,6 +973,26 @@ class ClaudeTests(unittest.TestCase):
             a.shows(repo / 'skills/shop-pack/skills/shop-rules/SKILL.md')
         self.assertIn(self.how(a, 'shop-rules'), a.ask_write('data.txt', 'y') or '')
         a.load('shop-rules')
+        self.assertIsNone(a.ask_write('data.txt', 'y'))
+
+    def test_named_item_of_a_table_with_a_loose_name(self):
+        a, repo = self.shelved()
+        entry = repo / 'skills/sample-pack/README.md'
+        a.request('làm theo samplepack')
+        self.assertIn(entry.as_posix(), a.heard)
+        self.assertIn(entry.as_posix(), a.ask_write('data.txt', 'y') or '')
+        a.shows(entry)
+        self.assertIsNone(a.ask_write('data.txt', 'y'))
+
+    def test_named_item_of_a_table_with_a_skill_of_its_family(self):
+        a, _ = self.shelved()
+        for name in ('samplepack-plan', 'samplepacks'):
+            a.put(a.skill(name), SKILL.format(name))
+        a.request('chạy sample pack')
+        self.assertIn('samplepack-plan', a.heard)
+        a.load('samplepacks')
+        self.assertIn('samplepack-plan', a.ask_write('data.txt', 'y') or '')
+        a.load('samplepack-plan')
         self.assertIsNone(a.ask_write('data.txt', 'y'))
 
     def test_named_server_of_a_table(self):

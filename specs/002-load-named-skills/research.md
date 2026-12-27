@@ -93,3 +93,17 @@ A user skill of a different agent also counts as a name. The line at the start t
 **MCP servers**: The desktop app of Claude can add a server that no config file shows, for example `context7`. Thus a tool call with the name of the server is sufficient evidence for an item of the table `mcp-servers/`.
 
 **Alternatives considered**: The names of the vendored folders and `skills.json`. The tables are better, because they also give the entry file, and one row is sufficient.
+
+## R11. Loose names
+
+**Decision**: The hook compares the names without separators. For the names of the ICM tables, it also accepts short forms and one incorrect letter.
+
+**Method**: Symmetric delete, from [SymSpell](https://github.com/wolfgarbe/SymSpell) (MIT). The hook compares words after it removes one letter from each. Thus it needs no dependency and no list of errors. The code is our own.
+
+**Rationale**: On 2026-12-27, there were 102 different old requests on this computer. The new search finds one more name, `speckit`, and it is correct. It finds no incorrect name.
+
+**Alternatives considered**: Short forms for all skills. In the old requests, "claude code" was then a short form of `git-guardrails-claude-code` 10 times. `difflib` with a ratio of 0.8 found only incorrect names, for example "option" for `motion`.
+
+**Limits**: The first letter must be correct, and the word must have seven or more letters. A word with a digit must be correct, because "context" is not `context7`.
+
+**Time**: A request with 200,000 characters takes less than one second. A usual request takes approximately 0.05 seconds.

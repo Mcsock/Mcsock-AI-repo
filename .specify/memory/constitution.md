@@ -64,6 +64,7 @@ A load is a call that completes without an error. If the agent reads a `SKILL.md
 - Item of an ICM table: this applies if no installed skill has the name of the item.
   - If the entry file in the table is the `SKILL.md` of an installed skill, the agent loads that skill.
   - If not, the agent reads the full entry file. The read is valid for the full session.
+  - A load of an installed skill of the same family also counts. For `spec-kit`, this is each `speckit-*` skill.
   - If the item is also a plugin, CLI or MCP server on this computer, its use in this request also counts.
 
 #### Name
@@ -76,8 +77,12 @@ A request names an item if the words that the owner typed contain one of these:
 
 These rules apply:
 
-- Upper case and lower case, hyphen and space, and `/` and `／` MUST be equal. `icm` means `icm-architect`.
-- Some names are also common words (`research`, `run`, `docs`), names of agents (`codex`, `gemini`, `claude`) or names of software libraries (`tailwindcss`, `three.js`, `motion`). They count only with `/` before them, or with the word skill, tool or plugin next to them.
+- Upper case and lower case, and `/` and `／` MUST be equal. `icm` means `icm-architect`.
+- The separator is not important. `spec-kit`, `spec kit` and `speckit` MUST be equal.
+- For a name in an ICM table, a short form MUST also count. It has two or more words of the name in the same order, for example `demo lab` for `google-demo-lab`. The name without the words skill, skills and mcp is also a short form, for example `karpathy` for `karpathy-skills`.
+- For a name in an ICM table, one incorrect letter in a word of seven or more letters MUST NOT prevent the match, for example `hallmrak`.
+- A short form that fits two items MUST NOT count.
+- Some names are also common words (`research`, `run`, `docs`), names of agents (`codex`, `gemini`, `claude`) or names of software libraries (`tailwindcss`, `three.js`, `motion`). Some short forms are also usual words (`ui ux`, `replica`). They count only with `/` before them, or with the word skill, tool or plugin next to them.
 - The agent loads each item at the first step that needs it. Thus GATE-NAMED needs only one loaded item, and STOP-NAMED needs all of them.
 - If an item is not in the session, the agent MUST write the line `Chưa nạp:` immediately. It MUST NOT do the work by hand without that line.
 
@@ -149,4 +154,4 @@ This constitution has priority over the hook guides and the hook code. If they d
 - **Version**: MAJOR if you remove a code or change its meaning. MINOR if you add a code or a section. PATCH if you change only the words.
 - **Compliance**: Each change to hook code MUST include the result of the doctor. Do not make a rule weaker to get a pass.
 
-**Version**: 6.0.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-27
+**Version**: 7.0.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-27

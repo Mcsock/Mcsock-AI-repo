@@ -33,6 +33,7 @@ Constitution 6.0.0 adds a source of names: the ICM tables. These are the tables 
 - Q: Which command line tools count as a named item? → A: The CLIs that the owner installed, in `~/.local/bin` and in the global folder of npm.
 - Q: In which projects do the names of the ICM tables count? → A: In all projects. A name that is also a software library or a common word needs a sign. The sign is `/` before it, or the word skill, tool or plugin next to it.
 - Q: Must a check report a vendored repo that has no row in the table of its folder? → A: Yes. `check-icm.ps1` reports it.
+- Q: Must the words be the exact name? → A: No. The match is loose. A name such as `speckit` counts for `spec-kit`.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -165,6 +166,7 @@ The owner adds a repo to a vendored folder and writes one row in the table of th
 - **A name with two types** (`graphify` is a skill and a CLI): one load of the two is sufficient.
 - **The owner says not to use a skill**: the agent writes `Chưa nạp: <name>, the owner said not to use it`.
 - **An automatic message** (end of background work): this is not a new request. It does not add or remove names.
+- **An app puts a note in tags before the text of the owner** (`<system-reminder>`): this is a new request. The hook ignores the text in the tags. Only a message with no text outside its tags is automatic.
 - **A second message of the owner while the turn is open**: its names are added to the names of the request.
 - **A `/` command of the agent program itself** (`/compact`, `/clear`): this is not a named item.
 - **A path that starts with `/`** (`/tmp/x`): this is not a named item.
@@ -186,6 +188,8 @@ The owner adds a repo to a vendored folder and writes one row in the table of th
 - **FR-005**: The command `/name` MUST count also if no item on the computer has that name.
 
 - **FR-027**: Each name in the first column of an ICM table MUST count, in each project, also if the item is not installed. If the owner adds, changes or removes a row, a change to the hook MUST NOT be necessary.
+- **FR-031**: The separator in a name MUST NOT be important for each kind of item. `spec-kit`, `spec kit` and `speckit` are equal.
+- **FR-032**: For a name in an ICM table, a short form and one incorrect letter MUST also count, as the constitution defines them. A short form that fits two items MUST NOT count.
 
 **Start of the turn (`START-NAMED`)**
 
@@ -224,6 +228,7 @@ The owner adds a repo to a vendored folder and writes one row in the table of th
 - **FR-018**: The other codes MUST keep their behavior. One exception: a refusal can contain more missing steps.
 - **FR-019**: The hook guides of the three agents and the global rules MUST describe the new behavior and the known limit. The hook knows that a skill was started. It does not know that the agent did each step of the skill.
 
+- **FR-033**: For an item of an ICM table without an installed skill, a load of an installed skill of the same family MUST count. For `spec-kit`, these are the `speckit-*` skills.
 - **FR-030**: `check-icm.ps1` MUST fail if a vendored repo has no row in the table of its folder. It MUST name each such repo.
 
 ### Key Entities
@@ -249,9 +254,10 @@ The owner adds a repo to a vendored folder and writes one row in the table of th
 ## Assumptions
 
 - The rules apply to all projects on the computer.
-- The name of a skill family (`speckit` alone) does not count, because it does not identify one skill.
+- The name of a skill family counts only if an ICM table has it. For example, `speckit` is `spec-kit`.
 - A named item counts if it is on the computer, also if it is not installed for the agent that runs. If it is not in an ICM table, the agent then writes the `Chưa nạp:` line.
-- The words must be the name in the table. For `google-demo-lab`, the words "demo lab" do not count.
+- One word of a longer name does not count, because it is frequently a usual word. For `google-demo-lab`, the word "demo" does not count.
+- The names of skills, plugins and CLIs that are not in a table have no short forms. They are frequently usual words, for example "claude code" in `git-guardrails-claude-code`.
 - Codex and Antigravity load a skill when they read its instruction file. The documentation and the real transcripts agree with this ([research.md](research.md) R1).
 - A command that the owner types for a skill in Codex (`$name`) or Antigravity (`/name`) is a name, but not a load. No record of it was found. The agent must read the file.
 - The old requests are only for a measurement on this computer. The test scenarios in the repo use new sentences. They do not copy the log.

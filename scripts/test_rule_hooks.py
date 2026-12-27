@@ -77,9 +77,11 @@ class RuleTests(unittest.TestCase):
     def tables(self):
         head = '# shelf\n\n| not | a row |\n\n| Name | Entry | Load when |\n|---|:--|---|\n'
         for name, text in {'skills/CONTEXT.md': head + '| `sample-pack` | [open](sample-pack/README.md) | x |\n| `ponytail` | [open](ponytail/README.md) | x |\n'
-                                                       '| `flow-pack` | [open](flow-pack/skills/graphify/SKILL.md) | x |\n| plain-pack | none | x |\n| `gone-pack` | [open](gone/README.md) | x |\n\n| `late` | x |\n',
+                                                       '| `flow-pack` | [open](flow-pack/skills/graphify/SKILL.md) | x |\n| plain-pack | none | x |\n| `gone-pack` | [open](gone/README.md) | x |\n'
+                                                       '| `google-demo-lab` | [open](sample-pack/README.md) | x |\n| `karpathy-skills` | [open](sample-pack/README.md) | x |\n| `ui-ux-pro-max` | none | x |\n'
+                                                       '| `red-pair-one` | none | x |\n| `red-pair-two` | none | x |\n| `spec-kit` | [open](sample-pack/README.md) | x |\n\n| `late` | x |\n',
                            'design/CONTEXT.md': head + '| `sample-pack` | [open](other.md) | x |\n| `scene.js` | [open](scene.js/llms.txt) | x |\n| `far-pack` | [open](../mcp-servers/map-server/README.md) | x |\n',
-                           'mcp-servers/CONTEXT.md': head + '| `map-server` | [open](map-server/README.md) | x |\n| `rea` | [open](rea/README.md) | x |\n',
+                           'mcp-servers/CONTEXT.md': head + '| `map-server` | [open](map-server/README.md) | x |\n| `rea` | [open](rea/README.md) | x |\n| `figma-context-mcp` | [open](rea/README.md) | x |\n',
                            **dict.fromkeys(('skills/sample-pack/README.md', 'skills/ponytail/README.md', 'skills/flow-pack/skills/graphify/SKILL.md', 'design/other.md', 'design/scene.js/llms.txt',
                                             'mcp-servers/map-server/README.md', 'mcp-servers/rea/README.md'), 'x\n')}.items():
             path = self.home / 'repo' / name
@@ -109,7 +111,7 @@ class RuleTests(unittest.TestCase):
         self.assertEqual([], [text for text in (
             'hỏi codex và claude về research', 'chạy lại git push', 'dùng python', 'review giúp tôi, rồi code review', 'speckit là gì', '/compact', '/tmp/x và /c/Users', 'a/ponytail/b', r'C:\x\ponytail',
             'https://github.com/x/ponytail', '[ponytail](https://x.y)', '```\nponytail\n```', '<pasted_content id="a1">\nponytail <b>\n</pasted_content id="a1">', 'mở ponytail.md và icm-architect.zip',
-            'my-ponytail, ponytails, ponytail-extra', '<task-notification>graphify</task-notification>', 'off-skill và off', 'skills/ponytail', '~/.claude/skills/ponytail', 'v1/ponytail',
+            'my-ponytail, ponytail-extra', '<task-notification>graphify</task-notification>', 'off-skill và off', 'skills/ponytail', '~/.claude/skills/ponytail', 'v1/ponytail',
             '<b>', 'pager và flutter', '') if self.names(text)])
 
     def test_names_of_each_agent(self):
@@ -138,6 +140,30 @@ class RuleTests(unittest.TestCase):
         with patch.object(rules, 'COMMON', {*rules.COMMON, 'scene.js'}):
             for text, wanted in (('viết cảnh bằng scene.js', []), ('dùng skill scene.js', ['scene.js']), ('/scene.js', ['scene.js'])):
                 self.assertEqual(wanted, self.names(text), text)
+
+    def test_loose_names(self):
+        self.computer()
+        self.tables()
+        for text, wanted in (('chạy samplepack rồi agentdesktop', ['sample-pack', 'agent-desktop']), ('dùng pony tail và ICMArchitect', ['ponytail', 'icm-architect']), ('dùng Sample_Pack', ['sample-pack']),
+                             ('dùng scene js', ['scene.js']), ('/samplepack làm đi', ['sample-pack']), ('/demo-lab', ['google-demo-lab']), ('/red-pair', ['red-pair']), ('dùng demo lab', ['google-demo-lab']), ('dùng google lab.', ['google-demo-lab']), ('theo figma mcp', ['figma-context-mcp']), ('theo figma context', ['figma-context-mcp']),
+                             ('theo karpathy nhé', ['karpathy-skills']), ('dùng ponytial, ponytai, ponnytail, ponytall', ['ponytail']), ('dùng ponytails', ['ponytail']), ('dùng skill karpaty', ['karpathy-skills']),
+                             ('dùng tool pair', []), ('dùng red pair', []), ('dùng red-pair-one', ['red-pair-one']), ('dùng ui ux', []), ('dùng skill ui ux', ['ui-ux-pro-max'])):
+            self.assertEqual(wanted, self.names(text), text)
+
+    def test_loose_names_that_do_not_count(self):
+        self.computer()
+        self.tables()
+        self.assertEqual([], [text for text in (
+            'demo', 'lab', 'google', 'context mcp', 'the context of the code', 'lab demo', 'demo. lab', 'demo, lab', 'demo\nlab', 'my-demo-lab', 'demo-lab-two', 'src/demo-lab/a', 'pack', 'mẫu demo và lab', 'architect',
+            'agent desktops', 'rizim', 'sửa ui ux của trang', 'iPhone 15 Pro Max', 'ponyta', 'pony', 'ponytaiils', 'a db') if self.names(text)])
+
+    def test_family_of_a_table_item(self):
+        self.computer()
+        self.tables()
+        with patch.object(Path, 'home', return_value=self.home), self.of('claude'):
+            found = rules.catalog(self.project)
+            self.assertEqual(['speckit-specify'], found['spec-kit']['family'])
+            self.assertNotIn('family', found['sample-pack'])
 
     def test_items_of_the_tables(self):
         self.computer()
@@ -179,14 +205,15 @@ class RuleTests(unittest.TestCase):
 
     def test_names_in_a_long_request(self):
         self.computer()
-        for text in ('<b>' * 60_000, '<b></b>' * 30_000, 'a/' * 90_000, '`' * 180_000, 'ponytai ' * 25_000):
+        self.tables()
+        for text in ('<b>' * 60_000, '<b></b>' * 30_000, 'a/' * 90_000, '`' * 180_000, 'ponytai ' * 25_000, 'a' * 180_000, 'pony-' * 36_000, 'demo lab ' * 20_000):
             begun = time.perf_counter()
             self.names(text)
             self.assertLess(time.perf_counter() - begun, 2, text[:9])
 
     def test_line_for_an_item_that_is_not_loaded(self):
         for text, name, counts in (('Chưa nạp: ponytail, chưa cài', 'ponytail', True), ('**Chưa nạp:** `ponytail` - chưa cài', 'ponytail', True), ('- Chưa nạp: /codex:review, chỉ bạn gọi được', 'codex:review', True),
-                                   ('chưa nạp: Agent Desktop: không có màn hình', 'agent-desktop', True), (unicodedata.normalize('NFD', 'Chưa nạp: ponytail, chưa cài'), 'ponytail', True),
+                                   ('chưa nạp: Agent Desktop: không có màn hình', 'agent-desktop', True), ('Chưa nạp: speckit, chỉ là ví dụ', 'spec-kit', True), (unicodedata.normalize('NFD', 'Chưa nạp: ponytail, chưa cài'), 'ponytail', True),
                                    ('Chưa nạp: ponytail', 'ponytail', False), ('Chưa nạp: ponytail,\nxong', 'ponytail', False), ('Chưa nạp ponytail, chưa cài', 'ponytail', False), ('Chưa nạp: ponytail-audit, x', 'ponytail', False),
                                    ('Chưa nạp: graphify, chưa cài', 'ponytail', False), ('Đã nạp: ponytail, xong', 'ponytail', False)):
             self.assertEqual(counts, rules.declared(text, name), text)
