@@ -67,4 +67,4 @@
 - Request: one folder for Antigravity, Claude Code and Codex working together. `_shared/codex-collab.md` moved to `anti-claudex/codex.md`; `gemini.md` and the `gemini-plugin-cc` plugin (a port of OpenAI's Codex plugin 1.0.6 that runs the official `agy`) are new.
 - Verified live with agy 1.6.4: setup, review, write task, resume, background, status and cancel. Read-only runs deny edits and commands; the sandbox blocked a shell write outside the workspace.
 - Not verified live: `/gemini:rescue` through its subagent, adversarial review and the review gate (tested with a fake `agy`, except the subagent step); macOS and Linux.
-- Open: Codex and Gemini do not call each other or Claude.
+- Decided by the owner: one direction only. Claude has the longest quota, so it leads; Codex and Gemini cross-audit or take subagent-style work and never call Claude or each other.

@@ -1,7 +1,7 @@
 ---
 title: anti-claudex
 type: contract
-description: Cách Antigravity, Claude Code và Codex giao việc cho nhau.
+description: Claude Code giao việc và nhờ Codex, Gemini (Antigravity) audit chéo.
 ---
 
 # anti-claudex: Antigravity + Claude Code + Codex
@@ -9,14 +9,22 @@ description: Cách Antigravity, Claude Code và Codex giao việc cho nhau.
 ## Inputs
 - Reference: [codex.md](codex.md) để giao việc cho Codex, [gemini.md](gemini.md) để giao việc cho Gemini. Chỉ mở file cần dùng.
 
-Claude Code là agent chính. Codex và Gemini (qua Antigravity CLI `agy`) nhận việc trong cùng thư mục rồi trả kết quả về cho Claude.
+Claude Code là agent chính. Codex và Gemini (qua Antigravity CLI `agy`) nhận việc trong cùng thư mục rồi trả kết quả về cho Claude. Chỉ cần một chiều: Claude có hạn mức dài nhất nên giữ ngữ cảnh và điều phối, còn Codex và Gemini audit chéo hoặc nhận việc như subagent.
 
-| Chiều | Cách gọi | Trạng thái |
-|---|---|---|
-| Claude → Codex | `/codex:...`, plugin của OpenAI | Dùng được |
-| Claude → Gemini | `/gemini:...`, plugin trong [gemini-plugin-cc](gemini-plugin-cc/README.md) | Dùng được |
-| Codex ↔ Gemini | Chưa nối trực tiếp, đi qua Claude | Chưa làm |
-| Codex, Gemini → Claude | Chỉ trả kết quả, không tự giao việc cho Claude | Chưa làm |
+| Chiều | Cách gọi |
+|---|---|
+| Claude → Codex | `/codex:...`, plugin của OpenAI |
+| Claude → Gemini | `/gemini:...`, plugin trong [gemini-plugin-cc](gemini-plugin-cc/README.md) |
+| Codex, Gemini → Claude, Codex ↔ Gemini | Không nối, có chủ đích. Cần hỏi thêm về việc đã giao thì Claude dùng `rescue --resume` |
+
+## Khi nào gọi
+
+| Lúc nào | Gọi gì |
+|---|---|
+| Thay đổi nhỏ | Claude tự kiểm tra |
+| Trước khi commit thay đổi đáng kể | `/codex:review` hoặc `/gemini:review` |
+| Phần rủi ro: đăng nhập, dữ liệu, tiền, thiết kế lớn | `adversarial-review` của cả hai; xem trước lỗi cả hai cùng báo |
+| Claude bị kẹt hoặc có việc tách riêng được | `/codex:rescue` hoặc `/gemini:rescue` |
 
 ## Quy tắc chung
 
