@@ -15,6 +15,7 @@ HOME = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex').resolve()
 REPO = HERE.parent
 if (HERE / 'repo.txt').is_file() and HERE.parent.name == 'mcsock-hooks':
     REPO = Path((HERE / 'repo.txt').read_text(encoding='utf-8'))
+rules.AGENT = 'codex'
 rules.REPO = REPO
 rules.SKILLS = HOME / 'skills'
 rules.STATE = HOME / 'mcsock-hooks/state'
@@ -25,7 +26,7 @@ RESEARCH_TOOL = re.compile(r'^mcp__.*(?:web_run|web_?search\w*|(?:query|search)[
                            r'|search_(?:code|repositories|issues|pull_requests))$')
 BROWSE_TOOL = re.compile(r'^mcp__.*(?:new_page|navigate(?:_page)?|tab_new)$')
 WATCH = '^apply_patch$'
-MATCHERS = {'PreToolUse': WATCH, 'PostToolUse': '|'.join(('^(?:Bash|apply_patch|read_file)$', RESEARCH_TOOL.pattern, BROWSE_TOOL.pattern))}
+MATCHERS = {'PreToolUse': WATCH, 'PostToolUse': '^(?:Bash|apply_patch|read_file)$|^mcp__'}
 WEB_FETCH = re.compile(r'(?i)(?:^|[;&|(\n])[ \t]*(?:\$\w+\s*=\s*)?(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b[^\n;|]*https?://(?!localhost|127\.)')
 SEARCH_FAILED = re.compile(r"(?im)^curl: \(\d+\)|^error connecting to|^gh: |^HTTP(?:/[\d.]+)? [45]\d\d\b|: command not found\s*$"
                            r"|^(?:\x1b\[[\d;]*m)*(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm) ?: "
@@ -33,6 +34,7 @@ SEARCH_FAILED = re.compile(r"(?im)^curl: \(\d+\)|^error connecting to|^gh: |^HTT
 WEB_RECORD = re.compile(r'(?i)web.?search')
 HEADER = re.compile(r'^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$', re.M)
 STATUS = re.compile(r'(?im)^(?:Process exited with code |Exit code:\s*)(-?\d+)\b')
+SHELL_WORD = re.compile(r'''"[^"\n]*"|'[^'\n]*'|[^\s"']+''')
 UPSTREAM = 'Vendored upstream files are read-only. Use the upstream sync workflow.'
 
 
@@ -137,16 +139,54 @@ def researched(data, since, read=transcript):
         return 'unknown'
 
 
-def loaded(data, skill, read=transcript):
-    if any(row['skill'] == skill for row in kept(data['session_id'], 'load')):
-        return 'load'
+def blind(data, read=transcript):
     if not read(data)[0]:
         rules.FACTS['blind'] = 'no readable transcript'
         return 'unknown'
 
 
-def plain(text):
-    return re.sub(r'[^a-zA-Z0-9]+', '', text)
+def opened(data, name):
+    return any(rules.same(name, row['skill']) for row in kept(data['session_id'], 'load'))
+
+
+def loaded(data, skill):
+    return 'load' if opened(data, skill) else lean.blind(data)
+
+
+def used(data, item, since):
+    return any(opened(data, name) for name in (item['name'], item.get('skill'), item['file']) if name) or any(row['name'] == item['name'] and row['t'] >= since for row in kept(data['session_id'], 'named'))
+
+
+def code_loads(data):
+    rows = [row for kind in ('load', 'compact') for row in kept(data['session_id'], kind) if row.get('child', '') == (data.get('agent_id') or '')]
+    return sorted((row['t'], row.get('skill', '')) for row in rows)
+
+
+def periods(data):
+    times = {}
+    for row in kept(data['session_id'], 'child'):
+        times.setdefault(row['child'], []).append(row['t'])
+    return [(min(found), max(found) + 10**9) for found in times.values()]
+
+
+def skill_paths(given):
+    words = [str(given['file_path'])] if 'file_path' in given else [word.strip('"\'') for word in SHELL_WORD.findall(str(given.get('command') or ''))]
+    return [word.replace('\\', '/') for word in words if word.endswith(('/SKILL.md', '\\SKILL.md'))]
+
+
+def shown_skills(data, given, shown):
+    files = {skill: rules.SKILLS / skill / 'SKILL.md' for skill in (*rules.CODE_SKILLS, *rules.DOCUMENT_SKILLS)}
+    files.update({item['name']: Path(item['file']) for item in lean.load(data['session_id']).get('named') or [] if item['file']})
+    files.update({path.as_posix(): path for path in rules.tables().values() if path and path.name in str(given)})
+    for word in skill_paths(given):
+        path = rules.resolve(word, data['cwd'])
+        files.setdefault(path.parent.name, path)
+    return [name for name, path in files.items() if (text := rules.plain(rules.file_text(path))) and text in shown]
+
+
+def operated(item, tool, given):
+    folder = f'/{item["name"]}/'.lower()
+    return rules.operated(item, tool, given) or 'plugin' in item['kinds'] and any(folder in path.lower().partition('/plugins')[2] for path in skill_paths(given))
 
 
 def test_time(data, since):
@@ -175,10 +215,12 @@ def after(data):
     if found:
         sources = ' '.join(dict.fromkeys(lean.SOURCE.findall(words)))[:4000]
         keep(data['session_id'], 'research', text=rules.hide(f'{json.dumps(given, ensure_ascii=False)} {sources}'))
-    shown = plain(output) if ok and tool in ('Bash', 'Read') else ''
-    for skill in rules.DOCUMENT_SKILLS if shown else ():
-        if (text := plain(rules.file_text(rules.SKILLS / skill / 'SKILL.md'))) and text in shown:
-            keep(data['session_id'], 'load', skill=skill)
+    shown = rules.plain(output) if ok and tool in ('Bash', 'Read') else ''
+    for skill in shown_skills(data, given, shown) if shown else ():
+        keep(data['session_id'], 'load', skill=skill, child=data.get('agent_id') or '')
+    for item in (lean.load(data['session_id']).get('named') or []) if ok else ():
+        if operated(item, tool, given):
+            keep(data['session_id'], 'named', name=item['name'])
     rules.FACTS.update(ok=ok, tested=tested, **({'research': 'recorded'} if found else {}))
 
 
@@ -216,8 +258,16 @@ def stop(data):
     return {'decision': 'block', 'reason': text} if text else said
 
 
+def seen(data):
+    if data.get('agent_id'):
+        keep(data['session_id'], 'child', child=data['agent_id'])
+
+
 def handle(data):
     event = data['hook_event_name']
+    seen(data)
+    if event == 'SessionStart' and data.get('source') == 'compact':
+        keep(data['session_id'], 'compact')
     if event == 'UserPromptSubmit' and data.get('agent_id'):
         return None
     return {'SessionStart': lean.start, 'SubagentStart': lean.agent, 'UserPromptSubmit': lean.prompt,
@@ -227,9 +277,10 @@ def handle(data):
 def adopt(read=transcript):
     lean.logs = lambda data: [data]
     lean.researched = lambda data, since: researched(data, since, read)
-    lean.loaded = lambda data, skill: loaded(data, skill, read)
-    lean.test_time = test_time
-    lean.HOW = f'Read all of {rules.SKILLS.as_posix()}/{{skill}}/SKILL.md with one command (a shortened output does not count)'
+    lean.blind = lambda data: blind(data, read)
+    lean.replies = lambda data, since: [text for when, text in read(data)[2] if when >= since]
+    lean.loaded, lean.used, lean.code_loads, lean.periods, lean.test_time = loaded, used, code_loads, periods, test_time
+    lean.HOW = 'Read all of {file} with one command (a shortened output does not count)'
 
 
 def configure(install):

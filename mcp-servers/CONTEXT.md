@@ -11,6 +11,8 @@ description: 4 vendored MCP servers.
 
 Enable only the server that the task needs.
 
+The hooks read the names and the entries from this table. Each vendored repo of this folder must have a row.
+
 | Server | Entry | Enable when |
 |---|---|---|
 | `context7` | [open](context7/skills/context7-mcp/SKILL.md) | Unfamiliar library API |

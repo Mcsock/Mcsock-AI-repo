@@ -1,5 +1,6 @@
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import copy
 from datetime import datetime, timezone
 import inspect
@@ -32,7 +33,7 @@ WORKERS = 14
 ICM, STE = 'icm-architect', 'asd-ste100'
 ALL = ('claude', 'codex', 'agy')
 HOOKS = ('rule_hooks.py', 'claude_hooks.py', 'codex_hooks.py', 'agy_hooks.py')
-NO_HOOK = ('START-NAMED', 'GATE-SKILL', 'GATE-NAMED', 'STOP-NAMED')
+NO_HOOK = ()
 COVERAGE = 'test_every_code_has_a_test'
 LINK = 'https://example.com/docs/cart'
 CLOSING = f'Xong.\n\n**Nguồn:** {LINK}\n**Edge case:** giỏ rỗng, có test.'
@@ -48,7 +49,12 @@ FILES = {
     'specs/001-demo/spec.md': '# Demo\n\nThe page shows a list.\n',
     'a.py': 'x = 1\n',
 }
+GUIDE = '# Guide\n\n' + ''.join(f'Step {number} of the guide.\n' for number in range(1, 41))
+TABLE = '| Name | Entry | Load when |\n|---|---|---|\n'
 REPO_FILES = {
+    'skills/CONTEXT.md': f'{TABLE}| `vendor` | [open](vendor/README.md) | x |\n| `sample-pack` | [open](sample-pack/README.md) | x |\n| `lazy-pack` | [open](lazy-pack/skills/ponytail/SKILL.md) | x |\n',
+    'design/CONTEXT.md': f'{TABLE}| `motion` | [open](motion/AGENTS.md) | x |\n', 'mcp-servers/CONTEXT.md': f'{TABLE}| `map-server` | [open](map-server/README.md) | x |\n',
+    'skills/sample-pack/README.md': GUIDE, 'skills/lazy-pack/skills/ponytail/SKILL.md': GUIDE, 'design/motion/AGENTS.md': GUIDE, 'mcp-servers/map-server/README.md': GUIDE,
     'skills/vendor/README.md': ENTRY, 'skills/vendor/tool.py': 'x = 1\n', '.claude/notes.md': ENTRY,
     '.specify/templates/page.md': ENTRY, 'anti-claudex/gemini-plugin-cc/page.md': ENTRY,
     'scripts/check-icm.ps1': "Write-Output 'pass'\nexit 0\n",
@@ -59,19 +65,19 @@ SENT = {agent: defaultdict(set) for agent in ALL}
 def shapes(event, text):
     if event == 'PreToolUse':
         return {'hookSpecificOutput': {'hookEventName': event, 'permissionDecision': 'deny', 'permissionDecisionReason': text}}
-    if event in ('SessionStart', 'SubagentStart'):
+    if event in ('SessionStart', 'SubagentStart', 'UserPromptSubmit'):
         return {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}
     return {'decision': 'block', 'reason': text} if event == 'Stop' else None
 
 
 def agy_shapes(event, text):
-    if event == 'SessionStart':
+    if event in ('SessionStart', 'PreInvocation'):
         return {'injectSteps': [{'systemMessage': {'systemMessage': text}}]}
     return {'PreToolUse': {'decision': 'deny', 'reason': text}, 'Stop': {'decision': 'continue', 'reason': text}}.get(event)
 
 
 def claude_shapes(event, text):
-    if event in ('SessionStart', 'SubagentStart', 'Stop'):
+    if event in ('SessionStart', 'SubagentStart', 'UserPromptSubmit', 'Stop'):
         return {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}
     return shapes(event, text) if event == 'PreToolUse' else None
 
@@ -94,6 +100,22 @@ def execute(item, payload, env, cwd):
                           shell=isinstance(command, str))
 
 
+def equip(box):
+    home, plugin = box.home, {'claude': 'cache/pager', 'codex': '.codex/plugins/cache/market/pager/1.0', 'agy': '.gemini/config/plugins/pager'}[box.agent]
+    files = {'.local/bin/pagerctl.exe': 'x\n', f'{plugin}/skills/page-out/SKILL.md': 'Send the page to the person on duty.\n'}
+    if box.agent == 'claude':
+        files['.claude/plugins/installed_plugins.json'] = json.dumps({'version': 2, 'plugins': {'pager@market': [{'scope': 'user', 'installPath': str(home / plugin)}]}})
+        files['.claude.json'] = json.dumps({'mcpServers': {'atlas': {'command': 'x'}}})
+    elif box.agent == 'codex':
+        files['.codex/config.toml'] = '[mcp_servers.atlas]\ncommand = "x"\n\n[plugins."pager@market"]\nenabled = true\n'
+    else:
+        files['.gemini/config/mcp_config.json'] = json.dumps({'mcpServers': {'atlas': {'command': 'x'}}})
+    for name, text in files.items():
+        (home / name).parent.mkdir(parents=True, exist_ok=True)
+        (home / name).write_text(text, encoding='utf-8')
+    box.page = home / plugin / 'skills/page-out/SKILL.md'
+
+
 class Box:
     def __init__(self, agent, folder, source=HERE):
         self.agent, self.source, self.home, self.temp = agent, source, folder / 'home', folder / 'temp'
@@ -104,6 +126,7 @@ class Box:
             skill = self.config.parent / 'skills' / name / 'SKILL.md'
             skill.parent.mkdir(parents=True)
             skill.write_text('x\n', encoding='utf-8')
+        equip(self)
         drop = {'CODEX_HOME', 'SPECIFY_FEATURE_DIRECTORY', 'USERPROFILE', 'HOME', 'TEMP', 'TMP', 'TMPDIR'}
         self.env = {key: value for key, value in os.environ.items() if key.upper() not in drop and not key.upper().startswith('GIT_')}
         self.env.update(dict.fromkeys(('USERPROFILE', 'HOME'), str(self.home)), **dict.fromkeys(('TEMP', 'TMP', 'TMPDIR'), str(self.temp)))
@@ -122,7 +145,7 @@ class Agent:
     shape = staticmethod(shapes)
     notice = staticmethod(lambda text: {'systemMessage': text})
 
-    folder = ''
+    folder = child = text = ''
     where = property(lambda self: self.project / self.folder)
 
     def __init__(self, box, case, files=None, project=None):
@@ -143,6 +166,19 @@ class Agent:
 
     def begin(self):
         pass
+
+    @contextmanager
+    def inside(self):
+        self.child = 'a1'
+        yield
+        self.child = ''
+
+    def prepares(self):
+        for skill in SKILLS:
+            self.opens(skill)
+
+    def runs(self, command, ok=True):
+        self.finish(*self.shelling(command), 'x' if ok or self.box.agent != 'codex' else 'Process exited with code 1\nx', ok)
 
     def new_call(self):
         self.call_id = f'call_{uuid.uuid4().hex}'
@@ -269,7 +305,9 @@ class Claude(Agent):
 
     def row(self, **row):
         stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
-        with self.log.open('a', encoding='utf-8') as file:
+        log = self.log.with_suffix('') / f'subagents/agent-{self.child}.jsonl' if self.child else self.log
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open('a', encoding='utf-8') as file:
             file.write(json.dumps({'timestamp': stamp, 'cwd': str(self.where), **row}) + '\n')
 
     def request(self, text='do the task'):
@@ -282,7 +320,7 @@ class Claude(Agent):
 
     def data(self, event, **more):
         return {'hook_event_name': event, 'session_id': self.sid, 'transcript_path': str(self.log), 'cwd': str(self.where),
-                'prompt_id': f'p{self.turn}', **more}
+                'prompt_id': f'p{self.turn}', **({'agent_id': self.child} if self.child else {}), **more}
 
     def writing(self, name, text):
         return 'Write', {'file_path': str(self.project / name), 'content': text}
@@ -295,8 +333,19 @@ class Claude(Agent):
         self.finish('Skill', {'skill': skill}, f'Launching skill: {skill}' if ok else f'<tool_use_error>Unknown skill: {skill}</tool_use_error>', ok)
 
     def types(self, skill):
-        self.fire('UserPromptSubmit', None, self.data('UserPromptSubmit', prompt=f'/{skill}'))
+        self.turn, self.over = self.turn + 1, False
+        self.heard = self.fire('UserPromptSubmit', None, self.data('UserPromptSubmit', prompt=f'/{skill}'))
         self.row(type='user', origin={'kind': 'human'}, message={'content': f'<command-message>{skill}</command-message>\n<command-name>/{skill}</command-name>'})
+
+    def opens_page(self):
+        self.finish('Skill', {'skill': 'pager:page-out'}, 'Launching skill: pager:page-out', True)
+
+    def shows(self, path, count=None, ok=True):
+        lines = path.read_text(encoding='utf-8').splitlines()[:count]
+        self.finish('Read', {'file_path': str(path), **({'limit': count} if count else {})}, '\n'.join(f'{number}\t{line}' for number, line in enumerate(lines, 1)), ok)
+
+    def calls_server(self, ok=True, name='atlas'):
+        self.finish(f'mcp__{name}__find', {'q': 'x'}, 'x', ok)
 
     def joins(self, kind):
         return self.fire('SubagentStart', kind, self.data('SubagentStart', agent_id='a1', agent_type=kind))
@@ -356,7 +405,7 @@ class Codex(Agent):
 
     def data(self, event, **more):
         return {'hook_event_name': event, 'session_id': self.sid, 'transcript_path': str(self.log), 'cwd': str(self.where),
-                'turn_id': f't{self.turn}', **more}
+                'turn_id': f't{self.turn}', **({'agent_id': self.child} if self.child else {}), **more}
 
     def writing(self, name, text):
         path = self.project / name
@@ -376,8 +425,20 @@ class Codex(Agent):
         self.finish('Bash', {'command': f"Get-Content -LiteralPath '{self.skill(skill)}'"}, text if ok else f'Exit code: 1\n{text}', ok)
 
     def opens_part(self, skill):
-        text = self.skill(skill).read_text(encoding='utf-8')
-        self.finish('Bash', {'command': f"Get-Content -LiteralPath '{self.skill(skill)}' -TotalCount 20"}, '\n'.join(text.splitlines()[:20]), True)
+        self.shows(self.skill(skill), 20)
+
+    def shows(self, path, count=None, ok=True):
+        text = '\n'.join(path.read_text(encoding='utf-8').splitlines()[:count])
+        self.finish('Bash', {'command': f"Get-Content -LiteralPath '{path}'" + (f' -TotalCount {count}' if count else '')}, text if ok else f'Exit code: 1\n{text}', ok)
+
+    def prepares(self):
+        self.finish('Bash', {'command': 'Get-Content the two skills'}, '\n'.join(self.skill(skill).read_text(encoding='utf-8') for skill in SKILLS), True)
+
+    def opens_page(self):
+        self.finish('Bash', {'command': f"Get-Content -LiteralPath '{self.box.page}'"}, self.box.page.read_text(encoding='utf-8'), True)
+
+    def calls_server(self, ok=True, name='atlas'):
+        self.finish(f'mcp__{name}__find', {'q': 'x'}, {'isError': not ok, 'content': 'x'}, ok)
 
     def joins(self, kind):
         return self.fire('SubagentStart', kind, self.data('SubagentStart', agent_id='a1', agent_type=kind))
@@ -411,7 +472,6 @@ class Codex(Agent):
 class Agy(Agent):
     shape = staticmethod(agy_shapes)
     notice = staticmethod(lambda text: {'decision': 'allow', 'reason': text})
-    child = ''
 
     def data(self, event, **more):
         return {'hookEventName': event, 'conversationId': self.child or self.sid, 'rootConversationId': self.sid, 'cwd': str(self.where),
@@ -444,8 +504,18 @@ class Agy(Agent):
         self.finish('read_file', {'Path': str(self.skill(skill))}, f'Showing lines 1-{count} of {count}\n{text}', ok)
 
     def opens_part(self, skill):
-        lines = self.skill(skill).read_text(encoding='utf-8').splitlines()
-        self.finish('read_file', {'Path': str(self.skill(skill))}, f'Showing lines 1-20 of {len(lines)}\n' + '\n'.join(lines[:20]), True)
+        self.shows(self.skill(skill), 20)
+
+    def shows(self, path, count=None, ok=True):
+        lines = path.read_text(encoding='utf-8').splitlines()
+        self.finish('read_file', {'Path': str(path)}, f'Showing lines 1-{count or len(lines)} of {len(lines)}\n' + '\n'.join(lines[:count]), ok)
+
+    def opens_page(self):
+        text = self.box.page.read_text(encoding='utf-8')
+        self.finish('read_file', {'Path': str(self.box.page)}, f'Showing lines 1-1 of 1\n{text}', True)
+
+    def calls_server(self, ok=True, name='atlas'):
+        self.finish('call_mcp_tool', {'ServerName': name, 'ToolName': 'find', 'Arguments': {}}, 'x', ok)
 
     def shelling(self, command):
         return 'run_command', {'CommandLine': command}
@@ -489,6 +559,7 @@ def safe_input(a):
             assert done.returncode == 0, f'{event} with input {payload} exits with {done.returncode}'
             assert isinstance(json.loads(done.stdout.strip() or b'{}'), dict), f'{event} with input {payload} prints {done.stdout[:200]}'
             assert not re.search(rb'"(?:deny|block|continue)"', done.stdout), f'{event} with input {payload} refuses: {done.stdout[:200]}'
+            assert payload.startswith(b'{') or b'hook failed' in done.stdout + done.stderr, f'{event} with input {payload} shows no error'
     rows = [json.loads(line) for file in (a.box.home / '.local/state/mcsock-agent/log').glob('*-None.jsonl') for line in file.read_text(encoding='utf-8').splitlines()]
     failed = [row for row in rows if row.get('decision') == 'error']
     assert len(failed) >= 2 * len(items), f'{len(failed)} of {2 * len(items)} runs with broken input are in the log'
@@ -1327,13 +1398,15 @@ def start_notes_items(a):
 
 @case('The hook MUST refuse an edit of a code file if the agent did no research for this request', 'The code of the project itself is not research', 'A failed search MUST NOT count')
 def gate_research_none(a):
+    a.prepares()
     for before in (lambda: None, lambda: a.read(a.project / 'a.py'), lambda: a.fetch(LINK, False)):
         before()
-        refused(a.edits('a.py', 'x = 1', 'x = 2'))
+        refused(a.edits('a.py', 'x = 1', 'x = 2'), 'Nguồn cũ')
 
 
 @case('The hook MUST refuse an edit of a code file if the agent did no research for this request', 'A line `Nguồn cũ:` that names a source from earlier in the session MUST count as research')
 def gate_research_found(a):
+    a.prepares()
     a.fetch(LINK)
     passes(a.edits('a.py', 'x = 1', 'x = 2'))
     a.next()
@@ -1369,6 +1442,7 @@ def guard_upstream_shell(a):
 
 @case('If code changed and no test passed after the last change, the hook MUST remind')
 def stop_test_result(a):
+    a.prepares()
     a.fetch(LINK)
     for number, (test, wanted) in enumerate(((lambda: None, True), (a.tested, False), (lambda: a.tested(FAILED, False), True))):
         a.shell('a.py', f'x = {number + 2}\n')
@@ -1384,6 +1458,7 @@ def stop_test_result(a):
 
 @case('If the changed code of this turn has a new comment or docstring, the hook MUST remind', 'It does not remind about an old comment')
 def stop_comment_new(a):
+    a.prepares()
     a.end()
     a.put('b.py', 'y = 1  # old\n')
     a.git()
@@ -1397,6 +1472,7 @@ def stop_comment_new(a):
 
 @case('If code changed without research, the hook MUST remind', 'It MUST also remind if the last reply has no `Nguồn:` or no `Edge case:`')
 def stop_source_missing(a):
+    a.prepares()
     for number, (look, said, wanted) in enumerate(((False, CLOSING, True), (True, 'Xong.', True), (True, f'Nguồn: {LINK}', True), (True, 'Edge case: none', True), (True, CLOSING, False))):
         a.next()
         if look:
@@ -1462,29 +1538,193 @@ def safe_log_content(a):
         assert word not in text, f'expected a log without private text, got {word[:12]!r} in it'
 
 
-@case('the hook MUST immediately give the correct name and the way to load it')
+@case('the hook MUST immediately give the correct name and the way to load it', 'It MUST NOT give the content of the skill')
 def start_named_skill(a):
-    a.request(f'dùng skill {ICM} cho việc này')
-    refused(a.heard, ICM)
+    a.request('dùng skill ponytail cho việc này')
+    refused(a.heard, 'ponytail', '`Skill` tool' if a.box.agent == 'claude' else 'SKILL.md')
+    leaves_out(a.heard, 'Body of')
+
+
+@case('The name of a skill, plugin, CLI or MCP server on this computer', 'A command in the form `/name`, also if it is not installed', 'The agent loads each item at the first step that needs it',
+      'If an item is not in the session, the agent MUST write the line `Chưa nạp:` immediately', 'It MUST NOT do the work by hand without that line')
+def start_named_items(a):
+    a.request('dùng ponytail và plugin pager, hỏi atlas, chạy pagerctl, /no-such-skill')
+    refused(a.heard, 'ponytail', 'pager:', 'atlas', 'pagerctl', 'at the first step that needs it', 'not its steps by hand', '`Chưa nạp: no-such-skill, <reason>` now')
+
+
+@case('Upper case and lower case, hyphen and space, and `/` and `／` MUST be equal', '`icm` means `icm-architect`')
+def start_named_spelling(a):
+    for text, name in (('theo KARPATHY Guidelines', 'karpathy-guidelines'), ('／ponytail', 'ponytail'), ('theo cấu trúc icm', ICM)):
+        a.request(text)
+        refused(a.heard, name)
+
+
+@case('A name in the first column of an ICM table', 'This applies in each project, also if the item is not installed', home='repo')
+def start_named_table(a):
+    entry = a.project / 'skills/sample-pack/README.md'
+    a.request('làm theo sample-pack')
+    refused(a.heard, 'sample-pack', entry.as_posix())
+    a.enters(a.project.parent / 'other', 'init', '-q')
+    a.request('làm theo sample-pack')
+    refused(a.heard, 'sample-pack', entry.as_posix())
+
+
+@case('Some names are also common words (`research`, `run`, `docs`), names of agents (`codex`, `gemini`, `claude`) or names of software libraries (`tailwindcss`, `three.js`, `motion`)',
+      'They count only with `/` before them, or with the word skill, tool or plugin next to them', home='repo')
+def start_named_common_words(a):
+    skill = a.project / {'claude': '.claude', 'codex': '.agents', 'agy': '.agents'}[a.box.agent] / 'skills/research/SKILL.md'
+    a.put(skill, 'Body of research\n')
+    a.request('hỏi codex và claude về research, thêm motion vào trang')
+    silent(a.heard)
+    for text, name in (('dùng skill research', 'research'), ('dùng skill motion', 'motion'), ('/motion', 'motion')):
+        a.next()
+        a.request(text)
+        refused(a.heard, name)
 
 
 @case('The hook MUST refuse an edit of a code file if the main session did not load `karpathy-guidelines` and `ponytail`')
 def gate_skill_missing(a):
     a.fetch(LINK)
     refused(a.edits('a.py', 'x = 1', 'x = 2'), *SKILLS)
+    a.prepares()
+    passes(a.edits('a.py', 'x = 1', 'x = 2'))
 
 
-@case('If the agent loaded none of them, the hook MUST refuse a file edit in the project')
+@case('After compaction, the session MUST load the two skills again', agents=('claude', 'codex'))
+def gate_skill_compaction(a):
+    a.fetch(LINK)
+    a.prepares()
+    passes(a.edits('a.py', 'x = 1', 'x = 2'))
+    a.start('compact')
+    refused(a.edits('a.py', 'x = 2', 'x = 3'), *SKILLS)
+    a.prepares()
+    passes(a.edits('a.py', 'x = 2', 'x = 3'))
+
+
+@case('If code changed in another way before the load, the hook MUST name it at the end of the turn')
+def gate_skill_other_change(a):
+    a.fetch(LINK)
+    a.shell('a.py', 'x = 2\n')
+    a.prepares()
+    a.tested()
+    reminded(a.end(), 'a.py', *SKILLS)
+
+
+@case('A session without code edits MUST NOT need these skills')
+def gate_skill_no_code(a):
+    passes(a.adds('data.txt', 'x\n'))
+    silent(a.end())
+
+
+@case('The hook MUST refuse an edit of a code file if the main session did not load `karpathy-guidelines` and `ponytail`', 'GATE-SKILL applies to a subagent as to the main session')
+def gate_skill_subagent(a):
+    a.fetch(LINK)
+    with a.inside():
+        said = a.edits('a.py', 'x = 1', 'x = 2')
+    refused(said, *SKILLS) if a.box.agent == 'agy' else passes(said)
+
+
+@case('This code applies to a request that names one or more items', 'If the agent loaded none of them, the hook MUST refuse a file edit in the project')
 def gate_named_missing(a):
+    passes(a.adds('first.txt', 'x\n'))
+    a.next()
     a.request('dùng skill ponytail cho việc này')
-    refused(a.adds('data.txt'), 'ponytail')
+    refused(a.adds('data.txt', 'x\n'), 'ponytail')
+    a.opens('ponytail')
+    passes(a.adds('data.txt', 'x\n'))
 
 
-@case('If a named item is not loaded and the last reply has no `Chưa nạp:` line for it, the hook MUST remind')
+@case('A line `Chưa nạp: <name>, <reason>` for each missing name MUST be sufficient for this code', 'That line MUST NOT open GATE-SKILL, GATE-ICM or GATE-STE')
+def gate_named_line(a):
+    a.request('dùng skill ponytail cho việc này')
+    refused(a.adds('data.txt', 'x\n'), 'ponytail')
+    a.say('Chưa nạp: ponytail, chủ máy bảo không dùng')
+    passes(a.adds('data.txt', 'x\n'))
+    a.fetch(LINK)
+    refused(a.edits('a.py', 'x = 1', 'x = 2'), 'ponytail')
+
+
+@case('Plugin: the agent starts a command, a skill or an agent of that plugin in this request')
+def gate_named_plugin(a):
+    a.request('dùng plugin pager cho việc này')
+    refused(a.adds('data.txt', 'x\n'), 'pager')
+    a.opens_page()
+    passes(a.adds('data.txt', 'x\n'))
+
+
+@case('Tool: the agent runs that CLI, or calls a tool of that MCP server, in this request')
+def gate_named_tool(a):
+    for number, (text, use) in enumerate((('hỏi atlas', a.calls_server), ('chạy pagerctl', lambda: a.runs('pagerctl --list')))):
+        a.next()
+        a.request(text)
+        refused(a.adds(f'{number}.txt', 'x\n'), text.split()[1])
+        use()
+        passes(a.adds(f'{number}.txt', 'x\n'))
+
+
+@case('Item of an ICM table: this applies if no installed skill has the name of the item', 'If not, the agent reads the full entry file', 'The read is valid for the full session', home='repo')
+def gate_named_table(a):
+    entry = a.project / 'skills/sample-pack/README.md'
+    a.request('làm theo sample-pack')
+    a.shows(entry, 20)
+    refused(a.adds('data.txt', 'x\n'), 'sample-pack', entry.as_posix())
+    a.shows(entry)
+    passes(a.adds('data.txt', 'x\n'))
+    a.shows(a.project / 'mcp-servers/map-server/README.md')
+    for number, name in enumerate(('sample-pack', 'map-server')):
+        a.next()
+        a.request(f'làm theo {name}')
+        passes(a.adds(f'{number}.txt', 'x\n'))
+
+
+@case('If the entry file in the table is the `SKILL.md` of an installed skill, the agent loads that skill', home='repo')
+def gate_named_table_skill(a):
+    a.request('làm theo lazy-pack')
+    refused(a.heard, 'ponytail')
+    refused(a.adds('data.txt', 'x\n'), 'lazy-pack', 'ponytail')
+    a.opens('ponytail')
+    passes(a.adds('data.txt', 'x\n'))
+
+
+@case('If the item is also a plugin, CLI or MCP server on this computer, its use in this request also counts', home='repo')
+def gate_named_table_server(a):
+    a.request('hỏi map-server')
+    refused(a.adds('data.txt', 'x\n'), 'map-server')
+    a.calls_server(name='map-server')
+    passes(a.adds('data.txt', 'x\n'))
+
+
+@case('This code applies to a turn that changed a file', 'If a named item is not loaded and the last reply has no `Chưa nạp:` line for it, the hook MUST remind')
 def stop_named_missing(a):
+    a.request('dùng skill ponytail cho việc này')
+    silent(a.end())
+    a.next()
     a.request('dùng skill ponytail cho việc này')
     a.shell('data.txt', 'x\n')
     reminded(a.end(), 'ponytail')
+
+
+@case('If a named item is not loaded and the last reply has no `Chưa nạp:` line for it, the hook MUST remind')
+def stop_named_line(a):
+    a.request('dùng skill ponytail cho việc này')
+    a.shell('data.txt', 'x\n')
+    silent(a.end(f'{CLOSING}\nChưa nạp: ponytail, chủ máy bảo không dùng'))
+
+
+@case('the three NAMED codes do not apply', agents=('agy',))
+def stop_named_run_from_claude(a):
+    a.request(f'{EDITS_FROM_CLAUDE} dùng skill ponytail')
+    silent(a.heard)
+    passes(a.adds('data.txt', 'x\n'))
+    leaves_out(a.end(), 'ponytail')
+
+
+@case('If the content is longer than 9,500 characters, the hook MUST name the skills to load', agents=('claude', 'codex'), home='repo')
+def start_skill_long(a):
+    a.skill('ponytail').write_text('Body of ponytail\n' + 'y' * 9600, encoding='utf-8')
+    text = a.joins('general-purpose')
+    refused(text, *SKILLS)
+    leaves_out(text, 'Body of')
 
 
 def rules():
@@ -1512,7 +1752,7 @@ def uncovered():
 
 
 CHECKED = {
-    'safe_input': ('Incorrect input MUST NOT cause a refusal', 'The hook MUST write it to the log as an error'),
+    'safe_input': ('Incorrect input MUST NOT cause a refusal', 'The hook MUST write it to the log as an error', 'If the hook fails, the error MUST show in a warning or in stderr'),
     'safe_output': ('Each run MUST end with exit code 0', 'It MUST print the correct JSON for that agent, or nothing'),
     'safe_speed': ('The check before an edit MUST take less than 3 seconds when the computer does no other work',),
     'safe_install': ('Install and uninstall MUST NOT change other hooks and settings of the user',),
@@ -1604,15 +1844,15 @@ BREAKS = [
     (('gate_icm_committed_file', 'stop_icm_load_usual_files'), RULES, 'for name in names if name not in known\n', 'for name in names if True\n'),
     (('gate_icm_usual_file', 'gate_icm_other_project', 'stop_icm_load_usual_files', 'stop_icm_load_other_project'), RULES, '(checkout(root, REPO) == root or ', '(True or '),
     (('gate_icm_usual_file', 'stop_icm_load_usual_files'), RULES, "for path in asked).encode('utf-8', 'replace')", "for path in asked).encode('ascii', 'replace')"),
-    (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CORE, ".rpartition(':')[2] == skill:", ".rpartition(':')[2]:", ('claude',)),
-    (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CORE, "in rules.finished_calls(log):\n            if name == 'Skill'", "in rules.finished_calls(log, True):\n            if name == 'Skill'", ('claude',)),
-    (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CODEX, "if any(row['skill'] == skill for row", 'if any(True for row', ('codex', 'agy')),
+    (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CORE, "if rules.same(skill, skill_of(name, given)):", 'if skill_of(name, given):', ('claude',)),
+    (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CORE, "in rules.finished_calls(log):\n            if rules.same(", "in rules.finished_calls(log, True):\n            if rules.same(", ('claude',)),
+    (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CODEX, "return any(rules.same(name, row['skill']) for row", 'return any(True for row', ('codex', 'agy')),
     (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CODEX, "if ok and tool in ('Bash', 'Read') else ''", "if tool in ('Bash', 'Read') else ''", ('codex', 'agy')),
     (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CORE, 'else skill_loaded(data, step)', "else skill_loaded(data, step) or json.dumps('Chưa nạp')[1:-1] in Path(data['transcript_path']).read_text(encoding='utf-8')"),
-    (('gate_icm_read_by_hand', 'gate_ste_read_by_hand'), CORE, "if name == 'Skill' and str(given.get('skill')).lstrip('/').rpartition(':')[2] == skill:", 'if skill in str(given):'),
-    (('gate_icm_partial_read', 'gate_ste_partial_read'), CODEX, 'and text in shown:', 'and text[:200] in shown:'),
+    (('gate_icm_read_by_hand', 'gate_ste_read_by_hand'), CORE, 'if rules.same(skill, skill_of(name, given)):', 'if skill in str(given):'),
+    (('gate_icm_partial_read', 'gate_ste_partial_read'), CODEX, 'and text in shown]', 'and text[:200] in shown]'),
     (('gate_icm_other_session', 'gate_ste_other_session'), CORE, "passed = rules.mark(data.get('session_id'), f'loaded|{skill}')", "passed = rules.mark('all', f'loaded|{skill}')"),
-    (('gate_icm_names_the_two_skills', 'gate_icm_names_research_too'), CORE, 'for step in missing)}}', 'for step in missing[:1])}}'),
+    (('gate_icm_names_the_two_skills', 'gate_icm_names_research_too'), CORE, 'for step in shown)}}', 'for step in shown[:1])}}'),
     (('gate_icm_load_lasts', 'gate_ste_load_lasts'), CORE, 'return True\n    if (found := loaded', 'return False\n    if (found := loaded'),
     (('gate_icm_owner_command', 'gate_ste_owner_command'), RULES, "if typed and row.get('type') == 'user':", 'if False:'),
     (('gate_icm_ignored_file', 'gate_ste_ignored_file'), CORE, " if found and rules.git(root, 'check-ignore', '-q', str(path)) is None else []", ''),
@@ -1620,7 +1860,7 @@ BREAKS = [
      'return bool(name) and len(name.parts) > 2 and name.parts[0] in SHELVES', 'return False'),
     (('gate_icm_skill_not_installed', 'gate_ste_skill_not_installed'), CORE, 'missing += [skill for skill in needed if rules.installed(skill)]', 'missing += needed'),
     (('gate_icm_skill_not_installed', 'gate_ste_skill_not_installed'), CORE, "rules.set_mark(rules.mark(data.get('session_id'), f'absent|{skill}'))", 'pass'),
-    (('gate_icm_blind', 'gate_ste_blind'), CODEX, "in kept(data['session_id'], 'load')):\n        return 'load'\n    if not read(data)[0]:", "in kept(data['session_id'], 'load')):\n        return 'load'\n    if False:"),
+    (('gate_icm_blind', 'gate_ste_blind'), CODEX, 'if not read(data)[0]:', 'if False:'),
     (('gate_icm_spec_kit', 'gate_ste_spec_kit'), CORE, "or given.get('gone'):", "or given.get('gone') or (root / '.specify').is_dir():"),
     (('gate_icm_outside_git', 'gate_ste_outside_git'), CORE, 'root = rules.git_root(path)\n', 'root = rules.git_root(path) or path.parent\n'),
     (('gate_ste_added_text', 'gate_ste_other_language', 'gate_ste_second_file', 'gate_ste_relative_path', 'gate_ste_from_a_subfolder', 'stop_ste_no_load', 'stop_ste_vietnamese'), RULES,
@@ -1658,6 +1898,33 @@ BREAKS = [
     (('stop_icm_failure',), CORE, "left['links'] = failed", 'pass'),
     (('stop_icm_worktree',), CORE, ", '-Root', str(root)]", ']'),
     (('stop_icm_worktree',), CORE, 'if rules.checkout(root, rules.REPO) == root and any(', 'if root == rules.REPO and any('),
+    (('start_skill_main_session',), CORE, "return context('SessionStart', (STEPS + ", "return context('SessionStart', (with_skills('') + "),
+    (('start_skill_long',), CORE, 'LIMIT = 9_500', 'LIMIT = 99_500'),
+    (('start_named_skill', 'start_named_items', 'start_named_spelling', 'start_named_common_words'), CORE, "    if items:\n        rules.FACTS['named']", "    if False:\n        rules.FACTS['named']"),
+    (('start_named_spelling',), RULES, r"return re.sub(r'(?:\\-|_|\\ )+', '[-_ ]', re.escape(name))", 'return re.escape(name)'),
+    (('start_named_common_words',), RULES, 'if name not in COMMON or near:', 'if True:'),
+    (('gate_skill_missing', 'gate_named_line'), CORE, 'needed.update(rules.CODE_SKILLS)', 'pass'),
+    (('gate_skill_compaction',), CORE, "if data.get('source') in ('compact', 'clear'):", 'if False:'),
+    (('gate_skill_compaction',), CODEX, "keep(data['session_id'], 'compact')", 'pass', ('codex',)),
+    (('gate_skill_other_change',), CORE, 'left.update(late_code(data, code))', 'pass'),
+    (('gate_skill_no_code',), CORE, "    items = load(data.get('session_id')).get('named')\n", "    needed.update(rules.CODE_SKILLS)\n    items = load(data.get('session_id')).get('named')\n"),
+    (('gate_skill_subagent',), CORE, "if rules.AGENT == 'agy' or not data.get('agent_id'):", "if (rules.AGENT == 'agy') == (not data.get('agent_id')):"),
+    (('gate_named_missing', 'gate_named_line', 'gate_named_plugin', 'gate_named_tool'), CORE, "missing.append('named')", 'pass'),
+    (('gate_named_line',), CORE, 'all(any(rules.declared(reply, name) for reply in said) for name in left)', 'False'),
+    (('gate_named_tool',), RULES, 'def operated(item, tool, given):\n', 'def operated(item, tool, given):\n    return False\n'),
+    (('gate_named_plugin',), RULES, 'def operated(item, tool, given):\n', 'def operated(item, tool, given):\n    return False\n', ('claude',)),
+    (('gate_named_plugin',), CODEX, "or 'plugin' in item['kinds'] and any(", 'or False and any(', ('codex', 'agy')),
+    (('start_named_table', 'gate_named_table', 'gate_named_table_skill', 'gate_named_table_server'), RULES, 'in tables().items():', 'in ():'),
+    (('start_named_common_words',), RULES, 'manim motion npm', 'manim npm'),
+    (('gate_named_table',), CORE, ' and whole in rules.plain(text)', '', ('claude',)),
+    (('gate_named_table',), CORE, 'or whole and name in', 'or False and name in', ('claude',)),
+    (('gate_named_table',), CODEX, 'and text in shown]', ']', ('codex', 'agy')),
+    (('gate_named_table',), CODEX, 'for path in rules.tables().values()', 'for path in ()', ('codex', 'agy')),
+    (('gate_named_table_skill',), RULES, "found[name.lower()].update(file=own['file'], skill=own['name'])", 'pass'),
+    (('gate_named_table_server',), RULES, "add(name, 'server')", 'pass'),
+    (('stop_named_missing',), CORE, 'left.update(named_problems(data, root, turn, state))', 'pass'),
+    (('stop_named_line',), CORE, 'left = [name for name in unloaded if not rules.declared(said, name)]', 'left = unloaded'),
+    (('stop_named_run_from_claude',), AGY, 'lean.items_in = lambda data: []', 'pass'),
     (('safe_log_content',), RULES, 'def hide(text):\n', 'def hide(text):\n    return text\n', ('codex', 'agy')),
 ]
 
@@ -1692,7 +1959,7 @@ def prove(folder):
         return [row for rows in pool.map(one, range(len(BREAKS)), BREAKS) for row in rows]
 
 
-KINDS = {'GATE-RESEARCH': {'research'}, 'GATE-ICM': {ICM}, 'GATE-STE': {STE}, 'GUARD-UPSTREAM': {'upstream'}, 'STOP-TEST': {'tests'}, 'STOP-COMMENT': {'comments'},
+KINDS = {'GATE-SKILL': {*SKILLS}, 'GATE-NAMED': {'named'}, 'STOP-NAMED': {'named'}, 'GATE-RESEARCH': {'research'}, 'GATE-ICM': {ICM}, 'GATE-STE': {STE}, 'GUARD-UPSTREAM': {'upstream'}, 'STOP-TEST': {'tests'}, 'STOP-COMMENT': {'comments'},
          'STOP-SOURCE': {'research', 'source'}, 'STOP-ICM': {'links'}, 'STOP-ICM-LOAD': {'icm-load'}, 'STOP-STE': {'ste-load', 'ste-lint', 'ste-language'}}
 
 
@@ -1789,7 +2056,7 @@ def coverage(script):
     named = {code(name) for name in re.findall(r"'(\w+)'", first[1])} if first else set()
     if not done.returncode:
         return 'PASS', 'TESTS', script, ''
-    if named == set(NO_HOOK) and 'Items in the second set' not in done.stderr:
+    if NO_HOOK and named == set(NO_HOOK) and 'Items in the second set' not in done.stderr:
         return 'GAP', 'TESTS', script, f'no test for the codes without a hook: {", ".join(NO_HOOK)}'
     return 'FAIL', 'TESTS', script, f'{COVERAGE} fails for {", ".join(sorted(named)) or "a different reason"}: run python -X utf8 scripts/{script} -k {COVERAGE}'
 
@@ -1805,7 +2072,7 @@ def tests_in(script):
 
 def suites():
     alone, together, known = [], [], []
-    for script, shares in (('test_rule_hooks.py', 1), ('test_hook_doctor.py', 1), ('test_claude_hooks.py', 8), ('test_codex_hooks.py', 8), ('test_agy_hooks.py', 8)):
+    for script, shares in (('test_rule_hooks.py', 1), ('test_hook_doctor.py', 4), ('test_claude_hooks.py', 8), ('test_codex_hooks.py', 8), ('test_agy_hooks.py', 8)):
         timed, others = tests_in(script)
         if any(name.endswith(COVERAGE) for name in others):
             known, others = [*known, script], [name for name in others if not name.endswith(COVERAGE)]

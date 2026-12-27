@@ -11,6 +11,8 @@ description: 9 vendored tools.
 
 Do not move or rename `ponytail/`. `~/.codex/config.toml` uses its path.
 
+The hooks read the names and the entries from this table. Each vendored repo of this folder must have a row.
+
 | Name | Entry | Load when |
 |---|---|---|
 | `skill-autopilot` | [open](skill-autopilot/skill-autopilot/SKILL.md) | The user asks for it. The routing matrix has priority |

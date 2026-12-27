@@ -25,9 +25,9 @@ The files show the status. If there is no `plan.md`, only the spec is complete. 
 | Feature | Note |
 |---|---|
 | [001-complete-claude-hook](001-complete-claude-hook/spec.md) | Closed. The [lean hook set](../_shared/hook-lean-design.md) replaced it |
-| [002-load-named-skills](002-load-named-skills/spec.md) | Open for the codes about a named item. The owner must answer FR-012 first |
-| [003-enforce-ste-documents](003-enforce-ste-documents/spec.md) | Complete. The owner must install the Codex hooks again |
-| [004-enforce-icm-load](004-enforce-icm-load/spec.md) | Complete. It replaces the part of spec 002 about `icm-architect`. The owner must install the Codex hooks again |
+| [002-load-named-skills](002-load-named-skills/spec.md) | Complete |
+| [003-enforce-ste-documents](003-enforce-ste-documents/spec.md) | Complete |
+| [004-enforce-icm-load](004-enforce-icm-load/spec.md) | Complete. It replaces the part of spec 002 about `icm-architect` |
 | [005-independent-hook-doctor](005-independent-hook-doctor/spec.md) | Complete. It makes the hook doctor independent of the suites of the hooks |
 
 ## Broken on purpose

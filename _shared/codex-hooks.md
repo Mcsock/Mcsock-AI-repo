@@ -31,19 +31,20 @@ To uninstall, run `python -I -B -X utf8 scripts/codex_hooks.py uninstall`.
 | Event | Difference |
 |---|---|
 | SessionStart, SubagentStart, UserPromptSubmit | None |
-| PreToolUse | The hook applies only to `apply_patch`. It checks each file in the patch. It also refuses an edit of an upstream file, because Codex has no equivalent permission rules. One refusal can name the research and the two skills. A file that the patch deletes or moves away needs no skill |
-| PostToolUse | The hook only records evidence in `mcsock-hooks/state`: searches, loads of `icm-architect` and `asd-ste100`, and test results. It does not keep file content or chat content. It hides secrets with a known format |
+| PreToolUse | The hook applies only to `apply_patch`. It checks each file in the patch. It also refuses an edit of an upstream file, because Codex has no equivalent permission rules. One refusal can name the research, the named items and the skills. A file that the patch deletes or moves away needs no skill |
+| PostToolUse | The hook only records evidence in `mcsock-hooks/state`: searches, loads of skills and entry files, the use of named items, compactions and test results. The filter includes all MCP tools. It does not keep file content or chat content. It hides secrets with a known format |
 | Stop | The reminder uses `decision: block`, because Codex does not accept `additionalContext` for this event |
 
 The built-in web search does not go through the tool hooks. Thus the hook reads the transcript of the session. It looks for a `web.search` record with a result and for the line `Nguồn cũ:`. A 19 MB file takes 0.3 seconds.
 
-Codex has no `Skill` tool. A load of `icm-architect` or `asd-ste100` is a command that shows all the text of its `SKILL.md`. The refusal gives the path. One command can show the two files. If Codex shortens the output, it is not a load. Then read the file again with a larger output limit.
+Codex has no `Skill` tool. A load of a skill is a command that shows all the text of its `SKILL.md`. The refusal gives the path. One command can show more than one file. The same rule applies to the entry file of an ICM table. If Codex shortens the output, it is not a load. Then read the file again with a larger output limit.
 
 ## Limits
 
 - OpenAI does not promise to keep the transcript format. If the hook cannot read the format, it lets the edit pass and writes `blind` to the log.
 - Codex sends the output without an exit code. The hook finds a failed test from the text of the output. It can miss a test tool that reports errors in an unusual way.
-- If the owner types `$icm-architect` or `$asd-ste100`, the hook does not see a load. We found no record of this in the session files. Codex must also read the file.
+- If the owner types `$` and the name of a skill, the hook does not see a load. We found no record of this in the session files. Codex must also read the file.
+- Codex can shorten the output of a long entry file, for example `design/rembg/README.md`. Then the read does not count. If a larger limit does not help, write the `Chưa nạp:` line.
 - The hook does not see a test that runs in the background. Thus it can remind one time.
 - The general limits are in [rule-hooks.md](rule-hooks.md#limits).
 
@@ -61,4 +62,4 @@ Live check on 2026-12-27 with Codex 0.180.0. The owner approved the six hooks. T
 - Tests not permitted: the hook reminded exactly one time. Codex gave the reason and ended the turn.
 - `hook_audit.py` showed no suspects for the first four turns.
 
-Not seen in a real session: the refusal for a document or a structure file, a subagent, compaction and the Codex Desktop app.
+Not seen in a real session: the refusal for a code skill, a named item, a document or a structure file. Also a subagent, compaction and the Codex Desktop app.

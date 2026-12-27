@@ -23,9 +23,13 @@ class DoctorTests(unittest.TestCase):
     def test_every_agent_plays_every_rule(self):
         rules = {name for name in dir(base.ClaudeTests) if name.startswith('test_')}
         for script, missing in (('test_codex_hooks', {'test_stop_test_waits_for_a_background_run', 'test_safe_install_replaces_the_older_set', 'test_gate_ste_after_the_command_of_the_owner',
-                                                      'test_gate_icm_after_the_command_of_the_owner'}),
+                                                      'test_gate_icm_after_the_command_of_the_owner',
+                                                      'test_gate_named_after_the_command_of_the_owner', 'test_start_named_after_the_command_of_the_owner'}),
                                 ('test_agy_hooks', {'test_stop_test_waits_for_a_background_run', 'test_safe_install_replaces_the_older_set', 'test_gate_ste_after_the_command_of_the_owner',
-                                                      'test_gate_icm_after_the_command_of_the_owner'})):
+                                                      'test_gate_icm_after_the_command_of_the_owner',
+                                                      'test_gate_named_after_the_command_of_the_owner', 'test_start_named_after_the_command_of_the_owner',
+                                                      'test_start_skill_for_a_subagent', 'test_start_skill_that_does_not_fit_is_named', 'test_gate_skill_after_compaction',
+                                                      'test_gate_skill_at_the_end_after_compaction'})):
             played = {name.split('.')[1] for part in doctor.tests_in(f'{script}.py') for name in part}
             self.assertEqual(missing, rules - played)
 
@@ -98,7 +102,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(['stop'], doctor.untrusted([*hooks[:5], {**hooks[5], 'trustStatus': 'modified'}], {'ours'}))
 
     def test_a_broken_hook_is_found_without_its_suite(self):
-        for code in ('GATE-ICM', 'GATE-STE', 'STOP-ICM-LOAD', 'STOP-STE'):
+        for code in ('GATE-ICM', 'GATE-STE', 'STOP-ICM-LOAD', 'STOP-STE', 'START-NAMED', 'GATE-SKILL', 'GATE-NAMED', 'STOP-NAMED'):
             source, found = self.root / code, next(item for item in doctor.BREAKS if doctor.code_of(item[0][0]) == code)
             doctor.copy_hooks(source)
             doctor.apply(found, source)
@@ -126,7 +130,7 @@ class DoctorTests(unittest.TestCase):
 
     def test_one_case_shows_its_events(self):
         for args, code, words in ((['--case', 'gate_ste_added_text', 'codex'], 0, ('PreToolUse apply_patch', 'PASS GATE-STE [codex]')),
-                                  (['--case', 'gate_skill_missing', 'agy'], 2, ('GAP GATE-SKILL [agy]',))):
+                                  (['--case', 'gate_skill_missing', 'agy'], 0, ('PreToolUse', 'PASS GATE-SKILL [agy]'))):
             shown = io.StringIO()
             with contextlib.redirect_stdout(shown):
                 self.assertEqual(code, doctor.main(args), shown.getvalue())
@@ -134,7 +138,7 @@ class DoctorTests(unittest.TestCase):
                 self.assertIn(part, shown.getvalue())
 
     def test_each_rule_of_the_new_codes_has_a_case(self):
-        for owner in ('GATE-ICM', 'GATE-STE', 'STOP-ICM-LOAD', 'STOP-STE', 'Structure file', 'Document'):
+        for owner in ('GATE-ICM', 'GATE-STE', 'STOP-ICM-LOAD', 'STOP-STE', 'START-SKILL', 'START-NAMED', 'GATE-SKILL', 'GATE-NAMED', 'STOP-NAMED', 'Structure file', 'Document', 'Load', 'Name'):
             self.assertTrue([rule for rule in doctor.rules() if rule[0] == owner], owner)
             self.assertEqual([], [text for found, text in doctor.uncovered() if found == owner])
         text = doctor.CONSTITUTION.read_text(encoding='utf-8')
@@ -143,6 +147,7 @@ class DoctorTests(unittest.TestCase):
         with patch.object(doctor, 'CONSTITUTION', copy):
             self.assertIn(('GATE-STE', 'The hook MUST say please.'), doctor.uncovered())
 
+    @patch.object(doctor, 'NO_HOOK', ('GATE-SKILL',))
     def test_a_code_without_a_hook_is_a_gap(self):
         def fail(a):
             raise AssertionError('expected x, got y')
@@ -157,6 +162,7 @@ class DoctorTests(unittest.TestCase):
                     patch.object(doctor, 'compare_events', return_value=[]), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(code, doctor.main(['--quick']), statuses)
 
+    @patch.object(doctor, 'NO_HOOK', ('START-NAMED', 'GATE-SKILL', 'GATE-NAMED'))
     def test_only_the_known_codes_excuse_the_coverage_test(self):
         def run(names):
             text = "AssertionError: Items in the first set but not the second:\n" + '\n'.join(repr(name) for name in names) + '\nRan 1 test'
@@ -168,6 +174,8 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual('GAP', run(known))
         self.assertEqual('FAIL', run([*known, 'gate_ste']))
         self.assertEqual('FAIL', run(known[:2]))
+        with patch.object(doctor, 'NO_HOOK', ()):
+            self.assertEqual('FAIL', run([]))
 
     def test_a_break_that_no_case_finds_is_a_failure(self):
         name, texts = 'gate_ste_added_text', ('rule_hooks.py', 'import json\n', 'import json \n')

@@ -1,4 +1,3 @@
-from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
@@ -25,14 +24,7 @@ class Player(base.Steps, doctor.Codex):
 
     def skim(self, skill=base.STE):
         text = self.skill(skill).read_text(encoding='utf-8')
-        self.finish('Bash', {'command': f'Get-Content "{self.skill(skill)}"'}, f'{text[:4000]}…900 tokens truncated…{text[-4000:]}', True)
-
-    @contextmanager
-    def subagent(self):
-        plain = self.data
-        self.data = lambda event, **more: plain(event, agent_id='a1', **more)
-        yield
-        self.data = plain
+        self.finish('Bash', {'command': f'Get-Content "{self.skill(skill)}"'}, f'{text[:len(text) // 3]}…900 tokens truncated…{text[-len(text) // 3:]}', True)
 
 
 class CodexTests(base.ClaudeTests):
@@ -43,6 +35,8 @@ class CodexTests(base.ClaudeTests):
     test_stop_test_waits_for_a_background_run = None
     test_gate_ste_after_the_command_of_the_owner = None
     test_gate_icm_after_the_command_of_the_owner = None
+    test_gate_named_after_the_command_of_the_owner = None
+    test_start_named_after_the_command_of_the_owner = None
     test_safe_install_replaces_the_older_set = None
 
     def test_safe_install(self):
@@ -174,13 +168,13 @@ class CodexOnlyTests(unittest.TestCase):
 
     def test_matchers(self):
         for event, yes, no in (('PreToolUse', ('apply_patch',), ('Bash', 'apply_patch_x')),
-                               ('PostToolUse', ('Bash', 'mcp__context7__query_docs', 'mcp__codex_apps__github_search', 'mcp__chrome__navigate_page'), ('view_image', 'mcp__canva__edit_design'))):
+                               ('PostToolUse', ('Bash', 'mcp__context7__query_docs', 'mcp__canva__edit_design'), ('view_image', 'Bash_x'))):
             for name in yes + no:
                 self.assertEqual(name in yes, bool(re.search(codex_hooks.MATCHERS[event], name)), name)
 
     def test_long_output_does_not_stall(self):
         a = self.player()
-        for text in ('a' * 400_000, '\n' * 200_000, 'a/' * 200_000):
+        for text in ('a' * 400_000, '\n' * 200_000, ' ' * 400_000, '1' * 400_000, 'a/' * 200_000):
             begun = time.perf_counter()
             a.finish('Bash', {'command': 'cat "$f"'}, text, True)
             self.assertLess(time.perf_counter() - begun, 3, text[:4])

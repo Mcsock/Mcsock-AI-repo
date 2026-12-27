@@ -1,4 +1,3 @@
-from contextlib import contextmanager
 from pathlib import Path
 import re
 import subprocess
@@ -33,13 +32,7 @@ class Player(base.Steps, doctor.Agy):
 
     def skim(self, skill=base.STE):
         text = self.skill(skill).read_text(encoding='utf-8')
-        self.finish('read_file', {'Path': str(self.skill(skill)), 'EndLine': 60}, '\n'.join(text.splitlines()[:60]), True)
-
-    @contextmanager
-    def subagent(self):
-        self.child = 'child'
-        yield
-        self.child = ''
+        self.finish('read_file', {'Path': str(self.skill(skill)), 'EndLine': 60}, text[:min(len(text) - 2, 3000)], True)
 
 
 class AgyTests(codex.CodexTests):
@@ -48,34 +41,60 @@ class AgyTests(codex.CodexTests):
     here = (*(('run_command', call[1]['command']) for call in codex.CodexTests.here), ('read_file', 'C:/py/Lib/site-packages/requests/api.py'), ('search_web', 'x'))
     here = tuple((name, {{'run_command': 'CommandLine', 'read_file': 'Path', 'search_web': 'query'}[name]: value}) for name, value in here)
 
-    def test_start_skill(self):
+    test_start_skill_for_a_subagent = None
+    test_start_skill_that_does_not_fit_is_named = None
+    test_gate_skill_after_compaction = None
+    test_gate_skill_at_the_end_after_compaction = None
+
+    def test_gate_skill_and_a_subagent(self):
         a = self.player()
-        for text in (a.start('startup'), a.agent('any')):
-            for skill in doctor.SKILLS[:2]:
-                self.assertIn(f'Body of {skill}', text)
-            self.assertIn('Nguồn cũ', text)
+        a.lookup()
+        self.assertIsNone(a.ask_write('b.py', 'x = 1\n'))
+        with a.subagent():
+            self.assertIn('ponytail', a.ask_write('b.py', 'x = 1\n') or '')
+            a.prepares()
+            self.assertIsNone(a.ask_write('b.py', 'x = 1\n'))
+        b = self.fresh(self.make('second'))
+        b.lookup()
+        with b.subagent():
+            b.prepares()
+        self.assertIn('ponytail', b.ask_write('b.py', 'x = 1\n') or '')
+
+    def test_gate_skill_has_no_compaction(self):
+        a = self.player()
+        a.lookup()
+        a.start('compact')
+        self.assertIsNone(a.ask_write('b.py', 'x = 1\n'))
 
 
 class AgyOnlyTests(unittest.TestCase):
     setUpClass, make, player = classmethod(AgyTests.setUpClass.__func__), classmethod(AgyTests.make.__func__), AgyTests.player
-    agent, kind, writer, own_repo, copied = 'agy', Player, AgyTests.writer, AgyTests.own_repo, AgyTests.copied
+    agent, kind, writer, own_repo, copied, fresh = 'agy', Player, AgyTests.writer, AgyTests.own_repo, AgyTests.copied, AgyTests.fresh
 
     def test_delegated_run(self):
-        a = self.player()
-        a.request(DELEGATED)
+        a = self.fresh()
+        a.request(f'{DELEGATED} theo skill karpathy-guidelines')
+        self.assertIsNone(a.heard)
         text = a.start('startup')
         self.assertNotIn('Nguồn', text)
-        self.assertIn('Body of ponytail', text)
+        self.assertNotIn('Body of', text)
+        self.assertIn('ponytail', text)
+        self.assertIsNone(a.ask_write('data.txt', 'x'))
+        said = a.ask_write('b.py', 'x = 1\n')
+        self.assertIn('ponytail', said)
+        self.assertNotIn('Nguồn cũ', said)
+        a.prepares()
         self.assertIsNone(a.ask_write('b.py', 'x = 1\n'))
         self.assertIn('upstream', a.ask_write(doctor.REPO / 'tools/ponytail/a.md', 'x\n'))
         a.child = 'child'
+        a.prepares()
         self.assertIsNone(a.ask_write('b.py', 'x = 1\n'))
         a.child = ''
         a.change(text='x = 2  # why\n')
         said = a.stop()
         for word in ('no test run', 'new comments'):
             self.assertIn(word, said)
-        for word in ('Nguồn', 'Edge case', 'research'):
+        for word in ('Nguồn', 'Edge case', 'research', 'karpathy'):
             self.assertNotIn(word, said)
         a.stop(again=True)
         a.request('a normal request in the same session')
@@ -179,7 +198,7 @@ class AgyOnlyTests(unittest.TestCase):
 
     def test_matchers(self):
         for matcher, yes, no in ((agy_hooks.WATCH, ('write_file', 'edit_file'), ('run_command', 'read_file')),
-                                 (agy_hooks.WATCH_POST, ('run_command', 'read_file', 'search_web', 'mcp_context7_query-docs', 'call_mcp_tool'), ('write_file', 'list_dir', 'mcp_canva_edit-design'))):
+                                 (agy_hooks.WATCH_POST, ('run_command', 'read_file', 'search_web', 'mcp_context7_query-docs', 'mcp_canva_edit-design', 'call_mcp_tool'), ('write_file', 'list_dir'))):
             for name in yes + no:
                 self.assertEqual(name in yes, bool(re.search(matcher, name)), name)
 

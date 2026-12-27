@@ -80,10 +80,18 @@ def notes(cwd):
     return ''.join(f'\n- {note}' for note in found)
 
 
+def forget(data):
+    for skill in rules.CODE_SKILLS:
+        rules.mark(data.get('session_id'), f'loaded|{skill}').unlink(missing_ok=True)
+
+
 def start(data):
     rules.clean_state()
-    text = STEPS + notes(Path(data.get('cwd') or '.').resolve())
-    return context('SessionStart', text if data.get('source') in ('resume', 'fork') else with_skills(text))
+    if data.get('source') in ('compact', 'clear'):
+        forget(data)
+    skills = [skill for skill in rules.CODE_SKILLS if rules.installed(skill)]
+    first = f'\n- Load the skills {" and ".join(skills)} before the first code edit, and again after a compaction. {how("<name>")}. A session without code edits does not need them.'
+    return context('SessionStart', (STEPS + (first if skills else '') + notes(Path(data.get('cwd') or '.').resolve()))[:2000])
 
 
 def agent(data):
@@ -107,13 +115,41 @@ def snapshot(cwd):
     return {'root': str(root) if state else None, 'head': state[0] if state else '', 'time': begun - 20_000_000, 'files': files}
 
 
+def items_in(data):
+    return rules.named(str(data.get('prompt') or ''), Path(data.get('cwd') or '.').resolve())
+
+
+def way(item, text):
+    name, kinds = item['name'], item['kinds']
+    if not item['here']:
+        return f'not installed here, unless your own list of skills shows it. If you cannot start it, write the line `Chưa nạp: {name}, <reason>` now'
+    if rules.AGENT == 'claude' and re.match(rf'\s*/{re.escape(name)}(?!\S)', text):
+        return 'the command of the user already loads it, follow it'
+    return ', or '.join(words for kind, words in (('skill', how(name, item['file'])), ('plugin', 'start a command, a skill or an agent of this plugin'),
+                                                  ('entry', how(item['skill'], item['file']) if item.get('skill') else f'read all of {item["file"]} in one call, a part does not count'),
+                                                  ('cli', f'run the command `{name}`'), ('mcp', 'call a tool of this MCP server'),
+                                                  ('server', 'call a tool of the MCP server with this name')) if kind in kinds)
+
+
+def told(items, text):
+    if items:
+        rules.FACTS['named'] = [item['name'] for item in items]
+        return context('UserPromptSubmit', 'The user named these items. Start each one at the first step that needs it, not its steps by hand. If you do not start one, write the line '
+                       '`Chưa nạp: <name>, <reason>` at once and in the last reply.\n' + '\n'.join(f'- {item["name"]}: {way(item, text)}.' for item in items))
+
+
 def prompt(data):
-    session, now = data.get('session_id'), time.time_ns()
+    session, now, text = data.get('session_id'), time.time_ns(), str(data.get('prompt'))
     turn = load(session)
-    automatic = turn and AUTOMATIC.match(str(data.get('prompt')))
+    automatic = turn and AUTOMATIC.match(text)
+    items, before = items_in(data), turn.get('named') or []
+    fresh = [item for item in items if item not in before]
     if turn.get('open') and (automatic or not turn.get('told')):
-        return
-    save(session, {**snapshot(data.get('cwd')), 'open': True, 'since': turn['since'] if automatic else now})
+        if fresh:
+            save(session, {**turn, 'named': before + fresh})
+        return told(fresh, text)
+    save(session, {**snapshot(data.get('cwd')), 'open': True, 'since': turn['since'] if automatic else now, 'named': before + fresh if automatic else items})
+    return told(fresh if automatic else items, text)
 
 
 def reference(word, cwd):
@@ -146,13 +182,12 @@ def logs(data):
     return [main, *(main.with_suffix('') / 'subagents').glob('*.jsonl')] if main.is_file() else []
 
 
-def claims(log, since):
-    with log.open('rb') as file:
-        for line in file:
-            if b'"assistant"' in line and b'"text"' in line and rules.moment(line) >= since:
-                for block in json.loads(line)['message']['content']:
-                    for claim in CLAIM.findall(block.get('text') or ''):
-                        yield from (found.rstrip('.,:') for found in SOURCE.findall(claim))
+def replies(data, since):
+    for log in logs(data):
+        with log.open('rb') as file:
+            for line in file:
+                if b'"assistant"' in line and b'"text"' in line and rules.moment(line) >= since:
+                    yield from (block.get('text') or '' for block in json.loads(line)['message']['content'])
 
 
 def researched(data, since):
@@ -163,18 +198,50 @@ def researched(data, since):
                 if when >= since:
                     return 'lookup'
                 earlier.append(rules.plain_path(json.dumps(given, ensure_ascii=False).replace('\\\\', '/') + text))
-    return 'claim' if any(len(source) > 5 and rules.plain_path(source) in text
-                          for log in logs(data) for source in claims(log, since) for text in earlier) else None
+    sources = [found.rstrip('.,:') for reply in replies(data, since) for claim in CLAIM.findall(reply) for found in SOURCE.findall(claim)]
+    return 'claim' if any(len(source) > 5 and rules.plain_path(source) in text for source in sources for text in earlier) else None
 
 
-def loaded(data, skill):
+def blind(data):
     if not logs(data):
         rules.FACTS['blind'] = 'no transcript'
         return 'unknown'
+
+
+def skill_of(name, given):
+    return str(given.get('skill')).lstrip('/') if name == 'Skill' else ''
+
+
+def loaded(data, skill):
     for log in logs(data):
         for name, given, *_ in rules.finished_calls(log):
-            if name == 'Skill' and str(given.get('skill')).lstrip('/').rpartition(':')[2] == skill:
+            if rules.same(skill, skill_of(name, given)):
                 return 'load'
+    return blind(data)
+
+
+def used(data, item, since):
+    entry = Path(item['file']) if 'entry' in item['kinds'] and item['here'] and not item.get('skill') else None
+    whole = rules.plain(rules.file_text(entry)) if entry else ''
+    return any(rules.same(item.get('skill') or item['name'], skill_of(name, given)) or when >= since and rules.operated(item, name, given)
+               or whole and name in ('Read', 'Bash', 'PowerShell') and entry.name in str(given) and whole in rules.plain(text)
+               for log in logs(data) for name, given, _, _, text, when, _ in rules.finished_calls(log))
+
+
+def code_loads(data):
+    return [(when, '' if name == 'compacted' else skill_of(name, given).rpartition(':')[2]) for log in logs(data)[:1]
+            for name, given, *_, when, _ in rules.finished_calls(log) if name in ('Skill', 'compacted')]
+
+
+def held(events, skill, when=float('inf')):
+    return next((name == skill for at, name in reversed(events) if at <= when and name in ('', skill)), False)
+
+
+def periods(data):
+    for log in logs(data)[1:]:
+        times = [when for line in log.open('rb') if (when := rules.moment(line))]
+        if times:
+            yield min(times), max(times) + 10**9
 
 
 def research_done(data):
@@ -198,6 +265,31 @@ def skill_loaded(data, skill):
     return found
 
 
+def code_skill_loaded(data, skill):
+    passed = rules.mark(data.get('session_id'), f'loaded|{skill}' + (f'|{data["agent_id"]}' if data.get('agent_id') else ''))
+    if passed.exists():
+        return True
+    if held(code_loads(data), skill):
+        rules.set_mark(passed)
+        return 'load'
+    return blind(data)
+
+
+def named_done(data):
+    turn = load(data.get('session_id'))
+    items = turn['named']
+    passed = rules.mark(data.get('session_id'), f'named|{turn["since"]}|{len(items)}')
+    if passed.exists():
+        return True
+    left = [item['name'] for item in items if not used(data, item, turn['since'])]
+    rules.FACTS.update(named=[item['name'] for item in items], unloaded=left)
+    said = [*replies(data, turn['since'])] if len(left) == len(items) else []
+    if len(left) < len(items) or all(any(rules.declared(reply, name) for reply in said) for name in left):
+        rules.set_mark(passed)
+        return True
+    return blind(data)
+
+
 def adds_text(path, given):
     old, new = (rules.file_text(path), given['content']) if 'content' in given else (given.get('old_string'), given.get('new_string'))
     return rules.adds(rules.words(str(old or '')), rules.words(str(new or '')))
@@ -212,8 +304,8 @@ def skills_for(path, given):
     return found if found and rules.git(root, 'check-ignore', '-q', str(path)) is None else []
 
 
-def how(skill):
-    return HOW.replace('{skill}', skill)
+def how(skill, file=''):
+    return HOW.replace('{file}', file or (rules.SKILLS / skill / 'SKILL.md').as_posix()).replace('{skill}', skill)
 
 
 NOT_LOADED = (', and this session did not load the skill {skill} yet. The same call stays refused until it is loaded. '
@@ -224,11 +316,22 @@ STEPS_BEFORE = {
         f'Find something to reuse and the known edge cases in {WHERE}. If this request only continues earlier work, write a line '
         '`Nguồn cũ: <link or file>` that names a source you looked up earlier in this session, then send the edit again.'),
     rules.ICM: 'This `.md` file is not in the current commit, and it is a routing file, is in a new folder or is in the repo of these rules' + NOT_LOADED,
-    rules.STE: 'A document must be in English that obeys ASD-STE100' + NOT_LOADED}
+    rules.STE: 'A document must be in English that obeys ASD-STE100' + NOT_LOADED,
+    **dict.fromkeys(rules.CODE_SKILLS, 'Code needs the skill {skill}, and this session did not load it, or a compaction removed it. The same call stays refused until it is loaded. '
+                                       '{how}, follow it, then send the edit again.')}
 
 
 def step_done(data, step):
-    return research_done(data) if step == 'research' else skill_loaded(data, step)
+    if step in ('research', 'named'):
+        return research_done(data) if step == 'research' else named_done(data)
+    return code_skill_loaded(data, step) if step in rules.CODE_SKILLS else skill_loaded(data, step)
+
+
+def reason(data, step):
+    if step != 'named':
+        return STEPS_BEFORE[step].replace('{how}', how(step)).replace('{skill}', step)
+    return ('The user named items in this request, and none of them was started. The same call stays refused until one of them starts. If that is not possible, write for each one the line '
+            '`Chưa nạp: <name>, <reason>`, then send the edit again.\n' + '\n'.join(f'- {item["name"]}: {way(item, "")}.' for item in load(data.get('session_id'))['named']))
 
 
 def pre(data):
@@ -239,12 +342,16 @@ def pre(data):
 def gate(data, edits):
     paths = [(rules.resolve(given['file_path'], data.get('cwd')), given) for given in edits if given['file_path']]
     paths = [(path, given) for path, given in paths if not rules.upstream(path)]
-    missing = []
+    missing, needed = [], {skill for path, given in paths for skill in skills_for(path, given)}
     if code := [path for path, _ in paths if rules.is_code(path)]:
         rules.FACTS['code'] = code
         missing.append('research')
-    needed = {skill for path, given in paths for skill in skills_for(path, given)}
-    needed = [skill for skill in rules.DOCUMENT_SKILLS if skill in needed]
+        if rules.AGENT == 'agy' or not data.get('agent_id'):
+            needed.update(rules.CODE_SKILLS)
+    items = load(data.get('session_id')).get('named')
+    if items and any(rules.git_root(path) and not rules.scratch(path) for path, _ in paths):
+        missing.append('named')
+    needed = [skill for skill in (*rules.CODE_SKILLS, *rules.DOCUMENT_SKILLS) if skill in needed]
     missing += [skill for skill in needed if rules.installed(skill)]
     if absent := [skill for skill in needed if skill not in missing]:
         rules.FACTS['absent'] = absent
@@ -258,12 +365,13 @@ def gate(data, edits):
             break
     if missing:
         rules.FACTS.update(rule=missing[0], missing=missing)
+        shown = [step for step in missing if step != 'named' or not any(item['name'] in missing for item in items)]
         return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
-                                       'permissionDecisionReason': '\n'.join(STEPS_BEFORE[step].replace('{how}', how(step)).replace('{skill}', step) for step in missing)}}
+                                       'permissionDecisionReason': '\n'.join(reason(data, step) for step in shown)}}
     if untold := [skill for skill in absent if not rules.mark(data.get('session_id'), f'absent|{skill}').exists()]:
         for skill in untold:
             rules.set_mark(rules.mark(data.get('session_id'), f'absent|{skill}'))
-        return {'systemMessage': f'Not installed on this computer: the skill {" and the skill ".join(untold)}. This document is written without it.'}
+        return {'systemMessage': f'Not installed on this computer: the skill {" and the skill ".join(untold)}. This edit passes without it.'}
 
 
 def test_time(data, since):
@@ -297,6 +405,29 @@ def not_loaded(data, skill, key, what, names):
     if not names or not rules.installed(skill) or skill_loaded(data, skill):
         return {}
     return {key: f'{len(names)} {what}, but this session did not load the skill {skill}: {", ".join([*names][:5])}. {how(skill)}, then check these files against it'}
+
+
+def late_code(data, code):
+    skills = [skill for skill in rules.CODE_SKILLS if rules.installed(skill)]
+    if not skills or blind(data):
+        return {}
+    events, work, now, base = code_loads(data), [*periods(data)], time.time_ns(), load(data.get('session_id'))['time']
+    times = {name: now if when == base else when for name, (when, _) in code.items()}
+    times = {name: when for name, when in times.items() if not any(begun <= when <= ended for begun, ended in work)}
+    lacking = [skill for skill in skills if not all(held(events, skill, when) for when in times.values())]
+    late = [name for name, when in times.items() if not all(held(events, skill, when) for skill in skills)]
+    return {'code-skills': f'code changed without the skill {" and ".join(lacking)} in this session: {", ".join(late[:5])}. '
+                           f'Load what is missing now ({how("<name>")}), then check these files against it'} if late else {}
+
+
+def named_problems(data, root, turn, state):
+    items, said = turn.get('named') or [], data.get('last_assistant_message')
+    if not items or said is None or not rules.changed_code(root, turn, state, lambda *_: True) or blind(data):
+        return {}
+    unloaded = [item['name'] for item in items if not used(data, item, turn['since'])]
+    rules.FACTS.update(named=[item['name'] for item in items], unloaded=unloaded)
+    left = [name for name in unloaded if not rules.declared(said, name)]
+    return {'named': f'the user named {", ".join(left)}, but it was not started: start it now and use it, or write the line `Chưa nạp: <name>, <reason>` in the reply for each one'} if left else {}
 
 
 def document_problems(data, root, turn, state):
@@ -335,6 +466,8 @@ def open_problems(data, root, turn, state):
         said = data.get('last_assistant_message')
         if lacking := [words for words, pattern in CLOSING.items() if said is not None and not pattern.search(said)]:
             left['source'] = f'the final reply lacks {" and ".join(lacking)}'
+        left.update(late_code(data, code))
+    left.update(named_problems(data, root, turn, state))
     if foreign:
         left['upstream'] = (f'{len(foreign)} files changed in vendored upstream folders: {", ".join(foreign[:5])}. Undo only your own change; '
                             'leave what the user or an upstream sync did')

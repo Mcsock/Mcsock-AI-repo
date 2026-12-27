@@ -91,6 +91,21 @@ CHECKBOX = re.compile(r'\[[ xX]\]')
 VIETNAMESE = re.compile('[\u1ea0-\u1ef9ăđơư]')
 NOT_PROSE = re.compile(r'^[ \t>]*(`{3,}|~{3,}).*?(?:^[ \t>]*\1|\Z)|^[ \t]*>[^\n]*|\]\([^)\n]*\)|\b(?:Nguồn(?: cũ)?|Chưa nạp)(?=\W{0,4}:)'
                        r'|``(?:[^`\n]|`(?!`)|\n(?!\s*\n))+``' + ''.join(rf'|{begin}(?:[^{end}\n]|\n(?!\s*\n))+{end}' for begin, end in ('``', '""', '“”')), re.S | re.M)
+AGENT = 'claude'
+FOLDERS = {'claude': ('.claude/skills',), 'codex': ('.codex/skills', '.agents/skills'),
+           'agy': ('.gemini/config/skills', '.agents/skills', '.gemini/antigravity-cli/skills', '.gemini/skills')}
+COMMON = set("""agy astryx brand browser canva chemistry chrome claude cloudflare code-review codebase-design codex computer-use data design design-system docs documents domain-modeling
+    excalidraw find-docs firebase flutter gemini genomics github gmail handoff implement loop-me magicui manim motion npm npx opencode pages pdf pip plan pr presentations prototype rembg research retro reverse-engineering
+    review run setup shadcn-ui sites slides specify spreadsheets status synced tailwindcss teach template-creator three.js to-spec triage troubleshooting um uv uvw uvx visualize wait-what wizard""".split())
+BUILTIN = set("""add-dir agents autocompact btw clear color compact config context copy cost dev diff doctor effort etc exit export fast feedback fork goal help home hooks ide keybindings
+    login logout mcp memory mnt model new opt output-style permissions plugin plugins quit reload-plugins remote-control rename resume rewind sandbox settings skills stats status statusline
+    tasks terminal-setup theme tmp undo upgrade usage usr var vim voice""".split())
+ALIASES = {'icm': 'icm-architect'}
+TAG = re.compile(r'<([a-z][\w-]*)[^<>]*>')
+UNTYPED = re.compile(r'```.*?(?:```|\Z)|\[[^\[\]\n]*\]\([^()\n]*\)|https?://\S+', re.S)
+TOKEN = re.compile(r'[\w.~$%@:+*/\\#=&?-]+')
+FILE_NAME = re.compile(r'[/\\~].*[/\\]|[^/\\][/\\]|\\|\.[^\W\d]')
+COMMAND = re.compile(r'(?<![\w/\\.:~-])/([a-z][\w:.-]*)', re.I)
 INLINE_SCRIPT = re.compile(r'(?ms)^# /// \w+$.*?^# ///$')
 
 
@@ -341,6 +356,183 @@ def does(name, given, need):
 
 def installed(skill):
     return (SKILLS / skill / 'SKILL.md').is_file()
+
+
+def read_config(path):
+    try:
+        text = path.read_text(encoding='utf-8-sig')
+        if path.suffix == '.toml':
+            import tomllib
+            return tomllib.loads(text)
+        found = json.loads(text)
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def section(config, *keys):
+    for key in keys:
+        config = config.get(key)
+        if not isinstance(config, dict):
+            return {}
+    return config
+
+
+def plugins():
+    home = Path.home()
+    if AGENT == 'agy':
+        return [(folder.name, folder) for folder in (home / '.gemini/config/plugins').glob('*/')]
+    if AGENT == 'codex':
+        cache = SKILLS.parent / 'plugins/cache'
+        folders = [(name.partition('@'), row) for name, row in section(read_config(SKILLS.parent / 'config.toml'), 'plugins').items()]
+        return [(name, max((cache / market / name).glob('*/'), key=lambda folder: folder.stat().st_mtime, default=None))
+                for (name, _, market), row in folders if not (isinstance(row, dict) and row.get('enabled') is False)]
+    off = {name for name, on in section(read_config(SETTINGS), 'enabledPlugins').items() if on is False}
+    rows = [(name.partition('@')[0], row[0].get('installPath')) for name, row in section(read_config(home / '.claude/plugins/installed_plugins.json'), 'plugins').items()
+            if name not in off and isinstance(row, list) and row and isinstance(row[0], dict)]
+    return [(name, Path(path) if path else None) for name, path in rows]
+
+
+def servers(cwd, root, installed_plugins):
+    home = Path.home()
+    if AGENT == 'codex':
+        return section(read_config(SKILLS.parent / 'config.toml'), 'mcp_servers')
+    if AGENT == 'agy':
+        return section(read_config(home / '.gemini/config/mcp_config.json'), 'mcpServers')
+    config = read_config(home / '.claude.json')
+    files = [root / '.mcp.json', *(folder / '.mcp.json' for _, folder in installed_plugins if folder)]
+    return [name for found in (section(config, 'mcpServers'), section(config, 'projects', cwd.as_posix(), 'mcpServers'), section(config, 'projects', str(cwd), 'mcpServers'),
+                               *(section(read_config(file), 'mcpServers') for file in files)) for name in found]
+
+
+def tables():
+    found = {}
+    for shelf in SHELVES:
+        rows = False
+        for line in file_text(REPO / shelf / 'CONTEXT.md').splitlines():
+            name, _, rest = line.strip('| ').partition('|')
+            if not line.startswith('|') or not name.strip(' :-'):
+                rows = line.startswith('|')
+            elif rows:
+                link = re.search(r'\]\(([^()\s]+)\)', rest)
+                file = Path(os.path.normpath(REPO / shelf / link[1])) if link else None
+                found.setdefault(name.strip(' `'), file if file and file.is_file() else None)
+    return found
+
+
+def catalog(cwd):
+    home, root, found = Path.home(), git_root(cwd) or cwd, {}
+
+    def add(name, kind, here=True, file=''):
+        item = found.setdefault(name.lower(), {'name': name, 'kinds': [], 'here': here, 'file': ''})
+        if here and not item['here']:
+            item.update(kinds=[], here=True)
+        if here == item['here'] and kind not in item['kinds']:
+            item['kinds'].append(kind)
+        if here and kind in ('skill', 'entry') and not item['file']:
+            item['file'] = Path(file).as_posix()
+
+    def add_skills(folder, here, before=''):
+        for file in (*folder.glob('*/SKILL.md'), *folder.glob('.system/*/SKILL.md')):
+            add(before + file.parent.name, 'skill', here, file)
+
+    add_skills(SKILLS, True)
+    for agent, folders in FOLDERS.items():
+        for folder in folders:
+            for base in dict.fromkeys((home, root, cwd)):
+                add_skills(base / folder, folder in FOLDERS[AGENT])
+    for base in dict.fromkeys((home, root)):
+        for file in (base / '.claude/commands').glob('**/*.md'):
+            add(file.stem, 'skill', AGENT == 'claude', file)
+    for name, folder in (extra := plugins()):
+        add(name, 'plugin')
+        if folder:
+            add_skills(folder / 'skills', True, f'{name}:')
+            for file in (folder / 'commands').glob('*.md'):
+                add(f'{name}:{file.stem}', 'skill', True, file)
+    for name in servers(cwd, root, extra):
+        add(name, 'mcp')
+    for folder in (home / '.local/bin', home / 'AppData/Roaming/npm', home / '.npm-global/bin'):
+        for file in folder.glob('*'):
+            if file.is_file():
+                add(re.sub(r'(?i)\.(?:cmd|exe|ps1|bat)$', '', file.name), 'cli')
+    skills = {name: item for name, item in found.items() if item['here'] and 'skill' in item['kinds']}
+    for name, file in tables().items():
+        if name.lower() in skills:
+            continue
+        add(name, 'entry', bool(file), file)
+        if file and file.is_relative_to(REPO / 'mcp-servers'):
+            add(name, 'server')
+        if file and file.name == 'SKILL.md' and (own := skills.get(file.parent.name.lower())):
+            found[name.lower()].update(file=own['file'], skill=own['name'])
+    return found
+
+
+def typed(text, dotted):
+    import unicodedata
+    text, kept, at, single = unicodedata.normalize('NFC', text).replace('／', '/'), [], 0, set()
+    for tag in TAG.finditer(text):
+        if tag.start() < at or tag[1] in single:
+            continue
+        end = text.find(f'</{tag[1]}', tag.end())
+        if end < 0:
+            single.add(tag[1])
+            continue
+        kept.append(text[at:tag.start()])
+        at = text.find('>', end) + 1 or len(text)
+    text = UNTYPED.sub(' ', ' '.join((*kept, text[at:])))
+    return TOKEN.sub(lambda token: ' ' if FILE_NAME.search(token[0].rstrip('.:/')) and token[0].rstrip('.:/?').removeprefix('/').lower() not in dotted else token[0], text)
+
+
+def spelled(name):
+    return re.sub(r'(?:\\-|_|\\ )+', '[-_ ]', re.escape(name))
+
+
+def named(text, cwd):
+    known, found = catalog(cwd), {}
+    text = typed(text, {name for name, item in known.items() if '.' in name and 'entry' in item['kinds']})
+    known.update({short: known[name] for short, name in ALIASES.items() if name in known})
+
+    def command(match):
+        name = match[1].rstrip('.:').lower()
+        if name in known or name not in BUILTIN:
+            found[match.start()] = known.get(ALIASES.get(name, name)) or {'name': ALIASES.get(name, name), 'kinds': [], 'here': False, 'file': ''}
+        return ' ' * len(match[0])
+
+    text = COMMAND.sub(command, text)
+    names = '|'.join(spelled(name) for name in sorted(known, key=len, reverse=True))
+    for match in re.finditer(rf'(?i)(?<![\w-])(?:{names})(?![\w-])', text) if names else ():
+        name = next(name for name in known if re.fullmatch(spelled(name), match[0], re.I))
+        near = re.search(r'(?i)(?<![\w-])(?:skill|tool|plugin)s?\W{1,3}$', text[:match.start()][-12:]) or re.match(r'(?i)\W{1,3}(?:skill|tool|plugin)s?(?![\w-])', text[match.end():][:12])
+        if name not in COMMON or near:
+            found[match.start()] = known[name]
+    return [*{item['name']: item for _, item in sorted(found.items(), key=lambda pair: pair[0])}.values()]
+
+
+def declared(text, name):
+    import unicodedata
+    return bool(re.search(rf'(?i)chưa nạp\W{{0,3}}:\W{{0,4}}{spelled(name)}(?![\w-])[^\w\n]*[,:;(–—-][^\w\n]*\w', unicodedata.normalize('NFC', text)))
+
+
+def same(one, other):
+    one, other = one.lower(), other.lower()
+    return one == other or (':' in one) != (':' in other) and one.rpartition(':')[2] == other.rpartition(':')[2]
+
+
+def plain(text):
+    return re.sub(r'[^a-zA-Z0-9]+', '', re.sub(r'(?m)^ *\d+\t', '', text))
+
+
+def operated(item, tool, given):
+    name, kinds = item['name'], {*item['kinds'], *(('plugin', 'mcp') if 'server' in item['kinds'] else ())}
+    key, called = (re.sub('[^a-zA-Z0-9]', '_', word) for word in (name, tool))
+    if 'plugin' in kinds and (str(given.get('skill') if tool == 'Skill' else given.get('subagent_type') if tool == 'Agent' else '').lstrip('/').startswith(f'{name}:')
+                              or called.startswith((f'mcp__plugin_{key}_', f'mcp__codex_apps__{key}_', f'mcp__{key}__'))):
+        return True
+    if 'mcp' in kinds and called.startswith(f'mcp__{key}_' if AGENT == 'agy' else f'mcp__{key}__'):
+        return True
+    return 'cli' in kinds and tool in ('Bash', 'PowerShell') and bool(re.search(
+        CALL + rf'(?:\w+=\S+\s+)*(?:npx(?:\.cmd)?\s+(?:-\S+\s+)*)?{re.escape(name)}(?:\.exe|\.cmd|\.ps1)?(?![\w.-])', HEREDOC.sub('', str(given.get('command', '')))))
 
 
 def above(path, name):

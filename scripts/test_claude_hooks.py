@@ -1,4 +1,3 @@
-from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
@@ -20,10 +19,15 @@ SKILL = '---\nname: x\ndescription: hidden\n---\n\nBody of {}\n'
 
 
 class Steps:
+    ready = True
+    subagent = doctor.Agent.inside
+
     def begin(self):
         super().begin()
         self.put('a.py', 'x = 1\n')
         self.git()
+        if self.ready:
+            self.prepares()
 
     def change(self, name='a.py', text='x = 2\n'):
         time.sleep(0.03)
@@ -52,13 +56,6 @@ class Player(Steps, doctor.Claude):
     def skim(self, skill=STE):
         self.read(self.skill(skill))
 
-    @contextmanager
-    def subagent(self):
-        main, self.log = self.log, self.log.with_suffix('') / 'subagents/agent-a1.jsonl'
-        self.log.parent.mkdir(parents=True)
-        yield
-        self.log = main
-
 
 class ClaudeTests(unittest.TestCase):
     agent, kind, copied, hooks = 'claude', Player, ('claude_hooks.py', 'rule_hooks.py'), 5
@@ -81,10 +78,13 @@ class ClaudeTests(unittest.TestCase):
         box.live = box.setup('install')
         return box
 
-    def player(self, box=None):
-        player = self.kind(box or self.box, self.id().split('.')[-1])
+    def player(self, box=None, ready=True):
+        player = type('Ready', (self.kind,), {'ready': ready})(box or self.box, self.id().split('.')[-1])
         self.addCleanup(lambda: self.assertEqual([], player.box.problems))
         return player
+
+    def fresh(self, box=None):
+        return self.player(box, False)
 
     def writer(self, a=None, skills=(STE,)):
         a = a or self.player(self.make(self.id().split('.')[-1]))
@@ -133,30 +133,35 @@ class ClaudeTests(unittest.TestCase):
             yield a
 
     def test_start_skill(self):
-        a = self.player()
-        for source, given in (('startup', True), ('clear', True), ('compact', True), ('resume', False), ('fork', False)):
-            text = a.start(source)
-            for skill in doctor.SKILLS[:2]:
-                self.assertEqual(given, f'Body of {skill}' in text, source)
+        a = self.fresh()
+        for text in (*(a.start(source) for source in ('startup', 'clear', 'compact', 'resume', 'fork')), *((a.agent('any'),) if self.agent == 'agy' else ())):
+            self.assertNotIn('Body of', text)
             self.assertNotIn('description: hidden', text)
-            self.assertIn('Nguồn cũ', text)
-        self.assertIn('Body of ponytail', a.agent('general-purpose'))
+            self.assertLessEqual(len(text), 2000)
+            for word in (*doctor.SKILLS, 'Nguồn cũ', 'before the first code edit'):
+                self.assertIn(word, text)
+
+    def test_start_skill_for_a_subagent(self):
+        a = self.fresh()
+        text = a.agent('general-purpose')
+        for word in ('Body of ponytail', 'Body of karpathy-guidelines', 'Nguồn cũ'):
+            self.assertIn(word, text)
+        self.assertNotIn('description: hidden', text)
         self.assertIsNone(a.agent('Explore'))
 
     def test_start_skill_that_does_not_fit_is_named(self):
-        box = self.make('long')
-        a = self.player(box)
+        a = self.fresh(self.make('long'))
         a.skill('ponytail').write_text(SKILL.format('ponytail') + 'y' * 9000, encoding='utf-8')
-        text = a.start('startup')
+        text = a.agent('general-purpose')
         self.assertLess(len(text), 10_000)
         self.assertNotIn('Body of', text)
         self.assertIn('ponytail', text)
         a.skill('ponytail').unlink()
-        text = a.start('startup')
+        text = a.agent('general-purpose')
         self.assertIn('Body of karpathy-guidelines', text)
         self.assertRegex(text, 'Not installed.*ponytail')
         a.skill('karpathy-guidelines').unlink()
-        self.assertRegex(a.start('startup'), 'Not installed.*karpathy-guidelines, ponytail')
+        self.assertRegex(a.agent('general-purpose'), 'Not installed.*karpathy-guidelines, ponytail')
 
     def test_start_notes(self):
         a = self.player()
@@ -169,6 +174,41 @@ class ClaudeTests(unittest.TestCase):
         text = a.start('resume')
         for word in words:
             self.assertIn(word, text)
+        a.put(f'specs/002-{"x" * 80}/tasks.md', '- [ ] T1\n')
+        self.assertLessEqual(len(a.start('startup')), 2000)
+
+    def test_start_named(self):
+        a = self.fresh()
+        self.assertIsNone(a.heard)
+        a.request('dùng skill Ponytail và plugin pager, xong hỏi atlas rồi chạy pagerctl, /no-such-skill secretword')
+        lines = [line for line in a.heard.splitlines() if line.startswith('- ')]
+        for line, name, way in zip(lines, ('ponytail', 'pager', 'atlas', 'pagerctl', 'no-such-skill'), (self.how(a, 'ponytail'), 'plugin', 'server', 'run', 'Chưa nạp: no-such-skill'), strict=True):
+            self.assertIn(name, line)
+            self.assertIn(way, line)
+        self.assertNotIn('Body of', a.heard)
+        self.assertNotIn('secretword', a.heard)
+        a.request('thêm karpathy guidelines và ponytail')
+        self.assertIn('karpathy-guidelines', a.heard)
+        self.assertNotIn('ponytail', a.heard)
+        a.request('<task-notification>graphify, pagerctl</task-notification>')
+        self.assertIsNone(a.heard)
+        self.assertIsNone(a.stop())
+        rows = self.rows(a)
+        self.assertNotIn('secretword', json.dumps(rows))
+        self.assertIn(['ponytail', 'pager', 'atlas', 'pagerctl', 'no-such-skill'], [row.get('named') for row in rows])
+        a.request('dùng skill của dự án')
+        self.assertIsNone(a.heard)
+
+    def test_start_named_skill_of_the_project(self):
+        a = self.fresh()
+        a.put(f'{".claude" if self.agent == "claude" else ".agents"}/skills/shop-rules/SKILL.md', 'Body of shop\n')
+        a.request('theo shop rules')
+        self.assertIn('skill: shop-rules' if self.agent == 'claude' else '/skills/shop-rules/SKILL.md', a.heard)
+
+    def test_start_named_after_the_command_of_the_owner(self):
+        a = self.fresh()
+        a.types('ponytail')
+        self.assertIn('already', a.heard)
 
     def test_gate_research(self):
         a = self.player()
@@ -227,6 +267,229 @@ class ClaudeTests(unittest.TestCase):
         a = self.player()
         a.log.unlink()
         self.assertIsNone(a.ask_write('b.py', 'x = 1\n'))
+
+    def test_gate_skill(self):
+        a = self.fresh()
+        a.lookup()
+        call = a.writing('b.py', 'x = 1\n')
+        for _ in range(2):
+            said = a.ask(*call)
+            for skill in doctor.SKILLS:
+                self.assertIn(self.how(a, skill), said)
+        self.assertNotIn('Nguồn cũ', said)
+        a.load('ponytail')
+        a.load('karpathy-guidelines', ok=False)
+        a.skim('karpathy-guidelines')
+        a.say('Chưa nạp: karpathy-guidelines, không cần')
+        said = a.ask(*call)
+        self.assertIn('karpathy-guidelines', said)
+        self.assertNotIn('ponytail', said)
+        self.assertEqual([[*doctor.SKILLS]] * 2 + [['karpathy-guidelines']], [row['missing'] for row in self.rows(a) if 'missing' in row])
+        self.assertIsNone(a.ask_write('data.txt', 'x'))
+        self.assertIsNone(a.ask_write(a.box.temp / 'b.py', 'x = 1\n'))
+        a.load('karpathy-guidelines')
+        self.assertIsNone(a.ask(*call))
+        a.stop()
+        a.request('the next request')
+        a.lookup()
+        self.assertIsNone(a.ask(*call))
+
+    def test_gate_skill_after_compaction(self):
+        a = self.player()
+        a.lookup()
+        call = a.writing('b.py', 'x = 1\n')
+        self.assertIsNone(a.ask(*call))
+        a.start('compact')
+        self.assertIn('ponytail', a.ask(*call) or '')
+        a.prepares()
+        self.assertIsNone(a.ask(*call))
+        a.start('resume')
+        self.assertIsNone(a.ask(*call))
+
+    def test_gate_skill_and_a_subagent(self):
+        a = self.fresh()
+        with a.subagent():
+            a.lookup()
+            self.assertIsNone(a.ask_write('b.py', 'x = 1\n'))
+            a.prepares()
+        self.assertIn('ponytail', a.ask_write('b.py', 'x = 1\n') or '')
+
+    def test_gate_skill_when_a_skill_is_not_installed(self):
+        a = self.fresh(self.make('absent'))
+        a.lookup()
+        a.skill('ponytail').unlink()
+        said = a.ask_write('b.py', 'x = 1\n')
+        self.assertIn('karpathy-guidelines', said)
+        self.assertNotIn('ponytail', said)
+        a.load('karpathy-guidelines')
+        for _ in range(2):
+            self.assertIsNone(a.ask_write('b.py', 'x = 1\n'))
+        self.assertEqual(1, len(a.notices))
+        self.assertIn('ponytail', a.notices[0])
+        a.change()
+        a.test()
+        self.assertIsNone(a.stop(said=CLOSING))
+
+    def test_gate_skill_at_the_end_of_the_turn(self):
+        a = self.fresh()
+        a.lookup()
+        a.change()
+        a.test()
+        said = a.stop(said=CLOSING)
+        self.assertRegex(said, r'karpathy-guidelines and ponytail[^\n]*a\.py')
+        self.assertEqual(['code-skills'], next(row['left'] for row in self.rows(a) if row.get('left')))
+        a.stop(again=True)
+        a.request()
+        a.change('data.txt', 'x\n')
+        self.assertIsNone(a.stop())
+        a.request()
+        a.lookup()
+        a.change('early.py', 'x = 1\n')
+        a.prepares()
+        a.change('late.py', 'x = 1\n')
+        a.test()
+        said = a.stop(said=CLOSING)
+        self.assertIn('early.py', said)
+        self.assertNotIn('late.py', said.split('Still open')[1])
+
+    def test_gate_skill_at_the_end_after_compaction(self):
+        a = self.player()
+        a.lookup()
+        a.change('early.py', 'x = 1\n')
+        a.start('compact')
+        a.change('late.py', 'x = 1\n')
+        a.test()
+        said = (a.stop(said=CLOSING) or '').partition('Still open')[2]
+        self.assertIn('late.py', said)
+        self.assertNotIn('early.py', said)
+
+    def test_gate_skill_at_the_end_for_code_of_a_subagent(self):
+        a = self.fresh()
+        with a.subagent():
+            a.lookup()
+            a.change()
+            a.test()
+        self.assertIsNone(a.stop(said=CLOSING))
+
+    def test_gate_skill_without_a_transcript(self):
+        a = self.fresh()
+        a.log.unlink()
+        self.assertIsNone(a.ask_write('b.py', 'x = 1\n'))
+        if self.agent != 'agy':
+            a.change()
+            self.assertNotIn('ponytail', a.stop() or '')
+
+    def test_gate_named(self):
+        a = self.fresh()
+        a.request('dùng skill ponytail làm việc này')
+        call = a.writing('data.txt', 'x')
+        a.load('ponytail', ok=False)
+        a.load('karpathy-guidelines')
+        a.skim('ponytail')
+        for _ in range(2):
+            self.assertIn(self.how(a, 'ponytail'), a.ask(*call) or '')
+        self.assertEqual([['named']] * 2, [row['missing'] for row in self.rows(a) if 'missing' in row])
+        self.assertEqual([['ponytail']] * 2, [row['unloaded'] for row in self.rows(a) if 'missing' in row])
+        self.assertIsNone(a.ask_write(a.box.temp / 'data.txt', 'x'))
+        a.load('ponytail')
+        self.assertIsNone(a.ask(*call))
+        a.stop()
+        a.request('dùng skill ponytail lần nữa')
+        self.assertIsNone(a.ask(*call))
+        a.stop()
+        a.request('không nêu tên')
+        self.assertIsNone(a.ask(*call))
+
+    def test_gate_named_plugin_and_tools(self):
+        a = self.fresh()
+        for text, use in (('dùng plugin pager', a.opens_page), ('hỏi atlas', a.calls_server), ('chạy pagerctl', lambda: a.runs('pagerctl --list'))):
+            use()
+            a.stop()
+            a.request(text)
+            self.assertIsNotNone(a.ask_write('data.txt', 'x'), f'{text}: a use in an earlier request does not count')
+            a.runs('echo pagerctl')
+            self.assertIsNotNone(a.ask_write('data.txt', 'x'), text)
+            use()
+            self.assertIsNone(a.ask_write('data.txt', 'x'), text)
+        a.stop()
+        a.request('hỏi atlas rồi chạy pagerctl')
+        a.runs('pagerctl --list', ok=False)
+        a.calls_server(ok=False)
+        self.assertIsNotNone(a.ask_write('data.txt', 'x'), 'a failed call does not count')
+
+    def test_gate_named_needs_one_item(self):
+        a = self.fresh()
+        a.request('dùng skill ponytail và karpathy-guidelines')
+        self.assertIn('karpathy-guidelines', a.ask_write('data.txt', 'x'))
+        a.load('ponytail')
+        self.assertIsNone(a.ask_write('data.txt', 'x'))
+        a.change('data.txt', 'x\n')
+        self.assertIn('karpathy-guidelines', a.stop())
+
+    def test_gate_named_by_a_subagent(self):
+        a = self.fresh()
+        a.request('dùng skill ponytail')
+        with a.subagent():
+            self.assertIsNotNone(a.ask_write('data.txt', 'x'))
+            a.load('ponytail')
+        self.assertIsNone(a.ask_write('data.txt', 'x'))
+
+    def test_gate_named_after_the_command_of_the_owner(self):
+        a = self.fresh()
+        a.types('ponytail')
+        self.assertIsNone(a.ask_write('data.txt', 'x'))
+        a.stop()
+        a.types('pager:page-out')
+        self.assertIsNone(a.ask_write('data.txt', 'x'))
+
+    def test_gate_named_and_the_other_steps_refuse_once(self):
+        a = self.writer(self.fresh(self.make('steps')), (ICM, STE))
+        a.request('theo icm và ponytail')
+        said = a.ask_write('b.py', 'x = 1\n')
+        self.assertIn('Nguồn cũ', said)
+        self.assertEqual(1, said.count(self.how(a, 'ponytail')), said)
+        said = a.ask_write('docs/new.md', 'New text.\n')
+        for skill in (ICM, STE):
+            self.assertEqual(1, said.count(self.how(a, skill)), said)
+        self.assertEqual([['research', 'named', *doctor.SKILLS], ['named', ICM, STE]], [row['missing'] for row in self.rows(a) if 'missing' in row])
+
+    def test_gate_named_with_a_line(self):
+        a = self.fresh()
+        a.say('Chưa nạp: no-such-skill, dòng của yêu cầu trước')
+        a.stop()
+        time.sleep(1.1 if self.agent == 'agy' else 0)
+        a.request('/no-such-skill rồi ponytail')
+        for line in ('', 'Chưa nạp: no-such-skill', 'Chưa nạp: no-such-skill, chưa cài', 'Chưa nạp: ponytail-audit, chưa cài'):
+            a.say(line)
+            self.assertIsNotNone(a.ask_write('data.txt', 'x'), line)
+        a.say('Chưa nạp: ponytail, chủ máy bảo không dùng')
+        self.assertIsNone(a.ask_write('data.txt', 'x'))
+        a.lookup()
+        self.assertIn('ponytail', a.ask_write('b.py', 'x = 1\n') or '', 'the line does not open GATE-SKILL')
+
+    def test_gate_named_lets_other_edits_pass(self):
+        a = self.fresh()
+        for text in ('hỏi codex về research', 'xem /tmp/ponytail/x và [ponytail](https://x.y)', '```\nponytail\n```'):
+            a.request(text)
+            self.assertIsNone(a.heard, text)
+            self.assertIsNone(a.ask_write('data.txt', 'x'), text)
+            a.stop()
+        a.request('dùng skill ponytail')
+        self.assertIsNone(a.ask_write(a.box.home / 'outside.txt', 'x'))
+        a.log.unlink()
+        self.assertIsNone(a.ask_write('data.txt', 'x'))
+        self.assertTrue(any('blind' in row for row in self.rows(a)))
+
+    def test_gate_named_and_all_other_codes_are_silent_after_the_loads(self):
+        a = self.fresh()
+        a.request('dùng skill ponytail và chạy pagerctl')
+        a.prepares()
+        a.runs('pagerctl --list')
+        a.lookup()
+        self.assertIsNone(a.ask_write('a.py', 'x = 2\n'))
+        a.change()
+        a.test()
+        self.assertIsNone(a.stop(said=CLOSING))
 
     def test_gate_ste(self):
         a = self.writer()
@@ -644,6 +907,119 @@ class ClaudeTests(unittest.TestCase):
             self.assertEqual(1, said.count(f'new{number}.md:1'), said)
             self.assertEqual((whole, whole), ('check-icm.ps1' in said, 'old.md:9:1' in said), said)
 
+    def shelved(self):
+        a = self.own_repo()
+        repo = a.project
+        for name, text in {'skills/CONTEXT.md': f'{doctor.TABLE}| `sample-pack` | [open](sample-pack/README.md) | x |\n| `shop-pack` | [open](shop-pack/skills/shop-rules/SKILL.md) | x |\n| `bare-pack` | none | x |\n',
+                           'mcp-servers/CONTEXT.md': f'{doctor.TABLE}| `map-server` | [open](map-server/README.md) | x |\n', 'skills/sample-pack/README.md': doctor.GUIDE,
+                           'skills/shop-pack/skills/shop-rules/SKILL.md': doctor.GUIDE, 'mcp-servers/map-server/README.md': doctor.GUIDE}.items():
+            a.put(name, text)
+        a.put(a.skill('shop-rules'), SKILL.format('shop'))
+        a.project = repo.parent / 'other'
+        a.put('data.txt', 'x\n')
+        a.git()
+        self.settle(a)
+        return a, repo
+
+    def test_named_item_of_a_table(self):
+        a, repo = self.shelved()
+        entry = repo / 'skills/sample-pack/README.md'
+        a.request('làm theo sample-pack')
+        self.assertIn(entry.as_posix(), a.heard)
+        a.shows(entry, 20)
+        a.shows(entry, ok=False)
+        a.shows(repo / 'mcp-servers/map-server/README.md', 20)
+        self.assertIn(entry.as_posix(), a.ask_write('data.txt', 'y') or '')
+        a.shows(entry)
+        for text in (None, 'làm tiếp theo sample-pack'):
+            if text:
+                a.stop()
+                a.request(text)
+            self.assertIsNone(a.ask_write('data.txt', 'y'), text)
+
+    def test_named_item_of_a_table_that_was_read_before(self):
+        a, repo = self.shelved()
+        a.shows(repo / 'skills/sample-pack/README.md')
+        a.stop()
+        a.request('làm theo sample-pack')
+        self.assertIsNone(a.ask_write('data.txt', 'y'))
+
+    def test_named_item_of_a_table_with_an_installed_skill(self):
+        a, repo = self.shelved()
+        a.request('làm theo shop-pack')
+        self.assertIn(self.how(a, 'shop-rules'), a.heard)
+        if self.agent == 'claude':
+            a.shows(repo / 'skills/shop-pack/skills/shop-rules/SKILL.md')
+        self.assertIn(self.how(a, 'shop-rules'), a.ask_write('data.txt', 'y') or '')
+        a.load('shop-rules')
+        self.assertIsNone(a.ask_write('data.txt', 'y'))
+
+    def test_named_server_of_a_table(self):
+        a, _ = self.shelved()
+        a.calls_server(name='map-server')
+        a.stop()
+        a.request('hỏi map-server')
+        self.assertIsNotNone(a.ask_write('data.txt', 'y'))
+        a.calls_server(name='map-server')
+        self.assertIsNone(a.ask_write('data.txt', 'y'))
+
+    def test_named_item_of_a_table_without_an_entry_file(self):
+        a, _ = self.shelved()
+        a.request('làm theo bare-pack')
+        self.assertIn('Chưa nạp: bare-pack', a.heard)
+        a.say('Chưa nạp: bare-pack, bảng không có tệp vào')
+        self.assertIsNone(a.ask_write('data.txt', 'y'))
+
+    def test_named_item_of_a_table_at_the_end(self):
+        a, repo = self.shelved()
+        a.request('làm theo sample-pack')
+        a.change('data.txt', 'y\n')
+        self.assertIn('sample-pack', a.stop() or '')
+        a.stop(again=True)
+        a.request('làm theo sample-pack')
+        a.shows(repo / 'skills/sample-pack/README.md')
+        a.change('data.txt', 'z\n')
+        self.assertIsNone(a.stop())
+
+    def test_stop_named(self):
+        a = self.fresh()
+        a.request('dùng skill ponytail và chạy pagerctl')
+        a.change('data.txt', 'x\n')
+        a.say('Chưa nạp: ponytail, dòng ở giữa lượt')
+        said = a.stop(said='Xong.\nChưa nạp: pagerctl, chưa cần')
+        self.assertIn('ponytail', said)
+        self.assertNotIn('pagerctl', said)
+        self.assertEqual(['named'], next(row['left'] for row in self.rows(a) if row.get('left')))
+        self.assertIsNone(a.stop())
+        a.request('dùng skill ponytail')
+        a.change('data.txt', 'y\n')
+        self.assertIsNone(a.stop(said='Chưa nạp: ponytail, chủ máy bảo không dùng'))
+        a.request('dùng skill ponytail')
+        a.load('ponytail')
+        a.change('data.txt', 'z\n')
+        self.assertIsNone(a.stop())
+
+    def test_stop_named_without_a_change(self):
+        a = self.fresh()
+        a.request('dùng skill ponytail')
+        self.assertIsNone(a.stop())
+
+    def test_stop_named_sees_a_commit(self):
+        a = self.fresh()
+        a.request('dùng skill ponytail')
+        a.change('data.txt', 'x\n')
+        a.git()
+        self.assertIn('ponytail', a.stop() or '')
+
+    def test_stop_named_is_one_item_of_the_reminder(self):
+        a = self.fresh()
+        a.request('chạy pagerctl')
+        a.change()
+        said = a.stop()
+        for word in ('no test run', 'pagerctl', 'karpathy-guidelines and ponytail'):
+            self.assertIn(word, said)
+        self.assertIsNone(a.stop())
+
     def test_stop_once(self):
         a = self.player()
         a.change(text='x = 2  # why\n')
@@ -781,6 +1157,7 @@ class ClaudeTests(unittest.TestCase):
     def test_audit_names_a_turn_without_a_snapshot(self):
         a = self.player()
         a.sid = uuid.uuid4().hex
+        a.prepares()
         a.lookup()
         a.write('a.py', 'x = 2\n')
         self.assertIsNone(a.stop())

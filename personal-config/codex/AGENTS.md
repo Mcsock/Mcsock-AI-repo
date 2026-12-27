@@ -30,7 +30,8 @@ Do not load it for the standard source tree of a framework. Do not load it for a
 - Report the important findings and the edge cases.
 
 ### Code
-- Obey `karpathy-guidelines` and `ponytail` for all code. A hook puts them in the context at session start and after compaction. Load them only if they are missing.
+- Obey `karpathy-guidelines` and `ponytail` for all code. Read all of each `SKILL.md` before the first code edit, and again after a compaction. A hook refuses the edit until then.
+- A session without code edits does not need these two skills. A subagent that can write code gets them from a hook.
 - Load other skills only if the step needs them.
 - Put the `shortcut:` notes of `ponytail` in the reply, not in the code.
 - If you changed code, end the reply with two lines. `Nguồn:` tells what you reused and from where. `Edge case:` tells which edge cases are known and which test covers each one.

@@ -12,6 +12,8 @@ description: 13 vendored design repos plus 3 cross-references.
 
 Open one entry. Do not search all of a vendored repo. The folder names must match `scripts/sync-upstream.ps1`.
 
+The hooks read the names and the entries from this table. Each vendored repo of this folder must have a row.
+
 | Name | Entry | Load when |
 |---|---|---|
 | `impeccable` | [open](impeccable/.agents/skills/impeccable/SKILL.md) | Deep UI critique and polish |

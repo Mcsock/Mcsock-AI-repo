@@ -12,18 +12,15 @@ import codex_hooks as codex
 import rule_hooks as rules
 
 HOME = (Path.home() / '.gemini/config').resolve()
+rules.AGENT = 'agy'
 rules.SKILLS, rules.STATE, rules.SETTINGS = HOME / 'skills', HOME / 'mcsock-hooks/state', HOME / 'hooks.json'
 GROUP = 'mcsock-rules'
 EXIT = re.compile(r'\A(?:Duration: [^\r\n]+\r?\n)?Command exited with code (-?\d+)\.(?:\r?\n|\Z)')
 OUTPUT_HEAD = re.compile(r'\A\r?\n?Command output:\r?\n')
 
 
-def bare(pattern, start='^mcp__'):
-    return pattern.pattern.removeprefix(start).rstrip('$')
-
-
 WATCH = '^(?:write_file|edit_file)$'
-WATCH_POST = f'^(?:run_command|read_file|search_web|read_url_content|call_mcp_tool|mcp_(?:{bare(codex.RESEARCH_TOOL)}|{bare(codex.BROWSE_TOOL)}))$'
+WATCH_POST = '^(?:run_command|read_file|search_web|read_url_content|call_mcp_tool|mcp_.+)$'
 DELEGATED = '<run_permissions>'
 STEPS = """The user's standing rules for code work. Hooks check them.
 - Claude Code gave you this task and did the research. Reuse what the project already has.
@@ -84,7 +81,7 @@ def translate_output(event, out):
         return {'decision': 'deny', 'reason': inner.get('permissionDecisionReason', '')}
     if event == 'PreToolUse' and out.get('systemMessage'):
         return {'decision': 'allow', 'reason': out['systemMessage']}
-    if event == 'SessionStart' and inner.get('additionalContext'):
+    if event in ('SessionStart', 'PreInvocation') and inner.get('additionalContext'):
         return {'injectSteps': [{'systemMessage': {'systemMessage': inner['additionalContext']}}]}
     if out.get('decision') == 'block':
         return {'decision': 'continue', 'reason': out.get('reason', '')}
@@ -133,8 +130,9 @@ def prompt(data):
     turn = lean.load(session)
     if data.get('agent_id') or turn.get('open') and turn.get('input') == data['turn_id']:
         return
-    lean.prompt({**data, 'prompt': data['prompt'].removeprefix(DELEGATED)})
+    said = lean.prompt({**data, 'prompt': data['prompt'].removeprefix(DELEGATED)})
     lean.save(session, {**lean.load(session), 'input': data['turn_id']})
+    return said
 
 
 def stop(raw, data, kind):
@@ -150,7 +148,9 @@ def stop(raw, data, kind):
 
 def handle(raw, data):
     event, kind = data['hook_event_name'], run_type(data)
+    codex.seen(data)
     if kind:
+        lean.items_in = lambda data: []
         lean.STEPS = STEPS
         lean.researched = lambda data, since: 'delegated'
         lean.check_links = lambda *_: None

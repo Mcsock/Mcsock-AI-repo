@@ -56,23 +56,28 @@ A document is an `.md` file in a Git project. An agent MUST write each document 
 
 #### Load
 
-A load is a call that completes without an error. If the agent reads a `SKILL.md`, a template or a document and then does the steps by hand, this MUST NOT count.
+A load is a call that completes without an error. If the agent reads a `SKILL.md`, a template or a document and then does the steps by hand, this MUST NOT count. The only exceptions are the entry file of an ICM table, as this section tells, and the differences in section VI.
 
 - Skill: the agent starts it with the `Skill` tool, or the owner types its `/` command. The load is valid for the full session.
 - Plugin: the agent starts a command, a skill or an agent of that plugin in this request.
 - Tool: the agent runs that CLI, or calls a tool of that MCP server, in this request.
+- Item of an ICM table: this applies if no installed skill has the name of the item.
+  - If the entry file in the table is the `SKILL.md` of an installed skill, the agent loads that skill.
+  - If not, the agent reads the full entry file. The read is valid for the full session.
+  - If the item is also a plugin, CLI or MCP server on this computer, its use in this request also counts.
 
 #### Name
 
 A request names an item if the words that the owner typed contain one of these:
 
 - The name of a skill, plugin, CLI or MCP server on this computer.
+- A name in the first column of an ICM table. The ICM tables are the tables in the `CONTEXT.md` of `skills/`, `design/`, `mcp-servers/` and `tools/` of this repo. This applies in each project, also if the item is not installed.
 - A command in the form `/name`, also if it is not installed.
 
 These rules apply:
 
 - Upper case and lower case, hyphen and space, and `/` and `／` MUST be equal. `icm` means `icm-architect`.
-- Some names are also common words (`research`, `run`, `docs`) or names of agents (`codex`, `gemini`, `claude`). They count only with `/` before them, or with the word skill, tool or plugin next to them.
+- Some names are also common words (`research`, `run`, `docs`), names of agents (`codex`, `gemini`, `claude`) or names of software libraries (`tailwindcss`, `three.js`, `motion`). They count only with `/` before them, or with the word skill, tool or plugin next to them.
 - The agent loads each item at the first step that needs it. Thus GATE-NAMED needs only one loaded item, and STOP-NAMED needs all of them.
 - If an item is not in the session, the agent MUST write the line `Chưa nạp:` immediately. It MUST NOT do the work by hand without that line.
 
@@ -144,4 +149,4 @@ This constitution has priority over the hook guides and the hook code. If they d
 - **Version**: MAJOR if you remove a code or change its meaning. MINOR if you add a code or a section. PATCH if you change only the words.
 - **Compliance**: Each change to hook code MUST include the result of the doctor. Do not make a rule weaker to get a pass.
 
-**Version**: 5.1.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-27
+**Version**: 6.0.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-27

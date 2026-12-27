@@ -56,6 +56,155 @@ class RuleTests(unittest.TestCase):
     def changed(self, base):
         return sorted(rules.changed_code(self.project, base, rules.work_state(self.project)))
 
+    def computer(self):
+        put = lambda name, text='x\n': ((self.home / name).parent.mkdir(parents=True, exist_ok=True), (self.home / name).write_text(text, encoding='utf-8'))
+        for name in ('.claude/skills/icm-architect', '.claude/skills/ponytail', '.claude/skills/speckit-specify', '.claude/skills/research', '.claude/skills/code-review',
+                     '.claude/skills/graphify', '.claude/skills/agent-desktop', '.codex/skills/ponytail', '.codex/skills/.system/imagegen', '.gemini/config/skills/ponytail',
+                     '.gemini/config/plugins/flutter/skills/dart-run', 'my project/.claude/skills/shop-rules', 'my project/.agents/skills/cart-rules',
+                     '.codex/plugins/cache/market/pager/1.0/skills/page-out', 'cache/codex/skills/codex-prompting', 'cache/off/skills/off-skill'):
+            put(f'{name}/SKILL.md')
+        for name in ('cache/codex/commands/review.md', '.claude/commands/ship.md', '.local/bin/specify.exe', '.local/bin/graphify.cmd', '.local/bin/rizin', 'AppData/Roaming/npm/ctx7.ps1',
+                     'AppData/Roaming/npm/codex.cmd', 'AppData/Roaming/npm/codex.ps1'):
+            put(name)
+        put('.claude/plugins/installed_plugins.json', json.dumps({'plugins': {f'{name}@m': [{'installPath': str(self.home / 'cache' / name)}] for name in ('codex', 'off')}}))
+        put('.claude/settings.json', json.dumps({'enabledPlugins': {'codex@m': True, 'off@m': False}}))
+        put('.claude.json', json.dumps({'mcpServers': {'atlas': {}}}))
+        put('my project/.mcp.json', json.dumps({'mcpServers': {'shop db': {}}}))
+        put('.codex/config.toml', '[mcp_servers.rea]\ncommand = "x"\n[plugins."pager@market"]\nenabled = true\n')
+        put('.gemini/config/mcp_config.json', json.dumps({'mcpServers': {'maps': {}}}))
+        self.git('init', '-q')
+
+    def tables(self):
+        head = '# shelf\n\n| not | a row |\n\n| Name | Entry | Load when |\n|---|:--|---|\n'
+        for name, text in {'skills/CONTEXT.md': head + '| `sample-pack` | [open](sample-pack/README.md) | x |\n| `ponytail` | [open](ponytail/README.md) | x |\n'
+                                                       '| `flow-pack` | [open](flow-pack/skills/graphify/SKILL.md) | x |\n| plain-pack | none | x |\n| `gone-pack` | [open](gone/README.md) | x |\n\n| `late` | x |\n',
+                           'design/CONTEXT.md': head + '| `sample-pack` | [open](other.md) | x |\n| `scene.js` | [open](scene.js/llms.txt) | x |\n| `far-pack` | [open](../mcp-servers/map-server/README.md) | x |\n',
+                           'mcp-servers/CONTEXT.md': head + '| `map-server` | [open](map-server/README.md) | x |\n| `rea` | [open](rea/README.md) | x |\n',
+                           **dict.fromkeys(('skills/sample-pack/README.md', 'skills/ponytail/README.md', 'skills/flow-pack/skills/graphify/SKILL.md', 'design/other.md', 'design/scene.js/llms.txt',
+                                            'mcp-servers/map-server/README.md', 'mcp-servers/rea/README.md'), 'x\n')}.items():
+            path = self.home / 'repo' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+
+    def of(self, agent, repo=None):
+        own = {'claude': '.claude/skills', 'codex': '.codex/skills', 'agy': '.gemini/config/skills'}
+        return patch.multiple(rules, REPO=repo or self.home / 'repo', AGENT=agent, SKILLS=self.home / own[agent], SETTINGS=self.home / '.claude/settings.json')
+
+    def names(self, text, agent='claude', repo=None):
+        with patch.object(Path, 'home', return_value=self.home), self.of(agent, repo):
+            return [item['name'] for item in rules.named(text, self.project)]
+
+    def test_names_in_a_request(self):
+        self.computer()
+        for text, wanted in (('dùng skill icm-architect rồi ponytail', ['icm-architect', 'ponytail']), ('ICM Architect, PONYTAIL và ponytail', ['icm-architect', 'ponytail']),
+                             ('theo icm nhé', ['icm-architect']), ('dùng agent desktop mở app', ['agent-desktop']), ('dùng `ponytail`, **graphify**.', ['ponytail', 'graphify']),
+                             ('/ponytail sửa theo graphify', ['ponytail', 'graphify']), ('gọi ／speckit-specify', ['speckit-specify']), ('Chạy specify, gọi /speckit-specify', ['speckit-specify']),
+                             ('/no-such-skill làm đi', ['no-such-skill']), ('/codex:review', ['codex:review']), ('chạy codex:codex-prompting', ['codex:codex-prompting']), ('dùng rizin và ctx7', ['rizin', 'ctx7']),
+                             ('theo shop-rules và cart-rules', ['shop-rules', 'cart-rules']), ('/research', ['research']), ('dùng skill research', ['research']), ('`research` skill', ['research']),
+                             ('plugin codex', ['codex']), ('dùng tool specify', ['specify']), ('hỏi atlas và shop db', ['atlas', 'shop db']), ('/ship', ['ship']), ('/code-review', ['code-review'])):
+            self.assertEqual(wanted, self.names(unicodedata.normalize('NFD', text)), text)
+
+    def test_names_that_do_not_count(self):
+        self.computer()
+        self.assertEqual([], [text for text in (
+            'hỏi codex và claude về research', 'chạy lại git push', 'dùng python', 'review giúp tôi, rồi code review', 'speckit là gì', '/compact', '/tmp/x và /c/Users', 'a/ponytail/b', r'C:\x\ponytail',
+            'https://github.com/x/ponytail', '[ponytail](https://x.y)', '```\nponytail\n```', '<pasted_content id="a1">\nponytail <b>\n</pasted_content id="a1">', 'mở ponytail.md và icm-architect.zip',
+            'my-ponytail, ponytails, ponytail-extra', '<task-notification>graphify</task-notification>', 'off-skill và off', 'skills/ponytail', '~/.claude/skills/ponytail', 'v1/ponytail',
+            '<b>', 'pager và flutter', '') if self.names(text)])
+
+    def test_names_of_each_agent(self):
+        self.computer()
+        with patch.object(Path, 'home', return_value=self.home):
+            for agent, name, kinds, here in (('claude', 'ponytail', ['skill'], True), ('claude', 'graphify', ['skill', 'cli'], True), ('claude', 'imagegen', ['skill'], False), ('claude', 'codex', ['plugin', 'cli'], True),
+                                             ('codex', 'speckit-specify', ['skill'], False), ('codex', 'graphify', ['cli'], True), ('codex', 'pager', ['plugin'], True), ('codex', 'pager:page-out', ['skill'], True),
+                                             ('codex', 'rea', ['mcp'], True), ('codex', 'imagegen', ['skill'], True), ('codex', 'cart-rules', ['skill'], True), ('codex', 'shop-rules', ['skill'], False),
+                                             ('agy', 'flutter', ['plugin'], True), ('agy', 'flutter:dart-run', ['skill'], True), ('agy', 'maps', ['mcp'], True), ('agy', 'cart-rules', ['skill'], True)):
+                with self.of(agent):
+                    item = rules.catalog(self.project)[name]
+                    self.assertEqual((kinds, here), (item['kinds'], item['here']), (agent, name))
+                    self.assertEqual(here and 'skill' in kinds, Path(item['file']).name == 'SKILL.md', (agent, name))
+            with self.of('codex'):
+                self.assertFalse({'atlas', 'maps', 'flutter'} & {*rules.catalog(self.project)})
+
+    def test_names_in_the_tables(self):
+        self.computer()
+        self.assertEqual([], self.names('theo sample-pack, map-server'), 'no table')
+        self.tables()
+        for agent in ('claude', 'codex', 'agy'):
+            self.assertEqual(['sample-pack', 'map-server', 'plain-pack', 'gone-pack', 'scene.js', 'ponytail'],
+                             self.names('theo Sample Pack, map-server, plain-pack, gone-pack, scene.js. rồi ponytail, late, not', agent), agent)
+        self.assertEqual(['scene.js'], self.names('/scene.js'))
+        self.assertEqual([], self.names('mở src/scene.js, ./scene.js, scene.json, my-scene.js và sample-pack.md'))
+        with patch.object(rules, 'COMMON', {*rules.COMMON, 'scene.js'}):
+            for text, wanted in (('viết cảnh bằng scene.js', []), ('dùng skill scene.js', ['scene.js']), ('/scene.js', ['scene.js'])):
+                self.assertEqual(wanted, self.names(text), text)
+
+    def test_items_of_the_tables(self):
+        self.computer()
+        self.tables()
+        repo = self.home / 'repo'
+        flow = {'claude': (['entry'], True, self.home / '.claude/skills/graphify/SKILL.md', 'graphify')}
+        with patch.object(Path, 'home', return_value=self.home):
+            for agent in ('claude', 'codex', 'agy'):
+                with self.of(agent):
+                    found = rules.catalog(self.project)
+                    for name, wanted in (('sample-pack', (['entry'], True, repo / 'skills/sample-pack/README.md', None)), ('flow-pack', flow.get(agent, (['entry'], True, repo / 'skills/flow-pack/skills/graphify/SKILL.md', None))),
+                                         ('plain-pack', (['entry'], False, '', None)), ('gone-pack', (['entry'], False, '', None)), ('map-server', (['entry', 'server'], True, repo / 'mcp-servers/map-server/README.md', None)),
+                                         ('far-pack', (['entry', 'server'], True, repo / 'mcp-servers/map-server/README.md', None)),
+                                         ('rea', ([*(['mcp'] if agent == 'codex' else []), 'entry', 'server'], True, repo / 'mcp-servers/rea/README.md', None))):
+                        item = found[name]
+                        self.assertEqual(wanted, (item['kinds'], item['here'], item['file'] and Path(item['file']), item.get('skill')), (agent, name))
+                    self.assertEqual(['skill'], found['ponytail']['kinds'], agent)
+
+    def test_all_names_of_the_real_tables(self):
+        self.computer()
+        rows = [name for shelf in rules.SHELVES for name in re.findall(r'(?m)^\| `([^`]+)`', (rules.REPO / shelf / 'CONTEXT.md').read_text(encoding='utf-8'))]
+        names, repo = [*dict.fromkeys(rows)], rules.REPO
+        libraries = ['astryx', 'shadcn-ui', 'tailwindcss', 'magicui', 'motion', 'manim', 'three.js', 'excalidraw', 'rembg']
+        self.assertGreaterEqual(len(names), 35)
+        for agent in ('claude', 'codex', 'agy'):
+            self.assertEqual(names, self.names(', '.join(f'skill {name}' for name in names), agent, repo), agent)
+            self.assertEqual(names, self.names(', '.join(f'/{name}' for name in names), agent, repo), agent)
+            self.assertEqual([name for name in names if name not in libraries], self.names('; '.join(names), agent, repo), agent)
+            with patch.object(Path, 'home', return_value=self.home), self.of(agent, repo):
+                found = rules.catalog(self.project)
+                self.assertEqual([], [name for name in names if not found[name]['here'] or not Path(found[name]['file']).is_file()], agent)
+
+    def test_names_when_a_list_cannot_be_read(self):
+        self.computer()
+        for name in ('.claude/plugins/installed_plugins.json', '.claude.json', 'my project/.mcp.json', '.codex/config.toml', '.gemini/config/mcp_config.json'):
+            (self.home / name).write_text('[broken', encoding='utf-8')
+        for agent in ('claude', 'codex', 'agy'):
+            self.assertEqual(['ponytail', 'rizin', 'nothing-here'], self.names('ponytail, rizin, /nothing-here', agent), agent)
+
+    def test_names_in_a_long_request(self):
+        self.computer()
+        for text in ('<b>' * 60_000, '<b></b>' * 30_000, 'a/' * 90_000, '`' * 180_000, 'ponytai ' * 25_000):
+            begun = time.perf_counter()
+            self.names(text)
+            self.assertLess(time.perf_counter() - begun, 2, text[:9])
+
+    def test_line_for_an_item_that_is_not_loaded(self):
+        for text, name, counts in (('Chưa nạp: ponytail, chưa cài', 'ponytail', True), ('**Chưa nạp:** `ponytail` - chưa cài', 'ponytail', True), ('- Chưa nạp: /codex:review, chỉ bạn gọi được', 'codex:review', True),
+                                   ('chưa nạp: Agent Desktop: không có màn hình', 'agent-desktop', True), (unicodedata.normalize('NFD', 'Chưa nạp: ponytail, chưa cài'), 'ponytail', True),
+                                   ('Chưa nạp: ponytail', 'ponytail', False), ('Chưa nạp: ponytail,\nxong', 'ponytail', False), ('Chưa nạp ponytail, chưa cài', 'ponytail', False), ('Chưa nạp: ponytail-audit, x', 'ponytail', False),
+                                   ('Chưa nạp: graphify, chưa cài', 'ponytail', False), ('Đã nạp: ponytail, xong', 'ponytail', False)):
+            self.assertEqual(counts, rules.declared(text, name), text)
+
+    def test_use_of_an_item(self):
+        item = lambda name, *kinds: {'name': name, 'kinds': list(kinds)}
+        for found, tool, given, counts in (
+                (item('codex', 'plugin'), 'Skill', {'skill': 'codex:setup'}, True), (item('codex', 'plugin'), 'Agent', {'subagent_type': 'codex:codex-rescue'}, True), (item('codex', 'plugin'), 'Skill', {'skill': 'codex'}, False),
+                (item('context7', 'plugin'), 'mcp__plugin_context7_context7__query-docs', {}, True), (item('shop db', 'mcp'), 'mcp__shop_db__list', {}, True), (item('shop', 'mcp'), 'mcp__shop_db__list', {}, False),
+                (item('context7', 'entry', 'server'), 'mcp__plugin_context7_context7__query-docs', {}, True), (item('map-server', 'entry', 'server'), 'mcp__map-server__find', {}, True),
+                (item('map-server', 'entry'), 'mcp__map-server__find', {}, False), (item('graphify', 'skill', 'cli'), 'Bash', {'command': 'cd x && graphify query "a"'}, True), (item('um', 'cli'), 'PowerShell', {'command': '& "C:/x/um.exe" fal'}, True), (item('ctx7', 'cli'), 'Bash', {'command': 'npx -y ctx7 docs'}, True),
+                (item('graphify', 'cli'), 'Bash', {'command': 'echo graphify'}, False), (item('graphify', 'cli'), 'Bash', {'command': 'cat > a <<E\ngraphify query\nE'}, False), (item('graphify', 'skill'), 'Bash', {'command': 'graphify query'}, False),
+                (item('um', 'cli'), 'Bash', {'command': 'umount x'}, False), (item('um', 'cli'), 'Bash', {'command': 'um-x'}, False)):
+            with patch.object(rules, 'AGENT', 'claude'):
+                self.assertEqual(counts, bool(rules.operated(found, tool, given)), (found, tool, given))
+        for one, other, equal in (('ponytail', 'ponytail', True), ('codex:review', 'review', True), ('review', 'codex:review', True), ('codex:review', 'gemini:review', False), ('icm-architect', 'icm', False)):
+            self.assertEqual(equal, rules.same(one, other), (one, other))
+
     def test_what_counts_as_research(self):
         yes = (('WebFetch', {'url': 'https://a.b'}), ('mcp__plugin_context7_context7__query-docs', {'query': 'x'}), ('Agent', {'subagent_type': 'web-fetch'}),
                ('Bash', {'command': 'gh search repos hooks'}), ('Bash', {'command': 'cd x && yt-dlp --dump-json u'}), ('PowerShell', {'command': 'agent-reach read u'}),
@@ -242,6 +391,7 @@ class RuleTests(unittest.TestCase):
         for name in ('scripts/check-icm.ps1', '_tools/links.py', 'skills/asd-ste100/scripts/ste-lint.py'):
             (self.project / name).parent.mkdir(parents=True)
             self.put(name, f"Set-Content '{self.home / 'ran'}' x" if name.endswith('ps1') else f"open(r'{self.home / 'ran'}', 'w')")
+        self.put('skills/CONTEXT.md', '| Name | Entry |\n|---|---|\n| `asd-ste100` | x |\n')
         for text, found in (('Go to [it](missing.md).\n', 'missing.md'), ('Stop; then go.\n', f'{self.project / "a.md"}:1:'), ('Stop.\n', str(self.project / 'AGENTS.md'))):
             self.put('a.md', text)
             done = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(HERE / 'check-icm.ps1'), '-Root', str(self.project)],
@@ -250,6 +400,14 @@ class RuleTests(unittest.TestCase):
             self.assertIn(''.join(found.split()), said)
             self.assertNotEqual(0, done.returncode)
         self.assertFalse((self.home / 'ran').exists())
+
+    def test_check_of_a_vendored_repo_without_a_row(self):
+        self.repo()
+        for name in ('skills/known', 'skills/new-one', 'skills/.hidden', 'tools/bare'):
+            (self.project / name).mkdir(parents=True)
+        self.put('skills/CONTEXT.md', '| Name | Entry |\n|---|---|\n| `known` | [open](known/README.md) |\n\nThe text names new-one.\n')
+        done = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(HERE / 'check-icm.ps1'), '-Root', str(self.project)], capture_output=True, text=True, errors='replace')
+        self.assertEqual((1, ['skills/new-one: no row in skills/CONTEXT.md', 'tools/bare: no row in tools/CONTEXT.md']), (done.returncode, done.stdout.splitlines()))
 
     def test_structure_files_without_git(self):
         rules.FACTS.clear()

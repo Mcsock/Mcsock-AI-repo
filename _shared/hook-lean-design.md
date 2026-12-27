@@ -8,6 +8,8 @@ description: Why the hook set changed from 32 rules to six jobs, with necessary 
 
 Status: **approved and complete** (2026-12-27). Codex and agy got the same set on that day, because the owner asked for it. The current behavior is in [rule-hooks.md](rule-hooks.md). This page keeps the reasons.
 
+[Spec 002](../specs/002-load-named-skills/spec.md) changed job 1 on 2026-12-27. The main session does not get the content of the two skills now. It loads them before the first code edit, and the hook refuses the edit until then. Only a subagent that can write code gets the content. Thus principle 3 does not apply to skills. Spec 002 also added the items that the user names.
+
 ## Reasons for the change
 
 - The research rule for a new request refused six times. Each time, the agent only sent the command again, because the message permitted it. The method was wrong, not the rule. One refusal in a sample session let the edit pass only after real research, and it had the correct effect.
@@ -24,7 +26,7 @@ Status: **approved and complete** (2026-12-27). Codex and agy got the same set o
 
 ## Six jobs
 
-### 1. Session start: give the two skills
+### 1. Session start: give the two skills (changed by spec 002)
 
 - `SessionStart` gives the content of `karpathy-guidelines` and `ponytail`. It does this for a new session, after `/clear` and after compaction. A subagent gets it through `SubagentStart`. A resumed session does not get it again, because the content is already there.
 - The two skills have approximately 5,500 characters. The limit is 10,000. The cost is approximately 1,400 tokens each time, also for a session without code edits.

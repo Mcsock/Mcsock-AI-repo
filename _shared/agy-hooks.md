@@ -27,7 +27,8 @@ The prompt of the plugin starts with `<run_permissions>`. The hook uses this tex
 
 | Rule | Usual agy run | Run from Claude, edits permitted | Run from Claude, read-only |
 |---|---|---|---|
-| Give the two skills, no upstream edits | Yes | Yes | Yes |
+| Load the two code skills before code, no upstream edits | Yes | Yes | Yes |
+| Named items | Yes | No, Claude writes the prompt | No |
 | Research before code, `Nguồn:` and `Edge case:` | Yes | No, Claude does this | No |
 | Tests and comments at the end | Yes | Yes | No |
 | Skill before structure files and documents | Yes | Yes | Yes |
@@ -37,19 +38,19 @@ The prompt of the plugin starts with `<run_permissions>`. The hook uses this tex
 ## Differences from Claude Code
 
 - There is no event for a new request. The hook uses `PreInvocation` with `invocationNum` 0 and compares `lastUserInput`. The reason: this event also occurs when agy starts again after a subagent.
-- `SessionStart` also runs for a subagent. Thus a subagent also gets the two skills. The hook cannot identify a read-only subagent.
+- `SessionStart` also runs for a subagent. The hook cannot identify a subagent there. Thus no session gets the content of the two code skills. A subagent must load them before it edits code, as the main session does.
 - The hook does not check a subagent at its end. The main session does that check. Research by the subagent counts.
 - The main session sends `Stop` also while a subagent or a background command runs (`fullyIdle` is false). The hook ignores that event and checks at the next one.
 - The hook reminds only after a usual end of the turn (`NO_TOOL_CALL`). It does not remind after an error, a cancellation or a limit.
 - The hook reads the last reply from the transcript. If the reply is not there yet, the hook does not ask for `Nguồn:` and `Edge case:`.
 - The hook itself refuses an edit of an upstream file, because agy has no equivalent permission rules.
-- agy has no `Skill` tool. A load of `icm-architect` or `asd-ste100` is a `read_file` call or a command that shows all the text of its `SKILL.md`. The refusal gives the path.
-- If one of the two skills is not installed, the hook answers `allow` with a reason, because agy has no system message for this event.
+- agy has no `Skill` tool. A load of a skill is a `read_file` call or a command that shows all the text of its `SKILL.md`. The refusal gives the path. The same rule applies to the entry file of an ICM table.
+- If a necessary skill is not installed, the hook answers `allow` with a reason, because agy has no system message for this event.
 - `error` stays empty when a shell command fails. Thus the hook reads the exit code in `Command exited with code N.`.
 
 ## Limits
 
-- agy has no compaction event. Thus the hook does not give the two skills again after compaction.
+- agy has no compaction event. Thus the hook does not ask for a new load of the two code skills after compaction.
 - Not tested in a real session: `read_url_content` (agy CLI 1.6.4 reports that this tool does not exist) and the Antigravity app.
 - The general limits are in [rule-hooks.md](rule-hooks.md#limits).
 
@@ -62,7 +63,7 @@ Live check on 2026-12-27 with agy 1.6.4. There were three real turns with the le
 - No test at the end of the turn: the hook reminded exactly one time. The turn then ended, and the reply had `Nguồn:` and `Edge case:`.
 - With a subagent, the events had the sequence that this page describes.
 
-Not seen in a real session: the refusal for a document or a structure file. Also a passed test that the hook records, because the `-p` mode does not permit shell commands. Runs from Claude were tested only with simulated events.
+Not seen in a real session: the refusal for a code skill, a named item, a document or a structure file. Also a passed test that the hook records, because the `-p` mode does not permit shell commands. Runs from Claude were tested only with simulated events.
 
 ```powershell
 python -X utf8 scripts/hook_doctor.py

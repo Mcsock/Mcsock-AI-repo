@@ -11,6 +11,8 @@ description: 9 vendored skill packs.
 
 Open one pack at a time. The folder names must match `scripts/sync-upstream.ps1`.
 
+The hooks read the names and the entries from this table. Each vendored repo of this folder must have a row.
+
 | Name | Entry | Load when |
 |---|---|---|
 | `icm-architect` | [open](icm-architect/SKILL.md) | Build or restructure a workspace |

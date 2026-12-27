@@ -10,15 +10,26 @@ if (-not (Test-Path -LiteralPath $linksScript)) {
 }
 
 $skipDirs = @('--skip', 'graphify-out')
+$unlisted = @()
 foreach ($shelf in @('skills', 'design', 'mcp-servers', 'tools')) {
     $shelfPath = Join-Path $repo $shelf
     if (Test-Path -LiteralPath $shelfPath) {
+        $table = Join-Path $shelfPath 'CONTEXT.md'
+        $rows = if (Test-Path -LiteralPath $table) { @(Get-Content -LiteralPath $table -Encoding UTF8 | Where-Object { $_ -like '|*' } | ForEach-Object { $_.Split('|')[1].Trim(' ', '`') }) } else { @() }
         foreach ($dir in (Get-ChildItem -LiteralPath $shelfPath -Directory)) {
             if ($dir.Name -notlike '.*') {
                 $skipDirs += @('--skip', $dir.Name)
+                if ($rows -notcontains $dir.Name) {
+                    $unlisted += "$shelf/$($dir.Name): no row in $shelf/CONTEXT.md"
+                }
             }
         }
     }
+}
+
+if ($unlisted) {
+    $unlisted
+    exit 1
 }
 
 $pythonCmd = Get-Command python -ErrorAction SilentlyContinue

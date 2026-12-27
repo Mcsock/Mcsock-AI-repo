@@ -8,17 +8,21 @@ description: The lean hook set of Claude Code, Codex and Antigravity, the hook d
 
 The three agents use one rule set. The core is [claude_hooks.py](../scripts/claude_hooks.py). [Codex](codex-hooks.md) and [Antigravity](agy-hooks.md) use the same core, but they read the evidence in a different way. This page is about Claude Code. The pages of Codex and Antigravity show only the differences.
 
-The hooks do three things. They put the necessary text in the context at the start. They check the research and the two document skills before a file edit. They read Git one time at the end. They do not predict which files a shell command will write.
+The hooks do three things. They put short rules in the context at the start. Before a file edit, they check the research, the skills and the items that the user named. They read Git one time at the end. They do not predict which files a shell command will write.
 
 The rules are in the [constitution](../.specify/memory/constitution.md). The reasons for a small set are in the [design](hook-lean-design.md) and in [rule-adherence.md](rule-adherence.md).
 
 | Event | Rule | Result |
 |---|---|---|
-| SessionStart, SubagentStart | Skills in context | The hook adds the text of `karpathy-guidelines` and `ponytail`, and the sequence for research. This is approximately 1,700 tokens. It does not do this on resume or fork, because the text is already there. A read-only subagent gets nothing |
+| SessionStart | Short rules | The hook adds the sequence for research and tells which skills are necessary before code. This is a maximum of 2,000 characters. It does not add the content of a skill |
+| SubagentStart | Skills for a subagent | A subagent that can write code gets the short rules and the content of `karpathy-guidelines` and `ponytail`. If the content is longer than 9,500 characters, the subagent gets the names of the skills. A read-only subagent gets nothing |
+| UserPromptSubmit | Named items | If the request names a skill, plugin or tool, the hook gives the correct name and the way to load it. The definition of a name is below |
 | SessionStart | Notes | The hook adds one line for each item that exists: `PROGRESS.md`, a Spec Kit feature with open tasks, a graphify graph, a design document |
 | PreToolUse on `Edit`, `Write`, `NotebookEdit` | Research before code | The hook refuses an edit of a code file until the agent does research for this request. The list of accepted research is below. The same call sent again is also refused |
+| PreToolUse on the same tools | Skills before code | The hook refuses an edit of a code file until the main session loads `karpathy-guidelines` and `ponytail`. After a compaction, the session must load them again. A session without code edits does not need them |
+| PreToolUse on the same tools | Named items | If the request names items and none of them started, the hook refuses an edit of a project file. One started item is enough. A line `Chưa nạp: <name>, <reason>` for each missing name is also enough |
 | PreToolUse on the same tools | Skill before structure files | The hook refuses an edit of a structure file until the session loads the skill `icm-architect`. The definition is below |
-| PreToolUse on the same tools | Skill before documents | The hook refuses an edit that adds text to a document until the session loads the skill `asd-ste100`. For the two skills, one refusal names all missing steps, and one load is enough for the session |
+| PreToolUse on the same tools | Skill before documents | The hook refuses an edit that adds text to a document until the session loads the skill `asd-ste100`. One load of a document skill is enough for the session |
 | UserPromptSubmit | Snapshot | The hook records the Git state. Thus Stop sees only the changes after the request |
 | Stop | One reminder | The hook shows all open items in one message. The list of items is below. After a reminder, the next stop always passes. If another Stop hook continues the work and files change, the hook checks again |
 | Permission rules | No upstream edits | [settings.json](../.claude/settings.json) of this repo denies edits in `skills/*/`, `design/*/`, `mcp-servers/*/` and `tools/*/` |
@@ -30,11 +34,26 @@ Accepted research:
 - The source code of an installed library.
 - A line `Nguồn cũ: <link or file>` that names a source from earlier in the session.
 
-Accepted loads of `icm-architect` and `asd-ste100`:
+One refusal names all missing steps.
+
+Accepted loads of a skill:
 - A successful call of the `Skill` tool.
-- The command `/icm-architect` or `/asd-ste100` that the owner types.
+- The `/` command of the skill that the owner types.
 
 A part of the `SKILL.md` file, a failed call, a different skill or a line `Chưa nạp:` is not a load.
+
+A request names an item if the words that the user typed contain one of these:
+- The name of a skill, plugin, CLI or MCP server on this computer.
+- A name in the first column of an ICM table. These are the tables in the `CONTEXT.md` of `skills/`, `design/`, `mcp-servers/` and `tools/`. This applies in each project, also if the item is not installed.
+- A command in the form `/name`.
+
+Some names are also common words, agents or software libraries, for example `research`, `codex` and `motion`. They count only with `/` before them, or with the word skill, tool or plugin next to them. The list is `COMMON` in [rule_hooks.py](../scripts/rule_hooks.py).
+
+Accepted use of a named item:
+- Skill: one load in the session.
+- Plugin: a command, a skill, an agent or an MCP tool of that plugin in this request.
+- CLI or MCP server: a command of that CLI or a call of that server in this request.
+- Item of an ICM table without an installed skill of that name: a read of the full entry file in one call. It is valid for the session. If the entry file belongs to an installed skill, the agent loads that skill. A call of the MCP server with that name also counts.
 
 A structure file is an `.md` file that is not in the current commit. One of these conditions must also be true:
 - Its name is `CONTEXT.md` or `AGENTS.md`.
@@ -47,19 +66,21 @@ These edits of a document do not need `asd-ste100`:
 - An edit that only removes text or changes a checkbox.
 - An edit of a file that Git ignores, of an upstream file or of a file outside a Git project.
 
-If one of the two skills is not installed, the edit passes without it. The hook tells the owner one time for each session and writes `absent` to the log.
+If one of these four skills is not installed, the edit passes without it. The hook tells the owner one time for each session and writes `absent` to the log.
 
 Items that Stop reminds about:
 - No test passed after the last code change.
 - The change contains new comments.
 - Code changed without research.
+- Code changed before the session loaded `karpathy-guidelines` and `ponytail`. The reminder names the files.
+- A file changed, but a named item did not start. The last reply has no `Chưa nạp:` line for it.
 - The reply has no `Nguồn:` or no `Edge case:`.
 - Upstream files changed.
 - The turn made or changed a structure file, but the session did not load `icm-architect`. A commit or a move in the turn does not hide the file.
 - A document has new text, but the session did not load `asd-ste100`.
 - The linter of `asd-ste100` finds a hard violation in a changed line of a document.
 - A changed line of a document has Vietnamese text.
-- In this repo: `check-icm.ps1` fails after a change to an `.md` or `.json` file. In a worktree, the hook runs the script of the main folder with `-Root <worktree>`. It does not run a script of the worktree, because the owner possibly did not examine that branch.
+- In this repo: `check-icm.ps1` fails after a change to an `.md` or `.json` file. It also fails if a vendored repo has no row in the table of its folder. In a worktree, the hook runs the script of the main folder with `-Root <worktree>`. It does not run a script of the worktree, because the owner possibly did not examine that branch.
 
 ## Use
 
@@ -90,14 +111,14 @@ python -X utf8 scripts/hook_doctor.py
 - It runs all hook test suites in parallel. [test_claude_hooks.py](../scripts/test_claude_hooks.py) has one or more tests for each code. The Codex and Antigravity suites run the same tests with their own events, commands and tool filters.
 - `LIVE-MATCH` compares the hooks on this computer with the source. `LIVE-TRUST` asks Codex (`codex app-server`) if the six hooks are trusted and on.
 - `SKIP` means that the agent is not on this computer.
-- `GAP` means that the constitution has the code, but no hook does it. It is not a pass. The list is `NO_HOOK` in the doctor. When a hook does the code, the doctor reports the old list as a failure.
+- `GAP` means that the constitution has the code, but no hook does it. It is not a pass. The list is `NO_HOOK` in the doctor. When a hook does the code, the doctor reports the old list as a failure. At this time, the list is empty.
 - `WAIT` is only for Codex. It means that the installation is old or that the owner did not approve a hook. Only the owner can correct this. The doctor shows the necessary action. `WAIT` does not change the exit code.
 - The exit code is 0 with no `FAIL` and no `GAP`. It is 1 with a `FAIL`. It is 2 with a `GAP` and no `FAIL`.
 - `No case for` names a rule of the constitution that no case checks.
-- The full run takes approximately two minutes. It takes more time on battery power.
+- The full run takes approximately six minutes. It takes more time on battery power.
 - `--quick` does not run the suites. It is not a test run.
 - `--case <name> <agent>` plays one case and shows each event and answer. A name that is not correct shows the list of names.
-- `--prove` takes approximately one minute. It breaks a copy of the hook code, one behavior at a time. Each case that `BREAKS` names must find that break. Run it after you change a case or hook code. If a break does not fit the new code, correct `BREAKS`.
+- `--prove` takes approximately three minutes. It breaks a copy of the hook code, one behavior at a time. Each case that `BREAKS` names must find that break. Run it after you change a case or hook code. If a break does not fit the new code, correct `BREAKS`.
 - Each code in the constitution must have a test, and each tested code must be in the constitution. If not, the doctor fails. The codes in `NO_HOOK` give `GAP`.
 - To add a case, first read the rule in the constitution. Do not get the expected result from the hook code. Then add a break to `BREAKS`.
 - It needs Git, Python 3.12 or later and a temporary folder outside this repo. Do not use `-O`.
@@ -111,7 +132,7 @@ The hooks of the three agents write to `~/.local/state/mcsock-agent/log/`. There
 - The start line has the project folder, tool, short action, call id and transcript path.
 - The end line has `decision`, `rule`, evidence, `ms` and `error`.
 
-The evidence shows the code files, the missing steps (`missing`), the skills that are not installed (`absent`) and the snapshot. At Stop, it shows the changed files, the tests and the open items. It shows `linter: failed` if the linter did not run.
+The evidence shows the code files, the missing steps (`missing`), the skills that are not installed (`absent`) and the snapshot. For named items, it shows the names in the request (`named`) and the names that did not start (`unloaded`). At Stop, it shows the changed files, the tests and the open items. It shows `linter: failed` if the linter did not run.
 
 Do this review after you work in other projects:
 
@@ -150,6 +171,14 @@ Research:
 - YAML, TOML, HTML and CSS are code. Markdown and JSON are not code. The hook ignores files in the temporary folder.
 - Claude Code writes the transcript with a delay. The hook waits half a second and reads it again. If the hook does not see a new `Nguồn cũ` line, send the edit again.
 - A command can read a library file through a shell variable (`grep x "$f"`). It is research only if the output shows the path.
+
+Named items:
+- A hook shows that an item started. It does not show that the agent obeyed it.
+- A request that only talks about an item, for example "the plugin codex", also counts.
+- The words must be the name. For `google-demo-lab`, the words "demo lab" do not count.
+- The hook ignores a name in a path, a link, a code block or pasted text with tags.
+- The hook does not know a plugin that only the desktop app supplies. For an item in the table of `mcp-servers/`, it still sees a call of the server.
+- If one call does not show all of an entry file, write the `Chưa nạp:` line.
 
 Structure files:
 - A hook shows that the agent loaded `icm-architect`. It does not show that the agent obeyed the skill.
