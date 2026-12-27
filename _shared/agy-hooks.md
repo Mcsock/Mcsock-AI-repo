@@ -45,13 +45,14 @@ Prompt của plugin bắt đầu bằng `<run_permissions>`, hook dựa vào đ�
 ## Giới hạn
 
 - agy không có sự kiện compact, nên hook không bắt đọc lại skill sau khi phiên bị nén.
+- Claude đã chuyển sang [bộ gọn](rule-hooks.md). agy vẫn dùng bộ cũ trong `rule_hooks.py` tới khi chủ repo cho đồng bộ.
 - Research được ghi nhận qua `search_web`, `read_url_content`, công cụ MCP tra cứu, trình duyệt MCP mở trang ngoài, lệnh shell và việc đọc mã nguồn thư viện đã cài. Khi chạy thường mà phiên chưa có research nào thì sửa code bị chặn cho tới khi có. Ở yêu cầu mới trong cùng phiên thì chỉ bị chặn một lần.
 - Chưa thử thật: `read_url_content` (agy CLI 1.6.4 báo không có công cụ này), công cụ Canva, Figma, Google Slides trong agy và app Antigravity.
 
 ## Check
 
-Kết quả ngày 27/12/2026, agy 1.6.4: các phiên thật (sửa code qua plugin, dừng khi chưa test, giao cho subagent, chạy thường trong sandbox, subagent research rồi phiên gốc sửa code, và hai phiên dùng bản cài toàn cục) đều xong và không bị kẹt. Log chung với hai hook kia, xem [Log and audit](rule-hooks.md#log-and-audit).
+Chạy [hook doctor](rule-hooks.md#hook-doctor) sau mỗi lần đổi mã hook. Kết quả ngày 27/12/2026, agy 1.6.4: các phiên thật (sửa code qua plugin, dừng khi chưa test, giao cho subagent, chạy thường trong sandbox, subagent research rồi phiên gốc sửa code, và hai phiên dùng bản cài toàn cục) đều xong và không bị kẹt. Log chung với hai hook kia, xem [Log and audit](rule-hooks.md#log-and-audit).
 
 ```powershell
-python -B -X utf8 scripts/test_agy_hooks.py
+python -X utf8 scripts/hook_doctor.py
 ```

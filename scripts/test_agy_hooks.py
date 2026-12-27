@@ -1,5 +1,6 @@
 import contextlib
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -371,12 +372,14 @@ class AgyTests(unittest.TestCase):
             self.assertNotRegex(tool, hooks.WATCH_POST)
 
     def test_hook_audit_reads_agy_logs(self):
-        self.send('SessionStart')
-        self.send('PreToolUse', 'write_file', self.write())
-        self.ready()
-        self.send('PreToolUse', 'write_file', self.write())
-        self.post('write_file', self.write())
-        self.send('Stop')
+        clock = itertools.count(time.time_ns(), 10**6)
+        with patch.object(hook_audit.rules.time, 'time_ns', lambda: next(clock)):
+            self.send('SessionStart')
+            self.send('PreToolUse', 'write_file', self.write())
+            self.ready()
+            self.send('PreToolUse', 'write_file', self.write())
+            self.post('write_file', self.write())
+            self.send('Stop')
         rows, broken = hook_audit.load(1, '')
         self.assertEqual(0, broken)
         self.assertTrue(rows)

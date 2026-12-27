@@ -6,13 +6,14 @@ import re
 import sys
 import time
 
+import claude_hooks
 import codex_hooks
 import rule_hooks as rules
 
 
 def usable(row):
-    lists = ('code', 'guess', 'changed', 'unseen', 'left', 'missing', 'diff', 'marks')
-    texts = ('id', 'cwd', 'agent', 'session', 'call', 'tool', 'rule', 'decision', 'action', 'input', 'hook', 'git', 'transcript')
+    lists = ('code', 'guess', 'changed', 'unseen', 'left', 'missing', 'diff', 'marks', 'files')
+    texts = ('id', 'cwd', 'agent', 'session', 'call', 'tool', 'rule', 'decision', 'action', 'input', 'hook', 'git', 'transcript', 'dropped', 'research')
     return (isinstance(row.get('t'), int) and isinstance(row.get('event'), str) and isinstance(row.get('ms', 0), int)
             and all(isinstance(row.get(name, ''), str) for name in texts)
             and all(isinstance(row.get(name, []), list) and all(isinstance(item, str) for item in row.get(name, [])) for name in lists))
@@ -55,7 +56,7 @@ def tool_calls(transcript):
                 for block in blocks if isinstance(blocks, list) else []:
                     if not isinstance(block, dict):
                         continue
-                    if block.get('type') == 'tool_use' and block.get('id') and re.search(rules.WATCHED, str(block.get('name'))):
+                    if block.get('type') == 'tool_use' and block.get('id') and re.search(claude_hooks.WATCHED, str(block.get('name'))):
                         calls[block['id']] = rules.moment(line) // 10**6, block['name'], rules.action({'tool_input': block.get('input') if isinstance(block.get('input'), dict) else {}})
                     elif block.get('type') == 'tool_result' and 'tool_use_error' in str(block.get('content')):
                         invalid.add(block.get('tool_use_id'))
@@ -122,11 +123,27 @@ def suspects(rows):
             if planned[key] and row.get('git') == 'no snapshot' and key not in based:
                 yield row, 'NOBASE', f'code was edited but Stop had no snapshot: {", ".join(sorted(planned[key])[:3])}'
             based.add(key)
-            if row.get('dropped') in ('reminded before', 'limit') and (not row.get('tested') or row.get('unseen')):
-                yield row, 'OPEN', f'ended after a reminder ({row["dropped"]}) with checks open: tested={row.get("tested")}, diff not seen={row.get("unseen")}'
+            if row.get('dropped') in ('reminded before', 'limit') and (row.get('left') or not row.get('tested') or row.get('unseen')):
+                yield row, 'OPEN', f'ended after a reminder ({row["dropped"]}) with checks open: {", ".join(row.get("left") or [])}; tested={row.get("tested")}, diff not seen={row.get("unseen")}'
             if decision != 'reminded':
                 open_calls[key], planned[key], told[key] = [], set(), set()
                 based.discard(key)
+
+
+def outcomes(rows):
+    reminded, still, gate = Counter(), Counter(), Counter()
+    for row in rows:
+        if row.get('agent') == 'claude' and row['event'] == 'Stop' and 'files' in row:
+            reminded.update(row.get('left') if row.get('decision') == 'reminded' else ())
+            still.update(row.get('left') if row.get('dropped') == 'reminded before' else ())
+        if row['event'] == 'PreToolUse' and (row.get('research') or row.get('rule') == 'research'):
+            gate[row.get('research') or 'refused'] += 1
+    if reminded or gate:
+        yield 'Claude Code, lean set: what came of each rule. Open after most reminders means a likely false rule.'
+    for code, count in reminded.most_common():
+        yield f'  {code}: reminded {count}, still open after it {still[code]}'
+    if gate:
+        yield f'  research gate: edits refused {gate["refused"]}, let through by a lookup {gate["lookup"]}, by `Nguồn cũ` {gate["claim"]}'
 
 
 def main(days=14, wanted=''):
@@ -144,6 +161,7 @@ def main(days=14, wanted=''):
         print(f'\n{project} [{agent}] {len({row.get("session") for row in group})} sessions, {len(group)} events, '
               f'median {times[len(times) // 2]} ms, max {times[-1]} ms, versions {len({row.get("hook") for row in group})}')
         print('  ' + (', '.join(f'{name} {count}' for name, count in said.most_common()) or 'nothing refused or reminded'))
+    print('', *outcomes(rows), sep='\n')
     found = defaultdict(list)
     for row, kind, detail in [*suspects(rows), *unhooked(rows)]:
         found[kind].append((row, detail))

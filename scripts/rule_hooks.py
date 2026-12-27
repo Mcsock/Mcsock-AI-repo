@@ -14,6 +14,7 @@ LOG = STATE.with_name('log')
 FACTS, CLOCK = {}, {}
 SETTINGS = Path.home() / '.claude/settings.json'
 SHELVES = ('skills', 'design', 'mcp-servers', 'tools')
+HOOK_FILES = {'scripts/rule_hooks.py', 'scripts/codex_hooks.py', 'scripts/agy_hooks.py', 'scripts/hook_doctor.py', '.specify/memory/constitution.md'}
 CODE_SKILLS = ('karpathy-guidelines', 'ponytail')
 DESIGN_SKILLS = ('ui-ux-pro-max', 'impeccable', 'hallmark', 'design', 'design-system', 'ui-styling', 'banner-design', 'slides',
                  'pptx', 'dataviz')
@@ -26,8 +27,9 @@ BARE = {'dockerfile', 'makefile'}
 HASH = {'ps1', 'psm1', 'sh', 'bash', 'rb', 'r', 'ex', 'exs', 'tf', 'hcl', 'graphql', 'gql'} | CONFIG | BARE
 BATCH = {'bat', 'cmd'}
 CODE = SLASH | HASH | BATCH | {'py', 'ipynb', 'css', 'scss', 'html', 'vue', 'svelte', 'lua', 'sql'}
+DOCS = {'md', 'json', 'txt'}
 
-EXT = '(?:' + '|'.join(sorted(CODE - BARE, key=len, reverse=True)) + r')(?![\w.])'
+EXT = '(?:' + '|'.join(sorted((CODE | DOCS) - BARE, key=len, reverse=True)) + r')(?![\w.])'
 BARE_NAME = r'(?:Dockerfile|Makefile)(?![\w.])'
 WORD = r'''(?<![^\s'"|;&<>()])'''
 TARGET = (rf'''("[^"\n]*\.{EXT}"|'[^'\n]*\.{EXT}'|{WORD}[^\s'"|;&<>()]+\.{EXT}'''
@@ -72,8 +74,11 @@ SYNTAX = {kind: re.compile(f'{quoted}|(?P<comment>{found})', re.S | re.M | re.I)
 TEST_RUN = re.compile(r'(?:^|[;&|(\n])[ \t]*(?:\w+=\S+\s+)*(?:(?:npx|bunx)\s+|[^|;&\n]{1,200}?\s(?:run|exec|-m)\s+(?:\S+\s+){0,6}?)?'
                       r'''["']?(?:[^\s"']*[\\/])?(?:pytest|unittest|vitest|jest|ctest|rspec|phpunit)\b'''
                       r'|\b(?:npm|pnpm|yarn|bun|go|cargo|dotnet|mix|flutter|deno|make|mvn|gradle|gradlew)\b[^|;&\n]*\btest\b'
-                      r'''|\b(?:python[\d.]*|py|node)(?:\.exe)?["']?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\S+\s+)*\S*test\S*\.(?:py|m?js|ts)\b'''
+                      r'''|\b(?:python[\d.]*|py|node)(?:\.exe)?["']?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\S+\s+)*(?:\S*test\S*\.(?:py|m?js|ts)|\S*hook_doctor\.py(?!\.|[^|;&\n]*\s["\x27]?--quick))\b'''
                       r'|\bnode\s+--test\b|-File\s+\S*(?:test|check)\S*\.ps1\b', re.I)
+PARALLEL = re.compile(r'[^\s;&|(>={][ \t]*&(?=[\s)]|$)')
+LOOP = re.compile(r'\bfor\s+(\w+)\s+in\s([^\n;]{0,400})[;\n]\s*do\b(.*?)\bdone\b', re.S)
+LABEL = re.compile(r'(?m)^\S{1,200}?:[ \t]*(?=(?:Ran \d+ tests?|OK|FAILED|[1-9]\d* (?:passed|failed))\b)')
 TEST_LIST = re.compile(r'(?<![\w./\\-])pip\d?\s+\w|\s--(?:collect-only|co|version|help|list(?:Tests)?)(?![\w-])|\s-h(?![\w-])')
 NOT_A_RUN = re.compile(r'[ \t]*(?:git|printf|pip\d?|write-output|write-host)\b', re.I)
 DIFF_VIEW = re.compile(r'\bgit\b[^|;&\n]*\s(?:diff\b(?![^|;&\n]*\s--quiet)|show\b(?!(?:(?!\s--\s)[^|;&\n])*\s["\x27]?[^\s:"\x27-][^\s:"\x27]+:))|\bgh\s+pr\s+diff\b')
@@ -82,7 +87,7 @@ TEST_FAILED = re.compile(r'(?im)\b[1-9]\d* (?:failed|failures?|errors?)\b|(?<!ex
                          r'|^(?:[^a-z\s]\s*)?fail [1-9]|\bno tests ran\b')
 NOT_STARTED = re.compile(r'(?m)^Traceback |command not found|is not recognized')
 TEST_PASSED = re.compile(r'(?im)\b[1-9]\d* (?:tests? )?(?:passed|passing|pass|ok)\b|^[ \t]*OK\b|^ok\s|\btest result: ok\b|^[ \t]*PASS\b|\bpass [1-9]'
-                         r'|\bBUILD SUCCESS|\bPassed!|\bbad 0\b')
+                         r'|^[ \t]*Ran [1-9]\d* tests? in [\d.]+s[ \t]+OK\b|\bBUILD SUCCESS|\bPassed!|\bbad 0\b')
 DIFF_FILE = re.compile(r'(?m)^diff --(?:git "?[a-z]/.* "?[a-z]/|cc |combined )(.+?)"?\r?$')
 CUT_OUTPUT = re.compile(r'(?im)^(?![-+ @])[^\n]*(?:output (?:too large|omitted)|truncated output)|\u2026 ?\d+ (?:tokens|chars|lines) truncated')
 PIPE = re.compile(r'(?<!\|)\|(?!\|)(?!\s*(?:cat|tee|less|more)\b)\s*(?:head\s+-(?:n\s*)?(\d+))?')
@@ -95,6 +100,9 @@ HARMLESS = re.compile(r"""(?i)[ \t\r]*(?:$|(?:cd|ls|dir|pwd|cat|head|tail|rg|gre
     |gh\s+(?:search|repo\s+view|(?:pr|run|issue)\s+(?:view|list|diff|checks|status))|graphify\s+query
     |git\s+(?:-C\s+\S+\s+|--no-pager\s+)*(?:status|log|diff|show|blame|branch|rev-parse|ls-files|grep|remote|describe))(?:\s|$))""".replace('\n    ', ''))
 NO_FILE = re.compile(r'\d?>\s*(?:/dev/null|&\d|\$null)')
+SETUP = re.compile(r"""(?:^|[;&|(\n])[ \t]*(?:\w+=\S+\s+)*(?:[^\s"']*[\\/])?(?:specify\s+init|(?:npm|pnpm|yarn|bun)\s+(?:create|init)
+    |(?:npx|bunx|pnpm\s+dlx)\s+(?:-\S+\s+)*create-|cargo\s+(?:new|init)|dotnet\s+new|django-admin\s+start|python[\d.]*\s+manage\.py\s+startapp
+    |(?:rails|ng|mix|laravel|poetry)\s+new|flutter\s+create|uv\s+init|cookiecutter|copier\s+copy|composer\s+create-project)\b""".replace('\n    ', ''), re.I)
 HEREDOC = re.compile(r"""<<(-)?[ \t]*(['"]?)\\?(\w+)\2([^\n]*)\n(.*?)^(?(1)\t*)\3\r?$""", re.S | re.M)
 ASSIGN = re.compile(r"""(?:^|[;&\s])(?:export\s+|\$)?(\w+)\s*=\s*("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
 MOVE = re.compile(r"""(?:^|[;&(\n])[ \t]*(?:cd|Set-Location)\s+("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
@@ -112,11 +120,12 @@ SECRETS = [(re.compile('(?i)' + pattern), found) for pattern, found in (
     (r'(\s--?[\w-]*(?:token|secret|password|passwd|pwd|api-?key|credential)(?!\w|-stdin)\s+)' + VALUE, r'\1***'),
     (r'(\bcurl\b' + SAME_COMMAND + r'\s(?:-u\s*|--user[\s=]+))' + VALUE, r'\1***'),
     (r'(\b(?:(?:docker|podman)\s+login|mysql\w*|sshpass)\b' + SAME_COMMAND + r'\s-p\s*)' + VALUE, r'\1***'),
+    (r'(\bredis-cli\b' + SAME_COMMAND + r'\s-a\s*)' + VALUE, r'\1***'),
     (r'(\b(?:echo|printf)\s+)[^\n;|]+(?=\|[^\n;]*--password-stdin)', r'\1*** '),
     (r'(\baws\s+configure\s+set\s+\S+\s+|\bConvertTo-SecureString\s+(?:-String\s+)?)' + VALUE, r'\1***'),
     (r'(\bgh\s+secret\s+set\b)[^\n;|]*', r'\1 ***'),
     (r'\b(?:sk-|gh[opsu]_|github_pat_|xox[a-z]-|AKIA|AIza|eyJ)[\w.-]{8,}', '***'))]
-GRAPH = re.compile(CALL + r'graphify(?:\.(?:exe|cmd))?["\x27]?\s+(?!update|extract|install|hook|-)\w')
+GRAPH = re.compile(CALL + r'graphify(?:\.(?:exe|cmd))?["\x27]?\s+query\s+\S')
 OUTSIDE = re.compile(r'https?://(?!localhost|127\.|\[::1\])')
 BARE_ADDRESS = re.compile(r'(?!localhost|127\.)[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)')
 LIBRARY = re.compile(r'[\\/](?:site-packages|node_modules|c?python[\w.-]*[\\/]lib|lib[\\/]python[\d.]+)[\\/]', re.I)
@@ -134,6 +143,7 @@ DOC_STYLE = re.compile(r'\b(?:Inches|Pt|RGBColor|Font|PatternFill|Alignment|Bord
                        r'|\.(?:add_(?:slide|shape|textbox|picture|chart|table|heading|trace)|add(?:Slide|Text|Shape|Image|Chart)'
                        r'|draw(?:String|Image)|set(?:Font|FillColor)|rectangle|ellipse|polygon|subplots|figure|bar|plot|scatter'
                        r'|pie|imshow|savefig|write_image|update_layout|heatmap|lineplot|barplot)\(')
+STRING = re.compile(r"""\'\'\'.*?\'\'\'|\"\"\".*?\"\"\"|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*\"""", re.S)
 DESIGN_LINK = re.compile(r'canva\.com/design|figma\.com/(?:design|file|board|slides)/'
                          r'|docs\.google\.com/(?:presentation|document|spreadsheets)/')
 DESIGN_CALL = re.compile(r'\b([a-z]+(?:_[a-z]+)*)\(\s*\{')
@@ -248,7 +258,31 @@ def logged(agent, event, data, work, version=None):
         reason = said.get('reason') or inner.get('permissionDecisionReason')
         decision = ('error' if 'error' in FACTS else 'reminded' if said.get('decision') == 'block' else
                     'refused' if inner.get('permissionDecision') == 'deny' else 'context' if inner else 'passed')
-        write({'end': 1, 'ms': round((time.perf_counter() - clock) * 1000), 'decision': decision, **FACTS, **({'reason': hide(re.sub(r'(?s)(check-icm.ps1 failed:).*', r'\1 output not logged', reason))[:800]} if reason else {})})
+        for pattern in (r'(?s)((?:check-icm.ps1|hook_doctor.py) failed:).*', r'(?s)((?:This call adds \d+|new comments or docstrings):).*?(?=\. Remove them)'):
+            reason = re.sub(pattern, r'\1 not logged', reason or '')
+        write({'end': 1, 'ms': round((time.perf_counter() - clock) * 1000), 'decision': decision, **FACTS, **({'reason': hide(reason)[:800]} if reason else {})})
+
+
+def answer(agent, handle, event=None, version=None):
+    try:
+        data = json.loads(sys.stdin.buffer.read())
+        if not isinstance(data, dict):
+            raise TypeError('the input is not an object')
+        return handle(data)
+    except Exception as failure:
+        found = failure
+
+        def fail():
+            raise found
+
+        if 'error' not in FACTS:
+            try:
+                logged(agent, event, {}, fail, version)
+            except Exception:
+                pass
+        said = f'The {agent} rule hook failed and checked nothing: {FACTS.get("error")}'
+        print(said, file=sys.stderr)
+        return {} if agent == 'agy' else {'systemMessage': said}
 
 
 def clean_state():
@@ -283,14 +317,19 @@ def harmless(command):
 
 
 def test_result(command, text, ok=True):
-    command = HEREDOC.sub('', command)
+    command = expand(HEREDOC.sub('', command), variables(command))
     if not ran_tests(command):
         return None
-    shown = bool(TEST_PASSED.search(text))
+    plain = LABEL.sub('', text)
+    shown, together = bool(TEST_PASSED.search(plain)), plain != text or bool(PARALLEL.search(command))
+    text = plain
     if TEST_FAILED.search(text) or not shown and NOT_STARTED.search(text):
         return False
     if not ok:
         return None if shown else False
+    if together:
+        passed, wanted = sum(bool(TEST_PASSED.search(line)) for line in text.splitlines()), suites(command)
+        return True if wanted and passed >= max(wanted, len(re.findall(r'(?m)^Ran \d+ tests?', text))) else None
     return True if shown or not re.search(r'(?<!\|)\|(?!\|)|>', NO_FILE.sub('', command)) else None
 
 
@@ -312,8 +351,25 @@ def unquote(name):
 
 
 def ran_tests(command):
-    return any(TEST_RUN.search(part) and not (TEST_LIST.search(part) or NOT_A_RUN.match(part) or HARMLESS.match(part))
+    return sum(bool(TEST_RUN.search(part)) and not (TEST_LIST.search(part) or NOT_A_RUN.match(part) or HARMLESS.match(part))
                for part in re.split(r'[;&|\n]', command))
+
+
+def suites(command):
+    total = ran_tests(LOOP.sub('\n', command))
+    for _, words, body in LOOP.findall(command):
+        if found := ran_tests(body):
+            if re.search(r'[$`*?{]', words) or re.search(r'\bfor\s', body):
+                return 0
+            total += found * len(words.split())
+    return total
+
+
+def sets_up(tool, given, cwd):
+    command = given.get('command', '') if tool in ('Bash', 'PowerShell') else ''
+    if not SETUP.search(without_text(HEREDOC.sub(lambda match: match[4], command))):
+        return False
+    return not any(is_code(path) for path in sum(writes(tool, given, cwd), []))
 
 
 def finished_calls(log, failed=False):
@@ -377,9 +433,9 @@ def plain_path(text):
     return re.sub(r'(?<![\w.:~])/([a-z])/', r'\1:/', text.replace('\\', '/').lower()).replace('/./', '/')
 
 
-def names_file(text, root, file, ending=''):
+def names_file(text, root, file):
     text = plain_path(text)
-    root, file = re.escape(root.lower().rstrip('/')), re.escape(file.lower()) + ending
+    root, file = re.escape(root.lower().rstrip('/')), re.escape(file.lower())
     return bool(re.search(rf'(?:{root}/{file}|(?<![\w/:~$}}.-])(?:\.{{1,2}}/)*{file})(?![\w.-])', text))
 
 
@@ -393,15 +449,17 @@ def does(name, given, need):
                     or name in ('Read', 'Grep') and LIBRARY.search(str(given.get('file_path') or given.get('path')))
                     or re.search('browser|chrome', name, re.I) and outside(given))
     if need == 'graphify':
-        return skill == need or bool(GRAPH.search(command))
+        return bool(GRAPH.search(command))
     if need == 'design':
         return skill in DESIGN_SKILLS or name in ('Read', 'Bash', 'PowerShell') and bool(DESIGN_GUIDE.search(text))
     if '|' in need:
-        kind, root, file = need.split('|')
-        if kind == 'spec' and skill.startswith('speckit'):
-            return True
-        return names_file(reads(name, given), root, file, r'/(?:spec|plan|tasks)\.md' if kind == 'spec' else '')
+        _, root, file = need.split('|')
+        return names_file(reads(name, given), root, file)
     return skill == need or name == 'Read' and f'/{need}/SKILL.md' in text and (given.get('limit') or 999) >= 50
+
+
+def forgotten(need):
+    return need in CODE_SKILLS or need.startswith('spec|')
 
 
 def compaction(session):
@@ -436,7 +494,7 @@ def missing(data, needs):
         FACTS['blind'] = 'no transcript'
         return []
     session = data.get('session_id')
-    seen = {need: mark(session, f'{agent}|{need}' + (f'|{compaction(session)}' if need in CODE_SKILLS else '')) for need in needs}
+    seen = {need: mark(session, f'{agent}|{need}' + (f'|{compaction(session)}' if forgotten(need) else '')) for need in needs}
     left, compacted = [need for need in needs if not seen[need].exists()], compaction(session)
     for source in dict.fromkeys((log, main)):
         shared = [need for need in left if source == log or need not in CODE_SKILLS and not need.startswith('design')]
@@ -445,9 +503,9 @@ def missing(data, needs):
         found = set()
         for name, given, _, _, _, when, _ in finished_calls(source):
             if name == 'compacted':
-                found -= set(CODE_SKILLS)
+                found = {need for need in found if not forgotten(need)}
             stale = 0 < when < compacted
-            found |= {need for need in shared if need not in found and not (stale and need in CODE_SKILLS) and does(name, given, need)}
+            found |= {need for need in shared if need not in found and not (stale and forgotten(need)) and does(name, given, need)}
         for need in found:
             set_mark(seen[need])
             left.remove(need)
@@ -547,8 +605,8 @@ def open_tasks(feature):
 
 
 def spec_note(feature):
-    return (f'Spec Kit is in use, feature {feature.name}, {open_tasks(feature)} open tasks: read its spec.md, plan.md '
-            'or tasks.md before coding and tick finished tasks in tasks.md')
+    return (f'Spec Kit is in use, feature {feature.name}, {open_tasks(feature)} open tasks: read its spec.md and tasks.md, '
+            'if present, before coding and again after compaction, and tick finished tasks in tasks.md')
 
 
 def resolve(raw, cwd):
@@ -623,6 +681,24 @@ def shell_writes(command, cwd):
     return direct + scripted, named
 
 
+def script_text(command):
+    shell = HEREDOC.sub(lambda match: match[4], command)
+    known, parts = variables(command) | {name: words for name, words, _ in LOOP.findall(shell)}, []
+    for match in HEREDOC.finditer(command):
+        if SCRIPT_WRITE.search(match[5]):
+            line = command[command.rfind('\n', 0, match.start()) + 1:match.start()] + match[4]
+            names = [re.split(r'[\\/]', name)[-1] for name in WRITTEN_FILE.findall(line)]
+            parts += [match[5], expand(line, known), *(expand(call, known) for call in shell.split('\n') if any(name in call for name in names))]
+    inside = [] if HERE_STRING.search(shell) else [match.span() for match in re.finditer(QUOTE, shell)]
+    for match in SCRIPT_WRITE.finditer(shell):
+        span = next((span for span in inside if span[0] < match.start() < span[1]), None)
+        if not span:
+            return '\n'.join([*parts, shell])
+        end = shell.find('\n', span[1])
+        parts.append(expand(shell[shell.rfind('\n', 0, span[0]) + 1:end if end >= 0 else None], known))
+    return '\n'.join(parts)
+
+
 def script_targets(command):
     total = len(SCRIPT_WRITE.findall(command))
     if not total:
@@ -643,8 +719,8 @@ def script_targets(command):
             (guessed if len(found) > 1 else sure).extend(found)
             resolved += 1
     if resolved < total:
-        guessed = NAMED_CODE.findall(command)
-    return tuple([path for path in found if language(Path(path.strip('\'"'))) in CODE] for found in (sure, guessed))
+        guessed = NAMED_CODE.findall(script_text(command))
+    return tuple([path for path in found if language(Path(path.strip('\'"'))) in kinds] for found, kinds in ((sure, CODE | DOCS), (guessed, CODE)))
 
 
 def writes(tool, given, cwd):
@@ -687,13 +763,39 @@ def design_call(tool, given):
                for request in given.get('requests') or [] for kind, body in request.items())
 
 
+def bare(text):
+    return STRING.sub(lambda match: "''" if DOC_LIB.search(match[0]) or DOC_STYLE.search(match[0]) else match[0], text)
+
+
+def script_layers(text):
+    import ast
+    try:
+        inner = [node.value for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return [text]
+    return [bare(text), *(bare(value) for value in inner if DOC_LIB.search(value) or DOC_STYLE.search(value))]
+
+
+def look_layers(tool, given, only_run=False):
+    text = changed_lines(tool, given)
+    if tool not in ('Bash', 'PowerShell'):
+        return [bare(text)]
+    ran, layers = executed(text), []
+    for match in HEREDOC.finditer(text):
+        if ran.startswith('<<', match.start()):
+            layers += script_layers(match[5])
+        elif not only_run:
+            layers.append(bare(match[5]))
+    return [HEREDOC.sub(lambda match: match[4], ran if only_run else text), *layers]
+
+
 def visual(tool, given, cwd):
     design = DESIGN_TOOL.search(str(tool))
     if design:
         return 'other' if design_call(design[1], given) else None
     command = given.get('command', '') if tool in ('Bash', 'PowerShell') else ''
     ran = executed(command) if DOC_LIB.search(command) else ''
-    if RUNNER.search(ran) and DOC_LIB.search(ran) and DOC_STYLE.search(ran):
+    if RUNNER.search(ran) and any(DOC_LIB.search(layer) and DOC_STYLE.search(layer) for layer in look_layers(tool, given, True)):
         return 'other'
     direct, named = writes(tool, given, cwd)
     for path in direct + [path for path in named if path.is_file()]:
@@ -701,7 +803,8 @@ def visual(tool, given, cwd):
         if path.name.startswith('test_') or ext not in CODE and ext != 'svg' and not THEME.search(path.name):
             continue
         before = path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
-        if DOC_LIB.search(f'{before}\n{changed_lines(tool, given)}') and DOC_STYLE.search(changed_lines(tool, given)):
+        known = DOC_LIB.search(bare(before))
+        if any(DOC_STYLE.search(layer) and (known or DOC_LIB.search(layer)) for layer in look_layers(tool, given)):
             return 'other'
         if scratch(path):
             continue
@@ -764,12 +867,16 @@ def unchecked_code(data, calls, root, state):
                 calls = calls + list(finished_calls(log, True))
         calls = sorted(calls, key=lambda call: call[5])
     extra = tested = last = 0
-    viewed, saved = {}, {}
+    viewed, saved, made, own = {}, {}, [], set()
     for name, given, cwd, _, text, when, ok in calls:
-        last = when = when or last + 1
+        before, last = last, when or last + 1
+        when = last
         if when < since:
             continue
         direct, named = writes(name, given, cwd) if ok else ([], [])
+        own.update(direct)
+        if ok and sets_up(name, given, cwd):
+            made.append((before, when))
         if any(is_code(path) and not (state and path.is_relative_to(root)) for path in (direct if state else direct + named)):
             extra = when
         command = given.get('command', '') if name in ('Bash', 'PowerShell') else ''
@@ -786,7 +893,8 @@ def unchecked_code(data, calls, root, state):
     mark(session, 'code edited').unlink(missing_ok=True)
     if state:
         needs = [need for need in CODE_SKILLS if installed(need)] + ['research']
-        return check_code(session, root, state, tested, lambda name: viewed.get(name, 0), lambda: missing(data, needs), extra)
+        return check_code(session, root, state, tested, lambda name: viewed.get(name, 0), lambda: missing(data, needs), extra,
+                          lambda name: root / name not in own and any(begun < (stamp(root / name) or [0])[0] <= ended for begun, ended in made))
     told = mark(session, f'unchecked|{extra}')
     if tested >= extra or told.exists():
         return []
@@ -902,6 +1010,8 @@ def changed_code(root, base, state):
         if moved is not None:
             moved = moved.decode('utf-8', 'replace').split('\0')
             names = {name: new for name, new in names.items() if name in base['files'] or name in moved or new and name in state[1]}
+    if root == REPO:
+        FACTS['hooks'] = sorted(HOOK_FILES & names.keys())
     for name, new in names.items():
         if not watched(root, name):
             continue
@@ -931,10 +1041,23 @@ def added_comments(session, root, base, changed):
     return [line for line, count in after.items() if count > before[digest(line)] and not mark(session, f'comment ok|{line}').exists()]
 
 
-def check_code(session, root, state, tested, viewed, lacking, extra=0):
+def mark_features(session, root, changed):
+    times = {}
+    for name, (when, _) in changed.items():
+        if feature := spec(root / name):
+            times[feature] = max(when, times.get(feature, 0))
+    for feature, when in times.items():
+        edited = mark(session, f'edited|{feature}')
+        if (stamp(edited) or [0])[0] < when:
+            set_mark(edited)
+            os.utime(edited, ns=(when, when))
+
+
+def check_code(session, root, state, tested, viewed, lacking, extra=0, generated=lambda name: False):
     store = base_file(session, root)
     base = json.loads(store.read_text(encoding='utf-8'))
     changed = changed_code(root, base, state)
+    mark_features(session, root, changed)
     last = max([extra, *(when for when, _ in changed.values())])
     told = mark(session, f'told|{sorted(changed.items())}|{extra}')
     unseen = [name for name, (when, new) in changed.items() if not new and viewed(name) < when]
@@ -946,7 +1069,7 @@ def check_code(session, root, state, tested, viewed, lacking, extra=0):
     left = [] if tested >= last else ['no test run is seen to pass: run the targeted tests and show their result']
     if unseen:
         left.append(f'no full diff was viewed of {", ".join(unseen[:6])}: read `git diff` without --stat or a filter, file by file if the output is cut')
-    if found := added_comments(session, root, base, changed):
+    if found := added_comments(session, root, base, [name for name in changed if not (changed[name][1] and generated(name))]):
         left.append(f'{len(found)} new comments or docstrings: {"; ".join(line[:60] for line in found[:3])}. Remove them unless the user asked for them or the runtime needs them')
     if changed and (steps := lacking()):
         left.append(f'the code was written without these steps: {", ".join(steps)}. Do them and correct the code')
@@ -1021,7 +1144,7 @@ def refusal(data):
             FACTS['rule'] = 'upstream'
             return (f'{path.relative_to(REPO).as_posix()} is inside a vendored upstream folder, which must stay '
                     'unedited. Change this repo\'s own files, or use scripts/sync-upstream.ps1 to update upstream.')
-    if tool == 'Write' and paths[0].name == 'CONTEXT.md' and not paths[0].exists():
+    if any(path.name == 'CONTEXT.md' and not path.exists() for path in paths):
         if installed('icm-architect') and missing(data, ['icm-architect']):
             FACTS['rule'] = 'icm'
             return 'A new CONTEXT.md is ICM structure work. Load the icm-architect skill first, then retry.'
@@ -1040,12 +1163,17 @@ def refusal(data):
             needs['graphify'] = graph
     if feature:
         root = above(feature, '.specify') or feature.parent
-        needs[f'spec|{root.as_posix()}|{feature.relative_to(root).as_posix()}'] = spec_note(feature)
+        for file in (feature / 'spec.md', feature / 'tasks.md'):
+            if file.is_file():
+                needs[f'spec|{root.as_posix()}|{file.relative_to(root).as_posix()}'] = f'read {file.as_posix()}, Spec Kit feature {feature.name}'
     if look:
         folder, other = Path(data.get('cwd') or '.').resolve(), look == 'other'
         needs |= design_needs(folder if other else (code or paths + named)[0], other)
-    left = missing(data, list(needs))
+    again, left = new_request(data) if code else None, missing(data, list(needs))
     if left:
+        if again and 'research' not in left:
+            left.append('research')
+            needs['research'] += '. This is a new request; if it only continues the task already researched, skip this step'
         FACTS.update(rule='steps', missing=left)
         told = mark(session, f'told|{data.get("agent_id")}|{left}|{compaction(session)}')
         if told.exists():
@@ -1053,7 +1181,6 @@ def refusal(data):
         set_mark(told)
         return ("The user's standing rules require these steps before this edit, so they are part of this task. Still missing:\n" + '\n'.join(f'- {needs[need]}' for need in left)
                 + '\nThen pick the Task Router row and retry this call. No code comments: put known shortcuts in the reply.')
-    again = new_request(data) if code else None
     if again:
         FACTS['rule'] = 'request'
         return again
@@ -1143,41 +1270,54 @@ def stop(data):
     calls = list(finished_calls(log, True)) if log.is_file() and (state or any(
         mark(session, name).exists() for name in ('code edited', 'design edited'))) else []
     problems = unchecked_code(data, calls, root, state)
-    if not data.get('stop_hook_active'):
-        problems += stale_tasks(data) + unseen_design(data, calls) + repo_problems(data, state if root == REPO else None)
+    again = data.get('stop_hook_active')
+    if not again:
+        problems += stale_tasks(data) + unseen_design(data, calls)
+    problems += repo_problems(data, state if root == REPO else None, again)
     if problems:
         return {'decision': 'block', 'reason': '\n'.join(problems)}
 
 
-def repo_problems(data, state=None):
+def repo_problems(data, state=None, again=False):
     if not Path(data.get('cwd') or '.').resolve().is_relative_to(REPO):
         return []
     import subprocess
+    session, turn = data.get('session_id'), data.get('prompt_id') or data.get('turn_id')
     state = state or work_state(REPO)
-    changed = [REPO / name for name in state[1]] if state else []
-    foreign = [path for path in changed if upstream(path)]
-    docs = [path for path in changed if not upstream(path) and path.suffix in ('.md', '.json')]
-    if not foreign and not docs:
-        return []
-    stamp = [(str(path), path.stat().st_mtime_ns if path.exists() else 0) for path in foreign + docs]
-    seen = mark(data.get('session_id'), json.dumps(stamp))
-    if seen.exists():
-        return []
-    set_mark(seen)
+    names = list(state[1]) if state else []
+    foreign = [REPO / name for name in names if upstream(REPO / name)]
+    docs = [REPO / name for name in names if not upstream(REPO / name) and Path(name).suffix in ('.md', '.json')]
+    hooks = [REPO / name for name in sorted(HOOK_FILES & {*names, *FACTS.get('hooks', ())})]
+    failed = next((flag for number in range(3) if not (flag := mark(session, f'doctor|{turn}|{number}')).exists()), None)
+
+    def fresh(kind, paths):
+        seen = mark(session, json.dumps([kind, *((str(path), path.stat().st_mtime_ns if path.exists() else 0) for path in paths)]))
+        if not paths or seen.exists():
+            return False
+        set_mark(seen)
+        return True
+
     problems = []
-    if foreign:
-        names = ', '.join(path.relative_to(REPO).as_posix() for path in foreign[:5])
-        problems.append(f'{len(foreign)} changed files in vendored upstream folders: {names}. If you changed them '
+    if not again and fresh('upstream', foreign):
+        shown = ', '.join(path.relative_to(REPO).as_posix() for path in foreign[:5])
+        problems.append(f'{len(foreign)} changed files in vendored upstream folders: {shown}. If you changed them '
                         'by mistake, undo only your own change. If the user or an upstream sync did, leave them.')
-    if docs:
+    checks = []
+    if failed and fresh('hooks', hooks):
+        checks.append(('scripts/hook_doctor.py', [sys.executable, '-I', '-B', '-X', 'utf8', str(REPO / 'scripts/hook_doctor.py'), '--quick'], 45))
+    if not again and fresh('docs', docs):
+        checks.append(('scripts/check-icm.ps1', ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(REPO / 'scripts/check-icm.ps1')], 15))
+    for script, command, most in checks:
         try:
-            check = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(REPO / 'scripts/check-icm.ps1')],
-                                   capture_output=True, text=True, errors='replace', timeout=time_left(45))
+            check = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=time_left(most))
         except (OSError, subprocess.TimeoutExpired) as error:
-            return problems + [f'scripts/check-icm.ps1 could not run: {error}']
+            problems.append(f'{script} could not run: {error}')
+            continue
         if check.returncode:
+            if 'doctor' in script:
+                set_mark(failed)
             lines = [line for line in (check.stdout + check.stderr).splitlines() if line and '[PASS]' not in line]
-            problems.append('scripts/check-icm.ps1 failed:\n' + '\n'.join(lines[-8:])[:1200])
+            problems.append(f'{script} failed:\n' + '\n'.join(lines[-8:])[:1200])
     return problems
 
 
@@ -1260,8 +1400,8 @@ def main(mode):
         return configure(mode == 'install')
     if mode == 'report':
         return report()
-    data, (event, work) = json.loads(sys.stdin.buffer.read()), {'pre': ('PreToolUse', pre), 'start': ('SessionStart', start), 'stop': ('Stop', stop)}[mode]
-    out = logged('claude', event, data, lambda: work(data))
+    event, work = {'pre': ('PreToolUse', pre), 'start': ('SessionStart', start), 'stop': ('Stop', stop)}[mode]
+    out = answer('claude', lambda data: logged('claude', event, data, lambda: work(data)), event)
     if out:
         print(json.dumps(out))
 

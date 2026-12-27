@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(/skills/*/**)",
+      "Edit(/design/*/**)",
+      "Edit(/mcp-servers/*/**)",
+      "Edit(/tools/*/**)"
+    ]
+  }
+}

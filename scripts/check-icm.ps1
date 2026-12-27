@@ -6,7 +6,7 @@ if (-not (Test-Path -LiteralPath $linksScript)) {
     throw "Missing links checker at $linksScript"
 }
 
-$skipDirs = @()
+$skipDirs = @('--skip', 'graphify-out')
 foreach ($shelf in @('skills', 'design', 'mcp-servers', 'tools')) {
     $shelfPath = Join-Path $repo $shelf
     if (Test-Path -LiteralPath $shelfPath) {

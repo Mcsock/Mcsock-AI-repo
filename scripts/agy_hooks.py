@@ -206,7 +206,7 @@ def configure(install):
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['run']:
-        print(json.dumps(handle_raw(json.load(sys.stdin.buffer))))
+        print(json.dumps(rules.answer('agy', handle_raw) or {}))
     elif sys.argv[1:] in (['install'], ['uninstall']):
         configure(sys.argv[1] == 'install')
     else:

@@ -429,7 +429,10 @@ class Session:
             problems = rules.check_code(self.sid, root, state, self.when('tested'), lambda name: self.when(f'viewed|{name}'),
                                         self.skipped, self.when('outside'))
             self.clear('edited', 'outside')
-        if self.data.get('stop_hook_active'):
+        again = self.data.get('stop_hook_active')
+        if 'repo' not in self.skips:
+            problems += rules.repo_problems(self.data, state if root == rules.REPO else None, again)
+        if again:
             return self.block(problems)
         problems += rules.stale_tasks(self.data)
         if self.seen('edited'):
@@ -440,8 +443,6 @@ class Session:
             if 'design' not in self.skips:
                 problems.append(f'View an image of the rendered design ({self.VIEWERS}).')
             self.clear('visual')
-        if 'repo' not in self.skips:
-            problems.extend(rules.repo_problems(self.data, state if root == rules.REPO else None))
         return self.block(problems)
 
     def when(self, name):
@@ -535,8 +536,7 @@ def configure(install):
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['run']:
-        given = json.load(sys.stdin.buffer)
-        print(json.dumps(rules.logged('codex', given.get('hook_event_name'), given, lambda: Session(given).handle(), HERE.name) or {}))
+        print(json.dumps(rules.answer('codex', lambda given: rules.logged('codex', given.get('hook_event_name'), given, lambda: Session(given).handle(), HERE.name), version=HERE.name) or {}))
     elif sys.argv[1:] in (['install'], ['uninstall']):
         configure(sys.argv[1] == 'install')
     else:

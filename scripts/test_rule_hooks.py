@@ -269,14 +269,62 @@ class HookTests(unittest.TestCase):
         tasks.write_text('- [X] T1\n- [X] T2\n', encoding='utf-8')
         self.assertIsNone(self.hook('stop'))
 
-    def test_spec_kit_command_counts(self):
-        self.write_log(*READY, {'type': 'user', 'message': {'content': '<command-name>/speckit.implement</command-name>'}})
+    def test_open_tasks_are_named_after_a_change_by_script(self):
+        feature = self.project / 'specs/001-x'
+        feature.mkdir(parents=True)
         (self.project / '.specify').mkdir()
-        (self.project / 'specs/002-pay').mkdir(parents=True)
+        tasks = feature / 'tasks.md'
+        tasks.write_text('- [ ] T1\n', encoding='utf-8')
+        self.repo(a_py='x = 1\n')
+        fix = event('Bash', command='python scripts/fix.py')
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        time.sleep(0.03)
+        (self.project / 'a.py').write_text('x = 2\n', encoding='utf-8')
+        time.sleep(0.03)
+        tasks.write_text('- [X] T1\n- [ ] T2\n', encoding='utf-8')
+        reason = self.stopped(fix)
+        self.assertIn('no test run', reason)
+        self.assertNotIn('tasks.md', reason)
+        (self.project / 'a.py').write_text('x = 3\n', encoding='utf-8')
+        time.sleep(0.03)
+        checks = event('Bash', command='python test_a.py', output='OK'), event('Bash', command='git diff', output='diff --git a/a.py b/a.py\n+x = 3')
+        self.assertEqual('', self.stopped(fix, *checks, stop_hook_active=True))
+        self.assertIn('001-x/tasks.md', self.stopped(fix, *checks))
+        self.assertEqual('', self.stopped(fix, *checks))
+
+    def test_spec_and_tasks_are_both_read(self):
+        (self.project / '.specify').mkdir()
+        feature = self.project / 'specs/002-pay'
+        feature.mkdir(parents=True)
         given = {'file_path': str(self.project / 'a.py'), 'content': 'x = 1\n'}
-        self.assertIsNone(self.pre('Write', **given))
         self.load_skill()
-        self.assertIn('002-pay', self.pre('Write', extra={'session_id': 's2'}, **given))
+        self.assertIsNone(self.pre('Write', **given))
+        spec, plan, tasks = (feature / name for name in ('spec.md', 'plan.md', 'tasks.md'))
+        spec.write_text('x', encoding='utf-8')
+        plan.write_text('x', encoding='utf-8')
+        typed = {'type': 'user', 'message': {'content': '<command-name>/speckit.implement</command-name>'}}
+        self.write_log(*READY, typed, row('Skill', skill='speckit-implement'), row('Read', file_path=str(plan)))
+        reason = self.pre('Write', **given)
+        self.assertIn(spec.as_posix(), reason)
+        self.assertNotIn('tasks.md', reason)
+        read = [*READY, row('Bash', command='cat specs/002-pay/spec.md')]
+        self.write_log(*read)
+        self.assertIsNone(self.pre('Write', **given))
+        tasks.write_text('- [ ] T1\n', encoding='utf-8')
+        reason = self.pre('Write', **given)
+        self.assertIn(tasks.as_posix(), reason)
+        self.assertNotIn('spec.md', reason)
+        read.append(row('Read', file_path=str(tasks)))
+        self.write_log(*read)
+        self.assertIsNone(self.pre('Write', **given))
+        self.hook('start', source='compact')
+        read += [{'type': 'system', 'subtype': 'compact_boundary'}, *READY[:2]]
+        self.write_log(*read)
+        reason = self.pre('Write', **given)
+        self.assertIn('spec.md', reason)
+        self.assertIn('tasks.md', reason)
+        self.write_log(*read, row('Read', file_path=str(spec)), row('Read', file_path=str(tasks)))
+        self.assertIsNone(self.pre('Write', **given))
 
     def test_shell_edits(self):
         for command in ('sed -i s/a/b/ src/a.py', "cat > a.py <<'E'\nx\nE", 'echo x | tee -a a.js',
@@ -361,7 +409,8 @@ class HookTests(unittest.TestCase):
                 ("$f=\"$PWD/a.md\"; [IO.File]::WriteAllText($f,'see x.py')", False),
                 ("$file='note.md'; $File='x.py'; [IO.File]::WriteAllText($file,'x')", True),
                 ("open(sys.argv[1], 'w').write('x.py')", True)):
-            self.assertEqual(expected, any(rule_hooks.script_targets(command)), command)
+            found = [path for path in sum(rule_hooks.script_targets(command), []) if not path.endswith('.md')]
+            self.assertEqual(expected, bool(found), command)
 
     def test_start_points_to_checkpoint(self):
         (self.project / 'PROGRESS.md').write_text('x', encoding='utf-8')
@@ -412,6 +461,72 @@ class HookTests(unittest.TestCase):
         self.assertIsNone(stop('s2'))
         (repo / 'tools/up/a.md').write_text('changed', encoding='utf-8')
         self.assertIn('tools/up/a.md', stop('s3')['reason'])
+        subprocess.run(['git', 'checkout', '-q', 'tools', 'README.md'], cwd=repo, check=True, capture_output=True)
+        self.assertIsNone(stop('s4'))
+        doctor = repo / 'scripts/hook_doctor.py'
+        doctor.write_text("import sys\nprint('FAIL GATE-X', sys.argv[1:])\nsys.exit(1)\n", encoding='utf-8')
+        reason = stop('s5')['reason']
+        self.assertIn("hook_doctor.py failed:\nFAIL GATE-X ['--quick']", reason)
+        self.assertNotIn('broken link', reason)
+        self.assertIsNone(stop('s5'))
+        doctor.write_text('x = 1\n', encoding='utf-8')
+        self.assertIsNone(stop('s5'))
+
+    def test_hook_change_that_is_already_committed_is_examined(self):
+        import rule_hooks
+        (self.project / '.specify/memory').mkdir(parents=True)
+        rules = self.project / '.specify/memory/constitution.md'
+        rules.write_text('a', encoding='utf-8')
+        self.repo(a_py='x = 1\n')
+        with (unittest.mock.patch.multiple(rule_hooks, STATE=self.home / 'state', REPO=self.project),
+              unittest.mock.patch.dict(rule_hooks.FACTS, clear=True)):
+            rule_hooks.keep_base('s', self.project)
+            base = json.loads(rule_hooks.base_file('s', self.project).read_text(encoding='utf-8'))
+            rules.write_text('changed', encoding='utf-8')
+            subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'y'], cwd=self.project, check=True, capture_output=True)
+            state = rule_hooks.work_state(self.project)
+            self.assertEqual({}, rule_hooks.changed_code(self.project, base, state))
+            bad = subprocess.CompletedProcess([], 1, stdout='FAIL GATE-X', stderr='')
+            with unittest.mock.patch('subprocess.run', return_value=bad):
+                self.assertIn('FAIL GATE-X', rule_hooks.repo_problems({'cwd': str(self.project), 'session_id': 's'}, state)[0])
+
+    def test_hook_checks_are_separate_and_end(self):
+        import rule_hooks
+        runs = []
+
+        def run(command, **_):
+            runs.append(Path(next(part for part in command if 'check-icm' in part or 'hook_doctor' in part)).name)
+            return subprocess.CompletedProcess([], 1, stdout='FAIL', stderr='')
+
+        (self.project / 'scripts').mkdir()
+        (self.project / 'scripts/agy_hooks.py').write_text('0', encoding='utf-8')
+        (self.project / 'README.md').write_text('0', encoding='utf-8')
+        state, data = ('head', {'scripts/agy_hooks.py': False, 'README.md': False}), {'cwd': str(self.project), 'session_id': 's', 'prompt_id': 'p'}
+        with (unittest.mock.patch.multiple(rule_hooks, STATE=self.home / 'state', REPO=self.project),
+              unittest.mock.patch.dict(rule_hooks.FACTS, clear=True), unittest.mock.patch('subprocess.run', run)):
+            rule_hooks.repo_problems(data, state)
+            self.assertEqual(['hook_doctor.py', 'check-icm.ps1'], runs)
+            (self.project / 'README.md').write_text('changed', encoding='utf-8')
+            rule_hooks.repo_problems(data, state)
+            self.assertEqual(['hook_doctor.py', 'check-icm.ps1', 'check-icm.ps1'], runs)
+            runs.clear()
+            for number in range(5):
+                (self.project / 'scripts/agy_hooks.py').write_text('x' * number, encoding='utf-8')
+                os.utime(self.project / 'scripts/agy_hooks.py', (number + 1, number + 1))
+                rule_hooks.repo_problems(data, state, True)
+            self.assertEqual(['hook_doctor.py'] * 2, runs)
+            rule_hooks.repo_problems({**data, 'prompt_id': 'q'}, state, True)
+            self.assertEqual(['hook_doctor.py'] * 3, runs)
+
+    def test_shell_writes_of_documents_are_seen(self):
+        for command in ('printf x > tools/graphify/note.md', "cat > tools/graphify/a.json <<'E'\n{}\nE", "python -c \"open('tools/graphify/a.txt', 'w').write('x')\"",
+                        'cp README.md tools/graphify/README.md', "Set-Content tools/graphify/a.md 'x'"):
+            self.assertIn('upstream', self.pre('Bash', cwd=REPO, command=command) or '', command)
+        for command in ('cat tools/graphify/README.md > notes.md', 'cp tools/graphify/README.md notes.md', 'git commit -m "x > tools/graphify/a.md"',
+                        "Set-Content notes.md 'see tools/graphify/a.md'", "Set-Content -Path notes.md -Value 'tools/graphify/a.md'", "cat > notes.md <<'E'\nx > tools/graphify/a.md\nE",
+                        "python -c \"open('notes.md', 'w').write('tools/graphify/a.md')\"", 'diff tools/graphify/README.md a.md > out.txt'):
+            self.assertIsNone(self.pre('Bash', cwd=REPO, command=command), command)
+        self.assertIn('icm-architect', self.pre('Bash', command='printf x > CONTEXT.md') or '')
 
     def test_install_keeps_other_settings(self):
         path = self.home / '.claude/settings.json'
@@ -614,6 +729,22 @@ class HookTests(unittest.TestCase):
         self.assertIn('new request', edit('p5', *first, human, notice, human, READY[2], human))
         self.assertIsNone(self.pre('Write', extra={'prompt_id': 'p6'}, file_path=str(self.project / 'a.md'), content='x'))
 
+    def test_new_request_and_other_steps_are_refused_together(self):
+        given = {'file_path': str(self.project / 'api.py'), 'content': 'x = 1\n'}
+        human = {'type': 'user', 'origin': {'kind': 'human'}, 'message': {'content': 'do it'}}
+        boundary = {'type': 'system', 'subtype': 'compact_boundary'}
+        rows = [human, *READY]
+        self.write_log(*rows)
+        self.assertIsNone(self.pre('Write', extra={'prompt_id': 'p1'}, **given))
+        self.hook('start', source='compact')
+        rows += [boundary, human]
+        self.write_log(*rows)
+        reason = self.pre('Write', extra={'prompt_id': 'p2'}, **given)
+        for word in ('karpathy-guidelines', 'ponytail', 'new request', 'research'):
+            self.assertIn(word, reason)
+        self.write_log(*rows, *READY)
+        self.assertIsNone(self.pre('Write', extra={'prompt_id': 'p2'}, **given))
+
     def test_tests_and_diff_before_stop(self):
         edit = row('Write', file_path=str(self.project / 'api.py'), content='x = 1\n')
         tests, diff = row('Bash', command='python -m pytest -q'), row('Bash', command='git -C . diff --stat')
@@ -695,7 +826,8 @@ class HookTests(unittest.TestCase):
     def test_what_counts_as_a_test_or_a_diff(self):
         import rule_hooks
         for command, tested in (('python -I -B -X utf8 scripts/test_a.py', True), ('pytest -q', True), ('pytest --collect-only', False),
-                                ('pytest --version', False), ('pytest --co; pytest -q', True), ('npx jest --listTests', False)):
+                                ('pytest --version', False), ('pytest --co; pytest -q', True), ('npx jest --listTests', False),
+                                ('python -X utf8 scripts/hook_doctor.py', True), ('python scripts/hook_doctor.py --quick', False), ('python scripts/hook_doctor.py "--quick"', False), ('python scripts/hook_doctor.py.bak', False)):
             self.assertEqual(tested, rule_hooks.ran_tests(command), command)
         for command, viewed in (('git diff', True), ('git diff -- C:/x/a.py', True), ('git diff --stat', True), ('git show HEAD', True),
                                 ('git show HEAD:README.md', False), ('git show HEAD -- "C:/x/a.py"', True), ('git show "HEAD:a.md"', False), ('git diff --quiet', False)):
@@ -842,6 +974,53 @@ class HookTests(unittest.TestCase):
                                       ('git diff', full + 'Warning: truncated output (original 9)', []), ('git diff', full + '+ output too large', ['x/a.py']),
                                       ('git show HEAD', full, ['x/a.py']), ('git diff', 'diff --git "a/t\\303\\251.py" "b/t\\303\\251.py"', ['t\u00e9.py'])):
             self.assertEqual(wanted, rule_hooks.diff_files(command, text), command)
+
+    def test_parallel_tests_count_when_every_suite_passes(self):
+        import rule_hooks
+        command = ('P="python -I -B"\nfor i in 0 1 2; do $P scripts/test_rule_hooks.py > "$O/r$i" 2>&1 & done\n'
+                   '$P scripts/test_agy_hooks.py > "$O/agy" 2>&1 &\nwait\ngrep -E "^(Ran|OK|FAILED)" "$O"/*')
+        good = ''.join(f'C:/t/{name}:Ran 5 tests in 1s\nC:/t/{name}:OK\n' for name in ('r0', 'r1', 'r2', 'agy'))
+        plain = 'Ran 5 tests in 1s\n\nOK\n'
+        loop = 'for s in a b; do python scripts/test_$s.py > $s.txt 2>&1; done; grep OK *.txt'
+        for line, text, wanted in (
+                (command, good, True), (command, good.replace('C:/t/agy:OK\n', ''), None), (command, good[:good.index('C:/t/agy')], None),
+                (command, good.replace('agy:OK', 'agy:FAILED (errors=1)'), False), (command, plain * 4, True), (command, plain * 3, None), (command, '', None),
+                (command.replace('0 1 2', '$(seq 3)'), good, None), (command.replace('0 1 2', '{0..2}'), good, None),
+                (loop, 'a.txt:OK\nb.txt:OK\n', True), (loop, 'a.txt:OK\n', None), (loop, 'a: Ran 5 tests in 1.2s OK \nb: Ran 5 tests in 1.2s OK \n', True), (loop, 'a: Ran 5 tests in 1.2s OK \nb: Ran 5 tests in 1.2s \n', None), ('$P = "python"; & $P scripts/test_a.py', '', True), ('& python scripts/test_a.py', '', True),
+                ('pytest a & pytest b & wait', '3 passed in 1s\n2 passed in 1s\n', True), ('pytest a & pytest b & wait', '3 passed in 1s\n', None)):
+            self.assertIs(wanted, rule_hooks.test_result(line, text), (line, text))
+
+    def test_comments_of_a_setup_tool_are_not_reported(self):
+        import rule_hooks
+        self.repo(a_py='x = 1\n')
+        self.events(*READY)
+
+        def later(command, *names, number):
+            time.sleep(0.03)
+            for name in names:
+                (self.project / name).write_text(f'# made by {number}\nx = 1\n', encoding='utf-8')
+            time.sleep(0.03)
+            kept = self.log.read_text(encoding='utf-8')
+            self.events(event('Bash', command=command))
+            self.log.write_text(kept + self.log.read_text(encoding='utf-8').replace('toolu_0', f'later_{number}'), encoding='utf-8')
+
+        setup = 'PYTHONUTF8=1 specify init --here --force'
+        self.assertIsNone(self.pre('Bash', command=setup))
+        later(setup, 'made.py', 'kept.py', number=1)
+        later('python scripts/fix.py', 'mine.py', 'kept.py', number=2)
+        reason = self.hook('stop')['reason']
+        self.assertIn('1 new comments', reason)
+        self.assertIn('made by 2', reason)
+        self.assertIn('no test run', reason)
+        for name in ('mine.py', 'kept.py'):
+            (self.project / name).unlink()
+        reason = self.hook('stop')['reason']
+        self.assertIn('no test run', reason)
+        self.assertNotIn('new comments', reason)
+        for command, wanted in (('specify init .', True), ('cd a && npm create vite@latest x', True), ('cargo new x', True), ('npx create-next-app@latest x', True),
+                                ('echo "specify init"', False), ('git commit -m "cargo new x"', False), ('cargo build', False), ('npm install x', False),
+                                ('cargo new x && printf "# a" > b.py', False), ("cat > a.md <<'E'\nspecify init\nE", False)):
+            self.assertEqual(wanted, rule_hooks.sets_up('Bash', {'command': command}, str(self.project)), command)
 
     def test_background_run_counts_when_it_ends_well(self):
         import rule_hooks
@@ -1015,7 +1194,7 @@ class HookTests(unittest.TestCase):
                              ("$env:TOKEN = 'hunter22'", 'hunter22'), ("$env:DB = 'Server=db;Pwd=hunter22;'", 'hunter22'), ('mysql -u me -phunter22 db', 'hunter22'),
                              ("$env:AZURE_STORAGE_CONNECTION_STRING='AccountKey=hunter22;'", 'hunter22'), ('aws configure set aws_secret_access_key hunter22', 'hunter22'),
                              ("ConvertTo-SecureString 'hunter22' -AsPlainText", 'hunter22'), ('gh secret set NAME --body hunter22', 'hunter22'),
-                             ('psql "postgres://me:hunter22@x.io/db"', 'hunter22'), ("Set-Content a.txt @'\nhunter22\n'@", 'hunter22'), ('tool --api-key=hunter22', 'hunter22'),
+                             ('psql "postgres://me:hunter22@x.io/db"', 'hunter22'), ("Set-Content a.txt @'\nhunter22\n'@", 'hunter22'), ('tool --api-key=hunter22', 'hunter22'), ('redis-cli -h x.io -a hunter22 ping', 'hunter22'),
                              ('curl -H "Authorization:Bearer hunter22" https://x.io', 'hunter22'), ('curl --user-agent demo -u me:hunter22 https://x.io', 'hunter22'),
                              ('curl -H "Accept: a; b" -u me:hunter22 https://x.io', 'hunter22'), ('cat <<EOF\n  EOF\nhunter22\nEOF', 'hunter22'),
                              ('cat <<-EOF\n\t  EOF\nhunter22\n\tEOF', 'hunter22')):
@@ -1041,6 +1220,15 @@ class HookTests(unittest.TestCase):
         with unittest.mock.patch.object(rule_hooks, 'LOG', self.log):
             self.assertEqual('x', rule_hooks.logged('claude', 'Stop', {'session_id': 's'}, lambda: 'x'))
 
+    def test_broken_input_is_reported_and_never_blocks(self):
+        for payload in ([], 1, None, 'x'):
+            result = subprocess.run([sys.executable, str(SCRIPT), 'pre'], input=json.dumps(payload), text=True, capture_output=True,
+                                    env={**os.environ, 'USERPROFILE': str(self.home), 'HOME': str(self.home)})
+            self.assertEqual((0, ['systemMessage']), (result.returncode, [*json.loads(result.stdout)]))
+            self.assertIn('checked nothing', result.stderr)
+        rows = [json.loads(line) for file in (self.home / '.local/state/mcsock-agent/log').glob('*-None.jsonl') for line in file.read_text(encoding='utf-8').splitlines()]
+        self.assertEqual(4, len([row for row in rows if row.get('decision') == 'error']))
+
     def test_parallel_hooks_lose_no_line(self):
         code = ('import sys; sys.path.insert(0, sys.argv[1]); import rule_hooks\n'
                 'for number in range(60): rule_hooks.append(rule_hooks.Path(sys.argv[2]), {"id": number, "x": "y" * 300})')
@@ -1056,7 +1244,7 @@ class HookTests(unittest.TestCase):
         self.assertIsNone(self.pre('Bash', extra={'tool_use_id': 'toolu_0'}, command='python fix.py'))
         (self.project / 'a.py').write_text('x = 2\n', encoding='utf-8')
         self.stopped()
-        self.assertEqual('', self.stopped(event('Bash', command='ls x')))
+        self.assertEqual('', self.stopped(event('Edit', file_path='x.md')))
         folder = self.home / '.local/state/mcsock-agent/log'
         cut = {'id': 'cut', 't': int(time.time() * 1000) - 600_000, 'agent': 'claude', 'session': 's1', 'event': 'Stop', 'cwd': str(self.project)}
         with next(folder.glob('*')).open('a', encoding='utf-8') as file:
@@ -1135,7 +1323,7 @@ class HookTests(unittest.TestCase):
         import rule_hooks
         base = Path(cwd).resolve()
         return [path.relative_to(base).as_posix() if path.is_relative_to(base) else path.as_posix()
-                for path in rule_hooks.shell_writes(command, cwd)[0]]
+                for path in rule_hooks.shell_writes(command, cwd)[0] if rule_hooks.language(path) in rule_hooks.CODE]
 
     def test_text_that_is_written_is_not_a_target(self):
         for command in ("Set-Content -Path README.md -Value 'tools/graphify/x.py'", "Set-Content notes.md 'fixed app.py'",
@@ -1169,6 +1357,44 @@ class HookTests(unittest.TestCase):
         self.assertIn('craft-floor.md', self.pre('Bash', command=f"cat > {self.home.as_posix()}/c.txt <<'E'\n{chart}\nE\npython {self.home.as_posix()}/c.txt"))
         doc = "cat > notes.md <<'E'\nopen('tools/graphify/a.py', 'w')\nE"
         self.assertIsNone(self.pre('Bash', cwd=REPO, command=doc))
+
+    def test_only_names_near_the_script_are_possible_targets(self):
+        import rule_hooks
+        script = "import sys\nopen(sys.argv[1], 'w').write('x')"
+
+        def named(command):
+            return [path.name for path in rule_hooks.shell_writes(command, 'C:/work/app')[1]]
+
+        for command in (f"python - <<'E'\n{script}\nE\npython scripts/test_a.py; git diff src/b.py", f"python scripts/test_a.py > /tmp/o.txt\npython - /tmp/o.txt <<'E'\n{script}\nE",
+                        f"for s in a b; do python scripts/test_$s.py; done\npython - <<'E'\n{script}\nE", f'python -c "{script}" /tmp/o.txt\npython scripts/test_a.py'):
+            self.assertEqual([], named(command), command)
+        for command in (f"python - src/a.py <<'E'\n{script}\nE", f"F=src/a.py; python - \"$F\" <<'E'\n{script}\nE", f"F=src/a.py\npython - $F <<'E'\n{script}\nE",
+                        f"for f in src/a.py b.txt\ndo\npython - $f <<'E'\n{script}\nE\ndone", f"cat > /tmp/fix.py <<'E'\n{script}\nE\npython /tmp/fix.py src/a.py",
+                        "python - <<'E'\nfor p in ['src/a.py']:\n    open(p, 'w').write('x')\nE", f"cat <<'E' | python3 - src/a.py\n{script}\nE",
+                        f'python -c "{script}" src/a.py', f"$code = @'\n{script}\n'@\n$code | python - src/a.py", "$f = Pick 'src/a.py'\n[IO.File]::WriteAllText($f, 'x')"):
+            self.assertIn('a.py', named(command), command)
+
+    def test_slide_code_inside_text_is_not_a_look(self):
+        import rule_hooks
+        deck = 'from pptx import Presentation\nfrom pptx.util import Inches\nPresentation().slides.add_slide(1).shapes.add_textbox(Inches(1), 1, 1, 1)'
+        folder = str(self.project)
+        test = f"DECK = {deck!r}\nCASES = [('x', DECK)]\n"
+        (self.project / 'check.py').write_text(test, encoding='utf-8')
+        (self.project / 'deck.py').write_text(deck, encoding='utf-8')
+        edits = f'from pathlib import Path\np = Path("check.py")\np.write_text(p.read_text() + r"""\n{test}""")'
+        for tool, given in (('Write', {'file_path': f'{folder}/check.py', 'content': test}),
+                            ('Edit', {'file_path': f'{folder}/check.py', 'old_string': 'CASES = []', 'new_string': "CASES = ['x.add_slide(1)']"}),
+                            ('Bash', {'command': f"python - <<'E'\n{edits}\nE"}), ('Bash', {'command': f"cat > check.py <<'E'\n{test}\nE"}),
+                            ('Bash', {'command': f"cat > /tmp/fix.py <<'E'\n{edits}\nloop = 'a; grep OK b'\nlast = 'c' + (1 and 'd')\nE\npython /tmp/fix.py"})):
+            self.assertIsNone(rule_hooks.visual(tool, given, folder), given)
+        node = "const P = require('pptxgenjs'); const d = new P(); d.addSlide().addText('x')"
+        written = f"python - <<'E'\nopen('s.py', 'w').write('''{deck}''')\nE"
+        patched = "python - <<'E'\nfrom pathlib import Path\np = Path('deck.py')\np.write_text(p.read_text().replace('x', 'y.add_slide(2)'))\nE"
+        for tool, given in (('Write', {'file_path': f'{folder}/check.py', 'content': deck}), ('Edit', {'file_path': f'{folder}/deck.py', 'old_string': 'x', 'new_string': 'y.add_slide(2)'}),
+                            ('Write', {'file_path': f'{folder}/s.js', 'content': node}), *(('Bash', {'command': command}) for command in (
+                                f"python - <<'E'\n{deck}\nE", written, f"python - <<'E'\nopen('s.txt', 'w').write({deck!r})\nE", f'python -c "{deck}"', f"cat > s.py <<'E'\n{deck}\nE\npython s.py",
+                                f"node - <<'E'\n{node}\nE", f'node -e "{node}"', f"printf '{deck}' > s.py", f"python - <<'E'\n{deck}\nif broken\nE", patched))):
+            self.assertEqual('other', rule_hooks.visual(tool, given, folder), given)
 
     def test_quoted_arrow_is_not_a_redirect(self):
         for command in ('grep -n "x > a.py" b.txt', "rg '> tools/graphify/x.py' docs", 'cat b | grep.exe "> a.py"', 'git commit -m "x > a.py"',
@@ -1222,7 +1448,7 @@ class HookTests(unittest.TestCase):
                               ('research', '$r = iwr -Uri https://docs.python.org/3/'), ('research', f'python -X utf8 {source}'),
                               ('research', f'C:\\Python314\\python.exe {source}'), ('research', 'gh.exe search code x')):
             self.assertTrue(rule_hooks.does('PowerShell', {'command': command}, need), command)
-        for need, command in (('graphify', 'graphify.cmd update .'), ('graphify', '"C:\\bin\\graphify.exe" install'),
+        for need, command in (('graphify', 'graphify.cmd update .'), ('graphify', 'graphify status'), ('graphify', '"C:\\bin\\graphify.exe" install'),
                               ('graphify', 'echo graphify query a'), ('research', 'iwr http://localhost:3000/'), ('research', 'echo curl.exe https://x.io')):
             self.assertFalse(rule_hooks.does('PowerShell', {'command': command}, need), command)
 

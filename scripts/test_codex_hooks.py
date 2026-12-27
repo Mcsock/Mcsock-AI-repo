@@ -281,7 +281,7 @@ class CodexTests(unittest.TestCase):
         patch = '*** Begin Patch\n*** Update File: a.py\n@@\n-a\n+b\n*** End Patch'
         for command in ("cat > notes.md <<'E'\nSet-Content a.py 1\nE", f"cat > notes.md <<'E'\n{patch}\nE", f'git commit -m "x\n{patch}"',
                         'git commit -m "x\nRemove-Item a.py"', 'rg "x > a.py" docs'):
-            self.assertEqual([], self.changed(command), command)
+            self.assertNotIn('a.py', self.changed(command), command)
         for text in ('Remove-Item a.py', patch):
             self.assertEqual(['notes.md'], self.changed(f"Set-Content notes.md @'\n{text}\n'@"), text)
         for command in (f"apply_patch <<'E'\n{patch}\nE", f"@'\n{patch}\n'@ | apply_patch", f"cat <<'E' | apply_patch\n{patch}\nE",
@@ -487,8 +487,17 @@ class CodexTests(unittest.TestCase):
 
     def test_cleanup_survives_a_file_removed_by_another_session(self):
         self.skills()
-        with patch.object(Path, 'stat', side_effect=FileNotFoundError), patch.object(Path, 'is_file', return_value=True):
+        stat, lost = Path.stat, []
+
+        def gone(path, **kw):
+            if path.parent == hooks.rules.STATE:
+                lost.append(path)
+                raise FileNotFoundError
+            return stat(path, **kw)
+
+        with patch.object(Path, 'stat', gone), patch.object(Path, 'is_file', return_value=True):
             hooks.rules.clean_state()
+        self.assertTrue(lost)
 
     def test_settings_changed_during_backup_are_kept(self):
         file = self.home / 'hooks.json'
