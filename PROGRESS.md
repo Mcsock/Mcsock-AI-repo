@@ -42,7 +42,8 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 
 ## Next actions
 1. Do the steps "Real session" of [the quickstart](specs/002-load-named-skills/quickstart.md) for each agent.
-2. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.
+2. Do the work in [todo.md](todo.md): the ICM defects, the hook log and the check of `demolab`.
+3. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.
 
 Known audit entries from 2026-12-27: EARLY 12, UNREAD 1 (`codex-hook-test`), NOBASE 1.
 Sample projects, not committed, are next to this repo: `../hook-sample`, `../hook-sample-agy`, `../hook-sample-codex-a`, `../hook-sample-codex-b`.
