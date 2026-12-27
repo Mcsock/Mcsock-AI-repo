@@ -67,6 +67,10 @@ Trước khi đổi giao diện phải đọc một hướng dẫn design, và `
 - **Hướng dẫn được tính:** craft floor của impeccable, các skill design của repo, và `style_guidelines.md` trong plugin presentations, documents, spreadsheets của OpenAI.
 - **Đã xem ảnh:** `view_image`, hoặc kết quả có chứa ảnh từ Chrome DevTools, agent-desktop, `node_repl`, `cua_repl`, thumbnail của Google Slides và công cụ tạo ảnh. Canva thường chỉ trả link thumbnail và mô tả bố cục, nên phải mở ảnh ra xem.
 
+## Log
+
+Hook Codex ghi chung log với hook Claude. Cách đọc log và chạy `hook_audit.py` nằm ở [Log and audit](rule-hooks.md#log-and-audit). Với Codex, audit báo `NOHOOK` khi một lệnh có `PostToolUse` nhưng thiếu `PreToolUse`. Lệnh thiếu cả hai thì audit chưa thấy được.
+
 ## Bàn giao cho Claude
 
 **Đã sửa ngày 27/12/2026**, sau khi Claude và Codex cùng audit

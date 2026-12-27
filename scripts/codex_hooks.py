@@ -221,6 +221,9 @@ class Session:
         return self.flag(name).is_file()
 
     def save(self, name):
+        marks = rules.FACTS.setdefault('marks', [])
+        if (short := re.split(r'[:|]', name)[0]) not in marks:
+            marks.append(short)
         rules.set_mark(self.flag(name))
 
     def clear(self, *names):
@@ -262,6 +265,11 @@ class Session:
             return None if self.data.get('agent_id') else 'later'
         return found if found == 'none' or not asked else None
 
+    def research_state(self, code, gap):
+        if not code:
+            return 'not needed'
+        return gap or ('seen' if self.seen(f'research:{self.turn}') else 'child' if self.data.get('agent_id') else 'retry')
+
     def before(self):
         paths, looks, comments = changes(self.data)
         missing = []
@@ -270,11 +278,16 @@ class Session:
         for path in paths:
             parts = path.relative_to(rules.REPO).parts if path.is_relative_to(rules.REPO) else ()
             if path not in named and len(parts) >= 2 and parts[0].lower() in rules.SHELVES and (len(parts) > 2 or path.is_dir()):
+                rules.FACTS['rule'] = 'upstream'
                 return 'Vendored upstream files are read-only. Use the upstream sync workflow.'
             if path.name == 'CONTEXT.md' and not path.exists() and not self.seen('icm-architect'):
                 missing.append('read icm-architect/SKILL.md')
         code = next((path for path in paths if rules.is_code(path)), None)
         gap = self.research_gap() if code else None
+        if code or looks:
+            rules.FACTS.update(code=[path for path in paths if rules.is_code(path) and path not in named],
+                               guess=[path for path in paths if rules.is_code(path) and path in named], look=sorted(looks),
+                               research=self.research_state(code, gap))
         if code:
             for name in rules.CODE_SKILLS:
                 if not self.seen(name) and (skill := installed_skill(name)):
@@ -296,8 +309,10 @@ class Session:
             if doc and not self.seen(f'doc:{self.root / doc}'):
                 missing.append(f'read {doc}')
         if missing:
+            rules.FACTS.update(rule='steps', missing=[text[:120] for text in missing])
             return 'Before retrying, use Get-Content or cat for file reads. ' + '. '.join(dict.fromkeys(missing)) + '. Check that PostToolUse is trusted in /hooks if reads are not recorded.'
         if gap:
+            rules.FACTS['rule'] = 'request'
             self.save(f'asked:{self.turn}')
             if gap == 'later':
                 return f'This is a new request and nothing was researched for it yet. If it is a new task, {RESEARCH}. If it continues the same task, retry unchanged.'
@@ -309,6 +324,7 @@ class Session:
                     self.save(f'comment ok|{line}')
             else:
                 self.save(key)
+                rules.FACTS.update(rule='comments', comments=len(comments))
                 return 'Remove new comments or docstrings. Retry unchanged only for explicit user requests, required directives or false positives.'
 
     def record_reads(self, text, whole=True):
@@ -340,9 +356,11 @@ class Session:
         tested = rules.test_result(given.get('command', ''), output, ok) if tool == 'Bash' else None
         if tested is False:
             self.clear('tested')
+        rules.FACTS.update(ok=ok, tested=tested)
         if not ok:
             return
         paths, looks, _ = changes(self.data)
+        rules.FACTS['code'] = [path for path in paths if rules.is_code(path)]
         if any(rules.is_code(path) for path in paths):
             self.save('edited')
             self.save('coded')
@@ -369,7 +387,8 @@ class Session:
                                   not rules.FEW_LINES.search(hit[0] + rest))
             if QUERY.search(command) and not SEARCH_FAILED.search(output):
                 self.save(f'graph:{self.root}')
-            for name in rules.diff_files(command, output):
+            rules.FACTS['diff'] = rules.diff_files(command, output)
+            for name in rules.FACTS['diff']:
                 self.save('diff')
                 self.save(f'viewed|{name}')
             if tested:
@@ -385,7 +404,7 @@ class Session:
 
     def stop(self):
         root = rules.git_root(self.cwd)
-        state = rules.work_state(root) if root and rules.base_file(self.sid, root).exists() else None
+        state = rules.known_state(self.sid, root)
         problems = []
         if state:
             problems = rules.check_code(self.sid, root, state, self.when('tested'), lambda name: self.when(f'viewed|{name}'),
@@ -424,6 +443,7 @@ class Session:
                 return {'hookSpecificOutput': {'hookEventName': event, 'permissionDecision': 'deny', 'permissionDecisionReason': reason}}
             tool, command = self.data['tool_name'], (self.data.get('tool_input') or {}).get('command', '')
             if tool == 'apply_patch' or tool == 'Bash' and not rules.harmless(command):
+                rules.FACTS['may_change'] = True
                 rules.keep_base(self.sid, self.cwd)
         elif event == 'PostToolUse':
             self.after()
@@ -468,7 +488,7 @@ def configure(install):
                 else:
                     groups.remove(group)
         if install:
-            group = {'hooks': [{'type': 'command', 'command': group_command, 'timeout': 30}]}
+            group = {'hooks': [{'type': 'command', 'command': group_command, 'timeout': 60 if event == 'Stop' else 30}]}
             if event in ('PreToolUse', 'PostToolUse'):
                 group['matcher'] = WATCH_POST if event == 'PostToolUse' else WATCH
             groups.append(group)
@@ -494,7 +514,8 @@ def configure(install):
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['run']:
-        print(json.dumps(Session(json.load(sys.stdin.buffer)).handle() or {}))
+        given = json.load(sys.stdin.buffer)
+        print(json.dumps(rules.logged('codex', given.get('hook_event_name'), given, lambda: Session(given).handle(), HERE.name) or {}))
     elif sys.argv[1:] in (['install'], ['uninstall']):
         configure(sys.argv[1] == 'install')
     else:

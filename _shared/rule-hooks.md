@@ -35,12 +35,35 @@ One script, [rule_hooks.py](../scripts/rule_hooks.py). It adds about 80 tokens a
 python scripts/rule_hooks.py install
 python scripts/rule_hooks.py uninstall
 python scripts/rule_hooks.py report
+python -X utf8 scripts/hook_audit.py 14 my-project
 ```
 
 - `install` merges into `~/.claude/settings.json`, keeps other settings and hooks, and saves a `.bak` copy beside it. It applies to every project.
 - `report` reads local session logs and counts sessions that loaded each skill and searched a source before the first code edit.
 - Run `install` again after moving this repo or Python. If the script is missing, the hooks do nothing.
 - The hooks start Python directly, without Git Bash (about 85 ms per call instead of 200). This needs Claude Code 2.1.139 or later; an older install keeps working until `install` runs again.
+
+## Log and audit
+
+Both hooks write to `~/.local/state/mcsock-agent/log/`, one file per day, agent and session. Each run adds two lines with the same `id`: one at the start (project folder, tool, short action, call id, transcript path) and one at the end (`decision`, `rule`, evidence, `ms`, `error`). The evidence covers the code files found, missing steps, the snapshot, and at Stop the changed files, tests, unseen diffs and open checks.
+
+To review after working in other projects:
+
+1. Run [hook_audit.py](../scripts/hook_audit.py) with the number of days and, if wanted, part of a project path.
+2. Take each suspect to the transcript named in its log line, and decide: real slip, false reminder, or justified.
+3. Reproduce a real slip or hook fault as a failing test, then fix the hook.
+
+| Suspect | Meaning |
+|---|---|
+| CRASH, CUT | The hook failed, or never finished. The call then went through unchecked |
+| NOHOOK | A watched call has no log line (Claude, from the transcript), or finished without a check before it (Codex) |
+| BLIND, NOBASE | The hook had no transcript, Git state or snapshot to check with |
+| LATE | Only Stop saw the edit. The commands before it show which pattern is missing |
+| OPEN | The turn ended after a reminder with checks still open |
+| LOOP, RESENT | Three refusals in a row, or a call allowed when sent again: possible false refusals |
+| SLOW | Over 3 seconds, or over 20 at Stop |
+
+The log stays on this computer for 60 days. It holds no file content, heredoc text or tool output, except the few words of a new comment that a refusal quotes. Tokens, passwords, URL queries and similar values are masked by pattern, so an unusual secret in a command can remain. It costs about 2 ms per call, and a failure to write it never changes what a hook decides.
 
 ## Limits
 
