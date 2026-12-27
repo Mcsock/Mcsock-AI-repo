@@ -53,4 +53,12 @@
 - Cost: about 0.45 s once per editing request in this repo; other calls stay at 88 ms (Claude) and 101 ms (Codex).
 - Verified: 74 Claude and 39 Codex hook tests, ICM check; the new check fired correctly in the live Claude session.
 - Approved by the owner. One real `codex exec` session, told only to run a script that edits code: the Git comparison found the edited file, the test run and full diff it made were credited, and Stop held once for the missing research step.
-- Merged to `main` as PR 1. The merge showed a false reminder: a branch switch or pull rewrote files with the same content. Fixed by comparing content with the snapshot, together with `inspect.getsource` not counting as research. 76 Claude and 39 Codex tests pass; the Codex hooks were installed again and need approval in `/hooks`.
+- Merged to `main` as PR 1. The merge showed a false reminder: a branch switch or pull rewrote files with the same content. Fixed by comparing content with the snapshot, together with `inspect.getsource` not counting as research. 76 Claude and 39 Codex tests pass; the Codex hooks were installed again, approved by the owner and seen working in a real `codex exec` session. Merged as PR 2.
+
+## 2026-12-27 Hook log and audit
+- Request: a detailed log, so the owner can work in other projects, come back, and have slips and hook faults found and fixed. Both hooks now log every run to `~/.local/state/mcsock-agent/log/` (60 days, secrets masked by pattern), and `scripts/hook_audit.py [days] [project]` lists the suspects. How to review: [_shared/rule-hooks.md](_shared/rule-hooks.md#log-and-audit).
+- Codex (Astra 6.3 high) advised on the design and reviewed twice, read-only: 10 findings, then 6 on the fixes. All fixed with tests, among them secrets that stayed readable, a masking pattern that took 14 s on odd input, and heredoc text after an indented marker counted as a command. Stop checks now share one 50 s budget; the Codex Stop timeout went from 30 to 60 s.
+- Verified: 87 Claude and 41 Codex hook tests, ICM check, simulated events through both installed hooks, and log lines from two real Claude sessions. The last six fixes were not reviewed again by Codex.
+- Approved by the owner. One real `codex exec` session (Sol 6.2 high, small test project): all 21 hook events were logged and matched Codex's own record, a made-up token was masked, one edit was refused until research was done, and the audit named the file a script changed. Nothing is committed.
+- Open: commands from an agent that reach no hook at all are visible in the audit for Claude only.
+- Next: after some work in other projects, run `python -X utf8 scripts/hook_audit.py 14`, check each suspect in its transcript, and turn real slips into failing tests before tightening a rule.

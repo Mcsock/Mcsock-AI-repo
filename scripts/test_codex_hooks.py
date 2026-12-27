@@ -24,7 +24,7 @@ class CodexTests(unittest.TestCase):
         self.cwd.mkdir()
         (self.cwd / 'README.md').touch()
         self.enterContext(patch.object(hooks, 'HOME', self.home))
-        self.enterContext(patch.multiple(hooks.rules, STATE=self.home / 'state', SKILLS=self.home / 'skills', REPO=self.root / 'repo'))
+        self.enterContext(patch.multiple(hooks.rules, STATE=self.home / 'state', LOG=self.home / 'log', SKILLS=self.home / 'skills', REPO=self.root / 'repo'))
         self.enterContext(patch.object(hooks.rules, 'scratch', return_value=False))
         self.large = self.enterContext(patch.object(hooks.rules, 'large', return_value=None))
         self.enterContext(patch.object(hooks.rules, 'graphify_cli', return_value=True))
@@ -408,7 +408,7 @@ class CodexTests(unittest.TestCase):
         payload = dict(hook_event_name='SessionStart', session_id='test', cwd=str(self.cwd), source='startup')
         result = subprocess.run(command if os.name == 'nt' else shlex.split(command),
                                 input=json.dumps(payload), text=True, cwd=self.cwd, timeout=15, capture_output=True,
-                                env=dict(os.environ, CODEX_HOME=str(self.home)))
+                                env=dict(os.environ, CODEX_HOME=str(self.home), USERPROFILE=str(self.root), HOME=str(self.root)))
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertIn('karpathy', json.loads(result.stdout)['hookSpecificOutput']['additionalContext'])
         hooks.configure(False)
@@ -520,6 +520,28 @@ class CodexTests(unittest.TestCase):
         self.call('PreToolUse', edit, 'apply_patch')
         self.post(edit, 'apply_patch')
         self.assertIn('no test run', self.call('Stop')['reason'])
+
+    def test_log_shows_evidence(self):
+        with patch.object(hooks.rules, 'LOG', self.home / 'log'):
+            data = dict(cwd=str(self.cwd), session_id='case', hook_event_name='PostToolUse', tool_name='Bash',
+                        tool_input={'command': 'pytest -q'}, tool_response='3 passed', tool_use_id='call_1', turn_id='t1')
+            hooks.rules.logged('codex', 'PostToolUse', data, hooks.Session(data).handle)
+            hooks.rules.logged('codex', 'PreToolUse', data, lambda: self.call('PreToolUse', self.edit, 'apply_patch'))
+            rows = [json.loads(line) for line in next((self.home / 'log').glob('*')).read_text(encoding='utf-8').splitlines()]
+        self.assertEqual(('codex', 'call_1', 't1', 'pytest -q'), tuple(rows[0][key] for key in ('agent', 'call', 'turn', 'action')))
+        self.assertEqual((True, True, ['tested']), tuple(rows[1][key] for key in ('ok', 'tested', 'marks')))
+        self.assertEqual(('refused', 'steps', 1), (rows[3]['decision'], rows[3]['rule'], len(rows[3]['code'])))
+
+    def test_log_tells_a_retry_from_research(self):
+        self.skills()
+        states = []
+        for step in (None, None, 'gh search code "x"'):
+            if step:
+                self.post(step, response='openai/codex: x', turn_id='t')
+            hooks.rules.FACTS.clear()
+            self.call('PreToolUse', self.edit, 'apply_patch', turn_id='t')
+            states.append(hooks.rules.FACTS['research'])
+        self.assertEqual(['unknown', 'retry', 'seen'], states)
 
 
 if __name__ == '__main__':

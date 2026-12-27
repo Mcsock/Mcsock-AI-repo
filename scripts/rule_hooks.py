@@ -10,6 +10,8 @@ import time
 REPO = Path(__file__).resolve().parent.parent
 SKILLS = Path.home() / '.claude/skills'
 STATE = Path.home() / '.local/state/mcsock-agent/hooks'
+LOG = STATE.with_name('log')
+FACTS, CLOCK = {}, {}
 SETTINGS = Path.home() / '.claude/settings.json'
 SHELVES = ('skills', 'design', 'mcp-servers', 'tools')
 CODE_SKILLS = ('karpathy-guidelines', 'ponytail')
@@ -82,13 +84,27 @@ HARMLESS = re.compile(r"""(?i)[ \t\r]*(?:$|(?:cd|ls|dir|pwd|cat|head|tail|rg|gre
     |gh\s+(?:search|repo\s+view|(?:pr|run|issue)\s+(?:view|list|diff|checks|status))|graphify\s+query
     |git\s+(?:-C\s+\S+\s+|--no-pager\s+)*(?:status|log|diff|show|blame|branch|rev-parse|ls-files|grep|remote|describe))(?:\s|$))""".replace('\n    ', ''))
 NO_FILE = re.compile(r'\d?>\s*(?:/dev/null|&\d|\$null)')
-HEREDOC = re.compile(r"""<<-?\s*(['"]?)(\w+)\1([^\n]*)\n(.*?)^\s*\2[ \t]*$""", re.S | re.M)
+HEREDOC = re.compile(r"""<<(-)?[ \t]*(['"]?)(\w+)\2([^\n]*)\n(.*?)^(?(1)\t*)\3\r?$""", re.S | re.M)
 ASSIGN = re.compile(r"""(?:^|[;&\s])(?:export\s+|\$)?(\w+)\s*=\s*("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
 MOVE = re.compile(r"""(?:^|[;&(\n])[ \t]*(?:cd|Set-Location)\s+("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
 CALL = r'(?:^|[;&|(\n])[ \t]*(?:\S*/)?'
 SEARCH = re.compile(CALL + r'''(?:gh\s+search|gh\s+api\s+\S*(?:search|repos)|yt-dlp|opencli|mcporter|(?:npx\s+)?ctx7
     |agent-reach(?:\.exe)?\s+(?!doctor|install|-)|curl\s[^\n;|]*https?://(?!localhost|127\.))'''.replace('\n    ', ''))
 SOURCE = re.compile(CALL + r'(?:python[\d.]*|py)(?:\.exe)?\s+(?:-\w+\s+)*-c\s[^\n]{0,400}?\binspect\.getsource(?:lines)?\(')
+VALUE = r"""(?:"[^"]*"?|'[^']*'?|[^\s"';&|]+)"""
+SAME_COMMAND = r"""(?:"[^"]*"|'[^']*'|[^\n;|&"'])*?"""
+SECRETS = [(re.compile('(?i)' + pattern), found) for pattern, found in (
+    (r'(://)[^\s/@"\']+@', r'\1***@'),
+    (r'(https?://[^\s?"\']*\?)[^\s"\']+', r'\1***'),
+    (r'((?:authorization|cookie)\s*:\s*|(?<![\w-])[\w-]*(?:token|api-?key|secret)\s*:\s+)[^"\'\n]+', r'\1***'),
+    (r"""((?<![\w$:./-])[\w$:./-]*(?:token|secret|passw(?:or)?d|pass|pwd|(?:api|access|account|private)[_-]?key|auth|cookie|credentials?)(?![a-z])[\w-]*["']?\s*[:=]\s*)""" + VALUE, r'\1***'),
+    (r'(\s--?[\w-]*(?:token|secret|password|passwd|pwd|api-?key|credential)(?!\w|-stdin)\s+)' + VALUE, r'\1***'),
+    (r'(\bcurl\b' + SAME_COMMAND + r'\s(?:-u\s*|--user[\s=]+))' + VALUE, r'\1***'),
+    (r'(\b(?:(?:docker|podman)\s+login|mysql\w*|sshpass)\b' + SAME_COMMAND + r'\s-p\s*)' + VALUE, r'\1***'),
+    (r'(\b(?:echo|printf)\s+)[^\n;|]+(?=\|[^\n;]*--password-stdin)', r'\1*** '),
+    (r'(\baws\s+configure\s+set\s+\S+\s+|\bConvertTo-SecureString\s+(?:-String\s+)?)' + VALUE, r'\1***'),
+    (r'(\bgh\s+secret\s+set\b)[^\n;|]*', r'\1 ***'),
+    (r'\b(?:sk-|gh[opsu]_|github_pat_|xox[a-z]-|AKIA|AIza|eyJ)[\w.-]{8,}', '***'))]
 GRAPH = re.compile(CALL + r'graphify(?:\.exe)?\s+(?!update|extract|install|hook|-)\w')
 OUTSIDE = re.compile(r'https?://(?!localhost|127\.|\[::1\])')
 BARE_ADDRESS = re.compile(r'(?!localhost|127\.)[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)')
@@ -134,10 +150,100 @@ def set_mark(path):
     path.touch()
 
 
-def clean_state():
-    for old in STATE.glob('*'):
+def hide(text):
+    kept, ends = [], []
+    for line in text[:8000].split('\n'):
+        if ends:
+            tabs, end = ends[0]
+            if (line.lstrip('\t') if tabs else line).rstrip('\r') == end or end in ("'@", '"@') and line.startswith(end):
+                ends.pop(0)
+            continue
+        kept.append(line)
+        ends = re.findall(r"""(?<!<)<<(-?)[ \t]*['"]?(\w+)""", line) or [('', quote + '@') for quote in re.findall(r"""@(['"])\s*$""", line)]
+    text = '\n'.join(kept)[:2000]
+    for pattern, found in SECRETS:
+        text = pattern.sub(found, text)
+    return text.strip()
+
+
+def time_left(most):
+    return max(1, min(most, CLOCK['end'] - time.monotonic())) if 'end' in CLOCK else most
+
+
+def action(data):
+    given = data.get('tool_input') or {}
+    if patched := re.findall(r'(?m)^\*\*\* (?:Add|Update|Delete) File: (.+)$', str(given.get('command', ''))):
+        return ', '.join(patched)[:300]
+    found = next((given[key] for key in ('command', 'file_path', 'notebook_path', 'path', 'url', 'skill') if given.get(key)), None)
+    return hide(str(found))[:300] if found else ', '.join(sorted(given))[:300] or data.get('source', '')
+
+
+def append(path, row):
+    line = (json.dumps(row, ensure_ascii=False, default=str) + '\n').encode('utf-8', 'replace')
+    with path.open('ab', buffering=0) as file:
+        if os.name != 'nt':
+            return file.write(line)
+        import msvcrt
+        for _ in range(20):
+            try:
+                file.seek(1 << 40)
+                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                time.sleep(0.002)
+                continue
+            file.write(line)
+            file.seek(1 << 40)
+            return msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+    with path.with_suffix(f'.{os.getpid()}.jsonl').open('ab') as file:
+        file.write(line)
+
+
+def logged(agent, event, data, work, version=None):
+    begin, clock, session = time.time_ns(), time.perf_counter(), str(data.get('session_id'))
+    CLOCK['end'] = time.monotonic() + 50
+    path = LOG / f'{time.strftime("%Y-%m-%d")}-{agent}-{re.sub("[^a-zA-Z0-9]", "", session)[:8]}.jsonl'
+    head = {'id': f'{begin}-{os.getpid()}', 't': begin // 10**6}
+
+    def write(row):
         try:
-            if old.is_file() and time.time() - old.stat().st_mtime > 30 * 86400:
+            LOG.mkdir(parents=True, exist_ok=True)
+            append(path, {**head, **row})
+        except Exception:
+            return
+
+    try:
+        about = {'agent': agent, 'event': event, 'session': session, 'cwd': data.get('cwd'), 'action': action(data),
+                 'turn': data.get('prompt_id') or data.get('turn_id'), 'child': data.get('agent_id'), 'tool': data.get('tool_name'),
+                 'call': data.get('tool_use_id'), 'again': data.get('stop_hook_active'), 'mode': data.get('permission_mode'),
+                 'input': digest(json.dumps(data.get('tool_input'), sort_keys=True)), 'hook': version or digest(Path(__file__).read_text(encoding='utf-8')),
+                 'transcript': data.get('transcript_path')}
+    except Exception as error:
+        about = {'agent': agent, 'event': event, 'session': session, 'log_error': repr(error)[:200]}
+    write({key: value for key, value in about.items() if value not in (None, '', False)})
+    FACTS.clear()
+    out = None
+    try:
+        out = work()
+        return out
+    except BaseException as error:
+        last = error.__traceback__
+        while last.tb_next:
+            last = last.tb_next
+        FACTS['error'] = f'{type(error).__name__} at {Path(last.tb_frame.f_code.co_filename).name}:{last.tb_lineno}: {hide(str(error))[:200]}'
+        raise
+    finally:
+        said = out if isinstance(out, dict) else {}
+        inner = said.get('hookSpecificOutput') or {}
+        reason = said.get('reason') or inner.get('permissionDecisionReason')
+        decision = ('error' if 'error' in FACTS else 'reminded' if said.get('decision') == 'block' else
+                    'refused' if inner.get('permissionDecision') == 'deny' else 'context' if inner else 'passed')
+        write({'end': 1, 'ms': round((time.perf_counter() - clock) * 1000), 'decision': decision, **FACTS, **({'reason': hide(re.sub(r'(?s)(check-icm.ps1 failed:).*', r'\1 output not logged', reason))[:800]} if reason else {})})
+
+
+def clean_state():
+    for old in (*STATE.glob('*'), *LOG.glob('*')):
+        try:
+            if old.is_file() and time.time() - old.stat().st_mtime > (60 if old.parent == LOG else 30) * 86400:
                 old.unlink()
         except OSError:
             continue
@@ -312,6 +418,7 @@ def missing(data, needs):
     main, agent = Path(data.get('transcript_path') or ''), data.get('agent_id')
     log = main.with_suffix('') / 'subagents' / f'agent-{agent}.jsonl' if agent else main
     if not log.is_file():
+        FACTS['blind'] = 'no transcript'
         return []
     session = data.get('session_id')
     seen = {need: mark(session, f'{agent}|{need}' + (f'|{compaction(session)}' if need in CODE_SKILLS else '')) for need in needs}
@@ -442,7 +549,7 @@ def expand(text, known):
 
 
 def shell_writes(command, cwd):
-    shell = HEREDOC.sub(lambda match: match[3], command)
+    shell = HEREDOC.sub(lambda match: match[4], command)
     known = {name: os.environ[name] for name in ('TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE') if name in os.environ}
     for match in ASSIGN.finditer(shell):
         known[match[1]] = expand(match[2].strip('\'"'), known)
@@ -649,7 +756,7 @@ def git_root(path):
 def git(root, *args, given=None):
     import subprocess
     try:
-        result = subprocess.run(['git', '--no-optional-locks', *args], cwd=root, input=given, capture_output=True, timeout=12)
+        result = subprocess.run(['git', '--no-optional-locks', *args], cwd=root, input=given, capture_output=True, timeout=time_left(12))
     except (OSError, subprocess.TimeoutExpired):
         return None
     return None if result.returncode else result.stdout
@@ -705,6 +812,7 @@ def keep_base(session, cwd):
     if not root or base_file(session, root).exists():
         return
     state = work_state(root)
+    FACTS['snapshot'] = 'new' if state else 'failed'
     if not state:
         return
     dirty = [name for name in state[1] if watched(root, name)]
@@ -717,6 +825,13 @@ def keep_base(session, cwd):
             json.dump({'head': state[0], 'time': now - 20_000_000, 'files': files, 'told': 0}, file)
     except FileExistsError:
         pass
+
+
+def known_state(session, root):
+    kept = bool(root) and base_file(session, root).exists()
+    state = work_state(root) if kept else None
+    FACTS['git'] = 'no repo' if not root else 'no snapshot' if not kept else 'ok' if state else 'failed'
+    return state
 
 
 def changed_code(root, base, state):
@@ -768,17 +883,20 @@ def check_code(session, root, state, tested, viewed, lacking, extra=0):
     changed = changed_code(root, base, state)
     last = max([extra, *(when for when, _ in changed.values())])
     told = mark(session, f'told|{sorted(changed.items())}|{extra}')
+    unseen = [name for name, (when, new) in changed.items() if not new and viewed(name) < when]
+    FACTS.update(changed=[*changed], tested=tested >= last, unseen=unseen)
     if not last or told.exists() or base['told'] > 2:
+        FACTS['dropped'] = 'nothing changed' if not last else 'reminded before' if told.exists() else 'limit'
         store.unlink(missing_ok=True)
         return []
     left = [] if tested >= last else ['no test run is seen to pass: run the targeted tests and show their result']
-    unseen = [name for name, (when, new) in changed.items() if not new and viewed(name) < when]
     if unseen:
         left.append(f'no full diff was viewed of {", ".join(unseen[:6])}: read `git diff` without --stat or a filter, file by file if the output is cut')
     if found := added_comments(session, root, base, changed):
         left.append(f'{len(found)} new comments or docstrings: {"; ".join(line[:60] for line in found[:3])}. Remove them unless the user asked for them or the runtime needs them')
     if changed and (steps := lacking()):
         left.append(f'the code was written without these steps: {", ".join(steps)}. Do them and correct the code')
+    FACTS['left'] = [code for code, words in (('tests', 'no test'), ('diff', 'no full'), ('comments', ' new comments'), ('steps', 'the code was')) if any(words in text for text in left)]
     if not left:
         store.unlink(missing_ok=True)
         return []
@@ -822,9 +940,9 @@ def comments(text, ext):
 def heredoc_comments(command):
     found = []
     for match in HEREDOC.finditer(command):
-        head = command[command.rfind('\n', 0, match.start()) + 1:match.start()] + match[3]
+        head = command[command.rfind('\n', 0, match.start()) + 1:match.start()] + match[4]
         for raw in [hit[1] for pattern in SHELL_WRITES for hit in pattern.finditer(head)]:
-            found += comments(match[4], language(Path(raw.strip('\'"'))))
+            found += comments(match[5], language(Path(raw.strip('\'"'))))
     return found
 
 
@@ -846,15 +964,18 @@ def refusal(data):
     paths, named = writes(tool, given, data.get('cwd'))
     for path in paths:
         if upstream(path):
+            FACTS['rule'] = 'upstream'
             return (f'{path.relative_to(REPO).as_posix()} is inside a vendored upstream folder, which must stay '
                     'unedited. Change this repo\'s own files, or use scripts/sync-upstream.ps1 to update upstream.')
     if tool == 'Write' and paths[0].name == 'CONTEXT.md' and not paths[0].exists():
         if installed('icm-architect') and missing(data, ['icm-architect']):
+            FACTS['rule'] = 'icm'
             return 'A new CONTEXT.md is ICM structure work. Load the icm-architect skill first, then retry.'
     code = [path for path in paths + named if is_code(path)]
     look = visual(tool, given, data.get('cwd'))
     if not code and not look:
         return None
+    FACTS.update(code=[path for path in paths if is_code(path)], guess=[path for path in named if is_code(path)], look=look)
     session, feature, needs = data.get('session_id'), spec(code[0]) if code else None, {}
     if code:
         needs = {skill: f'load the {skill} skill' for skill in CODE_SKILLS if installed(skill)}
@@ -871,6 +992,7 @@ def refusal(data):
         needs |= design_needs(folder if other else (paths + named)[0], other)
     left = missing(data, list(needs))
     if left:
+        FACTS.update(rule='steps', missing=left)
         told = mark(session, f'told|{data.get("agent_id")}|{left}|{compaction(session)}')
         if told.exists():
             return f'Refused, same steps still missing: {", ".join(left)}. Do them before sending any more edits.'
@@ -879,6 +1001,7 @@ def refusal(data):
                 + '\nThen pick the Task Router row and retry this call. No code comments: put known shortcuts in the reply.')
     again = new_request(data) if code else None
     if again:
+        FACTS['rule'] = 'request'
         return again
     if code:
         if tool in ('Bash', 'PowerShell'):
@@ -890,6 +1013,7 @@ def refusal(data):
             for line in found:
                 set_mark(mark(session, f'comment ok|{line}'))
         elif found:
+            FACTS.update(rule='comments', comments=len(found))
             set_mark(seen)
             shown = '; '.join(line[:80] for line in found[:3])
             return (f'Rule: no comments or docstrings in code. This call adds {len(found)}: {shown}. Remove them. '
@@ -907,6 +1031,7 @@ def pre(data):
     reason, given = refusal(data), data.get('tool_input') or {}
     if not reason and (data.get('tool_name') in ('Edit', 'Write', 'NotebookEdit')
                        or data.get('tool_name') in ('Bash', 'PowerShell') and not harmless(given.get('command', ''))):
+        FACTS['may_change'] = True
         keep_base(data.get('session_id'), data.get('cwd'))
     if reason:
         return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
@@ -960,7 +1085,7 @@ def stale_tasks(data):
 def stop(data):
     session, log = data.get('session_id'), Path(data.get('transcript_path') or '')
     root = git_root(Path(data.get('cwd') or '.').resolve())
-    state = work_state(root) if root and base_file(session, root).exists() else None
+    state = known_state(session, root)
     calls = list(finished_calls(log, True)) if log.is_file() and (state or any(
         mark(session, name).exists() for name in ('code edited', 'design edited'))) else []
     problems = unchecked_code(data, calls, root, state)
@@ -993,7 +1118,7 @@ def repo_problems(data, state=None):
     if docs:
         try:
             check = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(REPO / 'scripts/check-icm.ps1')],
-                                   capture_output=True, text=True, errors='replace', timeout=45)
+                                   capture_output=True, text=True, errors='replace', timeout=time_left(45))
         except (OSError, subprocess.TimeoutExpired) as error:
             return problems + [f'scripts/check-icm.ps1 could not run: {error}']
         if check.returncode:
@@ -1018,6 +1143,9 @@ def ours(item):
             or any('__import__("rule_hooks")' in str(value) for value in item.get('args') or []))
 
 
+WATCHED = f'^(Edit|Write|NotebookEdit|Bash|PowerShell|mcp__.*{DESIGN_TOOL.pattern.rstrip("$")})$'
+
+
 def configure(add):
     target = SETTINGS.resolve()
     original = target.read_bytes() if target.exists() else None
@@ -1033,8 +1161,7 @@ def configure(add):
             del hooks[event]
     if add:
         script, python = Path(__file__).resolve().as_posix(), Path(sys.executable).as_posix()
-        watched = f'^(Edit|Write|NotebookEdit|Bash|PowerShell|mcp__.*{DESIGN_TOOL.pattern.rstrip("$")})$'
-        for event, mode, matcher, seconds in (('PreToolUse', 'pre', watched, 20),
+        for event, mode, matcher, seconds in (('PreToolUse', 'pre', WATCHED, 20),
                                               ('SessionStart', 'start', 'startup|clear|compact|resume|fork', 20),
                                               ('Stop', 'stop', None, 60)):
             group = {'hooks': [{'type': 'command', 'command': python, 'args': ['-I', '-S', '-c', BOOT, script, mode], 'timeout': seconds}]}
@@ -1079,7 +1206,8 @@ def main(mode):
         return configure(mode == 'install')
     if mode == 'report':
         return report()
-    out = {'pre': pre, 'start': start, 'stop': stop}[mode](json.loads(sys.stdin.buffer.read()))
+    data, (event, work) = json.loads(sys.stdin.buffer.read()), {'pre': ('PreToolUse', pre), 'start': ('SessionStart', start), 'stop': ('Stop', stop)}[mode]
+    out = logged('claude', event, data, lambda: work(data))
     if out:
         print(json.dumps(out))
 

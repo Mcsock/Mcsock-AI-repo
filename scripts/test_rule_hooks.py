@@ -978,6 +978,159 @@ class HookTests(unittest.TestCase):
                                 ("python -c 'import inspect, json; print(inspect.getsourcefile(json))'", False)):
             self.assertEqual(counts, rule_hooks.does('Bash', {'command': command}, 'research'), command)
 
+    def logged(self):
+        rows = {}
+        for file in (self.home / '.local/state/mcsock-agent/log').glob('*.jsonl'):
+            for line in file.read_text(encoding='utf-8').splitlines():
+                rows.setdefault(json.loads(line)['id'], {}).update(json.loads(line))
+        return sorted(rows.values(), key=lambda item: item['t'])
+
+    def test_log_tells_what_the_hook_did(self):
+        self.repo(a_py='x = 1\n')
+        path = str(self.project / 'a.py')
+        self.assertIn('karpathy', self.pre('Edit', file_path=path, old_string='1', new_string='2'))
+        self.events(*READY)
+        self.assertIsNone(self.pre('Bash', command='python fix.py --token abc123'))
+        (self.project / 'a.py').write_text('x = 2\n', encoding='utf-8')
+        self.stopped()
+        first, second, last = self.logged()
+        self.assertEqual(('claude', 's1', 'PreToolUse', 'Edit', 'refused', 'steps', path),
+                         tuple(first[key] for key in ('agent', 'session', 'event', 'tool', 'decision', 'rule', 'action')))
+        self.assertIn('ponytail', first['missing'])
+        self.assertEqual(('passed', True, 'new', 'python fix.py --token ***'), tuple(second[key] for key in ('decision', 'may_change', 'snapshot', 'action')))
+        self.assertEqual(('reminded', ['a.py'], ['tests', 'diff'], 'ok'), tuple(last[key] for key in ('decision', 'changed', 'left', 'git')))
+        self.assertGreater(last['ms'], 0)
+
+    def test_log_hides_secrets(self):
+        import rule_hooks
+        for text, secret in (('curl -H "Authorization: Bearer abc.def" https://x.io', 'abc.def'), ('X_API_KEY=hunter22 python a.py', 'hunter22'),
+                             ("$env:DB_PASSWORD = 'hun ter'; ls", 'hun ter'), ('git clone https://me:hunter22@x.io/a', 'hunter22'),
+                             ('curl "https://x.io/a?key=hunter22&b=1"', 'hunter22'), ('echo ghp_abcdefghijklmnop1234', 'ghp_abc'),
+                             ("cat > a <<'E'\nhunter22\nE\nls", 'hunter22'), ('curl -u me:hunter22 https://x.io', 'hunter22'),
+                             ('tool --password hunter22 go', 'hunter22'), ("cat > a <<'E'\nhunter22", 'hunter22'),
+                             ('git clone https://me:hunter22@x.io/r.git?a=1', 'hunter22'), ('curl -H "Authorization: Token hunter22" https://x.io', 'hunter22'),
+                             ('curl -H "Cookie: a=1; sid=hunter22" https://x.io', 'hunter22'), ('curl --user=me:hunter22 https://x.io', 'hunter22'),
+                             ('docker login -u me -p hunter22 x.io', 'hunter22'), ('echo hunter22 | docker login -u me --password-stdin x.io', 'hunter22'),
+                             ('npm config set //registry.npmjs.org/:_auth=hunter22', 'hunter22'), ('export DB_PASS=hunter22', 'hunter22'),
+                             ("$env:TOKEN = 'hunter22'", 'hunter22'), ("$env:DB = 'Server=db;Pwd=hunter22;'", 'hunter22'), ('mysql -u me -phunter22 db', 'hunter22'),
+                             ("$env:AZURE_STORAGE_CONNECTION_STRING='AccountKey=hunter22;'", 'hunter22'), ('aws configure set aws_secret_access_key hunter22', 'hunter22'),
+                             ("ConvertTo-SecureString 'hunter22' -AsPlainText", 'hunter22'), ('gh secret set NAME --body hunter22', 'hunter22'),
+                             ('psql "postgres://me:hunter22@x.io/db"', 'hunter22'), ("Set-Content a.txt @'\nhunter22\n'@", 'hunter22'), ('tool --api-key=hunter22', 'hunter22'),
+                             ('curl -H "Authorization:Bearer hunter22" https://x.io', 'hunter22'), ('curl --user-agent demo -u me:hunter22 https://x.io', 'hunter22'),
+                             ('curl -H "Accept: a; b" -u me:hunter22 https://x.io', 'hunter22'), ('cat <<EOF\n  EOF\nhunter22\nEOF', 'hunter22'),
+                             ('cat <<-EOF\n\t  EOF\nhunter22\n\tEOF', 'hunter22')):
+            self.assertNotIn(secret, rule_hooks.hide(text), text)
+        for text in ('pytest -q tests/test_token.py', 'python -u run.py', 'git push -u upstream main', 'git add -u src/', 'rg "token" src/', 'git credential fill',
+                     'docker run -p 8080:80 web', 'git log --author=me', 'npm run test -- --max-tokens 5', 'mkdir -p a/b'):
+            self.assertEqual(text, rule_hooks.hide(text))
+        begin = time.perf_counter()
+        for text in ('cat <<' + 'A' * 100 + '\n' + '\n' * 7900 + 'A' * 100 + '\n', "<<'E'\n" * 5000, 'curl -u ' * 9000, 'token' * 9000, 'pwd_' * 500, 'pass-' * 400, 'curl "' * 400):
+            rule_hooks.hide(text)
+            rule_hooks.HEREDOC.sub('', text[:8000])
+        self.assertLess(time.perf_counter() - begin, 2)
+        self.assertEqual("cat > a <<'E'\n\nls", rule_hooks.hide("cat > a <<'E'\nsome text\nE\n\nls"))
+
+    def test_crash_is_logged_and_logging_never_breaks_a_hook(self):
+        import rule_hooks
+        folder = self.home / 'log'
+        with unittest.mock.patch.object(rule_hooks, 'LOG', folder):
+            with self.assertRaises(ZeroDivisionError):
+                rule_hooks.logged('claude', 'Stop', {'session_id': 's'}, lambda: 1 / 0)
+            rows = [json.loads(line) for line in next(folder.glob('*')).read_text(encoding='utf-8').splitlines()]
+            self.assertIn('ZeroDivisionError', rows[1]['error'])
+        with unittest.mock.patch.object(rule_hooks, 'LOG', self.log):
+            self.assertEqual('x', rule_hooks.logged('claude', 'Stop', {'session_id': 's'}, lambda: 'x'))
+
+    def test_parallel_hooks_lose_no_line(self):
+        code = ('import sys; sys.path.insert(0, sys.argv[1]); import rule_hooks\n'
+                'for number in range(60): rule_hooks.append(rule_hooks.Path(sys.argv[2]), {"id": number, "x": "y" * 300})')
+        target = self.home / 'log.jsonl'
+        jobs = [subprocess.Popen([sys.executable, '-c', code, str(SCRIPT.parent), str(target)]) for _ in range(5)]
+        self.assertEqual([0] * 5, [job.wait() for job in jobs])
+        lines = [line for file in self.home.glob('log*.jsonl') for line in file.read_text(encoding='utf-8').splitlines()]
+        self.assertEqual(300, len([json.loads(line) for line in lines]))
+
+    def test_audit_lists_what_slipped(self):
+        self.repo(a_py='x = 1\n')
+        self.events(*READY)
+        self.assertIsNone(self.pre('Bash', extra={'tool_use_id': 'toolu_0'}, command='python fix.py'))
+        (self.project / 'a.py').write_text('x = 2\n', encoding='utf-8')
+        self.stopped()
+        self.assertEqual('', self.stopped(event('Bash', command='ls x')))
+        folder = self.home / '.local/state/mcsock-agent/log'
+        cut = {'id': 'cut', 't': int(time.time() * 1000) - 600_000, 'agent': 'claude', 'session': 's1', 'event': 'Stop', 'cwd': str(self.project)}
+        with next(folder.glob('*')).open('a', encoding='utf-8') as file:
+            file.write(json.dumps(cut) + '\n' + json.dumps({**cut, 'id': 'crash', 'end': 1, 'error': 'KeyError x'}) + '\n{"torn')
+        env = {**os.environ, 'USERPROFILE': str(self.home), 'HOME': str(self.home)}
+        result = subprocess.run([sys.executable, '-X', 'utf8', str(SCRIPT.with_name('hook_audit.py')), '7', 'my project'], capture_output=True, text=True, encoding='utf-8', env=env)
+        self.assertEqual('', result.stderr)
+        for text in ('my project', 'CRASH', 'KeyError x', 'CUT', 'LATE', 'python fix.py', 'OPEN', 'NOHOOK', '1 unreadable'):
+            self.assertIn(text, result.stdout)
+
+    def audit(self, *rows):
+        import hook_audit
+        found = []
+        for number, item in enumerate(rows):
+            base = {'id': str(number), 't': number, 'agent': 'codex', 'session': 's', 'event': 'PreToolUse', 'cwd': str(self.project), 'end': 1, 'decision': 'passed'}
+            found.append({**base, **item})
+        return [(kind, detail) for _, kind, detail in [*hook_audit.suspects(found), *hook_audit.unhooked(found)]]
+
+    def test_audit_keeps_paths_until_the_check_ends(self):
+        self.repo(a_py='x = 1\n')
+        code = {'code': [str(self.project / 'src' / 'a.py')], 'call': 'c1'}
+        self.assertEqual([], self.audit(code, {'event': 'Stop', 'decision': 'reminded', 'changed': ['src/a.py'], 'git': 'ok'},
+                                        {'event': 'Stop', 'changed': ['src/a.py'], 'git': 'ok', 'again': True, 'left': []}))
+        self.assertEqual(['LATE'], [kind for kind, _ in self.audit(code, {'event': 'Stop', 'decision': 'reminded', 'changed': ['a.py'], 'git': 'ok'},
+                                                                   {'event': 'Stop', 'changed': ['a.py'], 'git': 'ok', 'left': []})])
+
+    def test_audit_finds_a_codex_edit_without_a_check_before_it(self):
+        after = {'event': 'PostToolUse', 'tool': 'apply_patch', 'call': 'c2', 'ok': True, 'code': [str(self.project / 'a.py')]}
+        kinds = [kind for kind, _ in self.audit({'call': 'c1', 'tool': 'Bash'}, after, {'event': 'Stop', 'git': 'no snapshot'})]
+        self.assertEqual({'NOHOOK', 'NOBASE'}, set(kinds))
+        self.assertEqual([], self.audit({'call': 'c2', 'tool': 'apply_patch'}, after))
+        held, again = {'event': 'Stop', 'git': 'no snapshot', 'decision': 'reminded'}, {'event': 'Stop', 'git': 'no snapshot', 'again': True}
+        self.assertEqual(1, [kind for kind, _ in self.audit(after, held, again)].count('NOBASE'))
+        self.assertNotIn('NOBASE', [kind for kind, _ in self.audit(after, {**held, 'git': 'ok'}, again)])
+
+    def test_audit_survives_damaged_rows(self):
+        import hook_audit
+        import rule_hooks
+        folder = self.home / 'log'
+        folder.mkdir()
+        now = int(time.time() * 1000)
+        good = {'id': 'g', 't': now, 'event': 'PreToolUse', 'agent': 'claude', 'session': 's', 'cwd': str(self.project), 'action': 'a\u2028b', 'transcript': str(self.log)}
+        self.log.write_text(json.dumps({'message': {'content': [None, {'type': 'tool_use', 'name': 'Bash'}, {'type': 'tool_use', 'name': 'Edit', 'id': 5}]}}) + '\n', encoding='utf-8')
+        bad = [{'id': 'b', 't': now, 'end': 1}, {**good, 'id': 'c', 't': None}, {**good, 'id': 'd', 'ms': '125'}, {**good, 'id': 'e', 'cwd': 42}, {**good, 'id': 'f', 'code': 5},
+               {**good, 'id': 'h', 'event': 'Stop', 'end': 1, 'changed': [None]}, {**good, 'id': 'i', 'session': ['s']}, [1], 'x']
+        (folder / 'a.jsonl').write_text('\n'.join(json.dumps(item, ensure_ascii=False) for item in (good, *bad)) + '\n', encoding='utf-8')
+        with unittest.mock.patch.object(rule_hooks, 'LOG', folder):
+            rows, broken = hook_audit.load(1, '')
+            hook_audit.main(1)
+        self.assertEqual((['g'], 9), ([item['id'] for item in rows], broken))
+        self.assertEqual([], list(hook_audit.unhooked(rows)))
+
+    def test_stop_checks_share_one_time_limit(self):
+        import rule_hooks
+        with unittest.mock.patch.dict(rule_hooks.CLOCK, end=time.monotonic() + 5):
+            self.assertLessEqual(rule_hooks.time_left(45), 5)
+        with unittest.mock.patch.dict(rule_hooks.CLOCK, end=time.monotonic() - 5):
+            self.assertEqual(1, rule_hooks.time_left(45))
+        with unittest.mock.patch.dict(rule_hooks.CLOCK, clear=True):
+            self.assertEqual(45, rule_hooks.time_left(45))
+
+    def test_text_after_an_indented_marker_is_not_a_command(self):
+        import rule_hooks
+        self.assertFalse(rule_hooks.does('Bash', {'command': 'cat <<EOF\n  EOF\ngh search code x\nEOF'}, 'research'))
+        self.assertTrue(rule_hooks.does('Bash', {'command': 'cat <<-EOF\n\tEOF\ngh search code x'}, 'research'))
+
+    def test_log_keeps_check_output_out(self):
+        import rule_hooks
+        with unittest.mock.patch.object(rule_hooks, 'LOG', self.home / 'log'):
+            rule_hooks.logged('claude', 'Stop', {'session_id': 's'}, lambda: {'decision': 'block', 'reason': 'a\nscripts/check-icm.ps1 failed:\nhunter22'})
+        text = next((self.home / 'log').glob('*')).read_text(encoding='utf-8')
+        self.assertNotIn('hunter22', text)
+        self.assertIn('check-icm.ps1 failed', text)
+
 
 if __name__ == '__main__':
     unittest.main()
