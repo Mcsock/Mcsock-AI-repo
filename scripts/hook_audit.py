@@ -6,21 +6,25 @@ import re
 import sys
 import time
 
+import agy_hooks
 import claude_hooks
-import codex_hooks
 import rule_hooks as rules
+
+HOME = Path.home()
+EDITS = re.compile('^(?:Edit|Write|NotebookEdit|apply_patch)$')
+UNFINISHED = ('tests still running', 'a subagent or command still runs')
 
 
 def usable(row):
     lists = ('code', 'left', 'missing', 'files')
     texts = ('id', 'cwd', 'agent', 'session', 'call', 'tool', 'rule', 'decision', 'action', 'input', 'hook', 'git', 'transcript', 'dropped', 'research')
-    return (isinstance(row.get('t'), int) and isinstance(row.get('event'), str) and isinstance(row.get('ms', 0), int)
+    return (isinstance(row.get('t'), int) and isinstance(row.get('event') or row.get('error'), str) and isinstance(row.get('ms', 0), int)
             and all(isinstance(row.get(name, ''), str) for name in texts)
             and all(isinstance(row.get(name, []), list) and all(isinstance(item, str) for item in row.get(name, [])) for name in lists))
 
 
-def load(days, wanted):
-    events, broken, first = {}, 0, (time.time() - days * 86400) * 1000
+def load():
+    events, broken = {}, 0
     for file in rules.LOG.glob('*.jsonl'):
         for line in file.read_text(encoding='utf-8', errors='replace').split('\n'):
             if not line:
@@ -30,13 +34,12 @@ def load(days, wanted):
                 events.setdefault(row['id'], {}).update(row)
             except (ValueError, KeyError, TypeError):
                 broken += 1
-    whole = [row for row in events.values() if usable(row)]
-    broken += len(events) - len(whole)
-    found = [row for row in whole if row['t'] >= first]
-    for row in found:
-        cwd = Path(row.get('cwd') or '.')
-        row['project'] = (rules.project_root(cwd) or cwd).as_posix()
-    return sorted((row for row in found if wanted.lower() in row['project'].lower()), key=lambda row: row['t']), broken
+    whole = [{'event': '?', **row} for row in events.values() if usable(row)]
+    return sorted(whole, key=lambda row: row['t']), broken + len(events) - len(whole)
+
+
+def project_of(cwd):
+    return (rules.project_root(Path(cwd or '.')) or Path(cwd or '.')).as_posix()
 
 
 def tool_calls(transcript):
@@ -47,7 +50,7 @@ def tool_calls(transcript):
             continue
         with log.open('rb') as file:
             for line in file:
-                if b'"tool_use"' not in line and b'tool_use_error' not in line:
+                if b'"tool_use"' not in line and b'tool_use_error' not in line or not rules.moment(line):
                     continue
                 try:
                     blocks = json.loads(line)['message']['content']
@@ -63,21 +66,84 @@ def tool_calls(transcript):
     return {key: call for key, call in calls.items() if key not in invalid}
 
 
-def unhooked(rows):
-    sessions, checked = defaultdict(list), set()
-    for row in rows:
-        if row.get('agent') == 'claude':
-            sessions[row.get('session')].append(row)
-        elif row['event'] == 'PreToolUse':
-            checked.add((row.get('session'), row.get('call')))
-        elif row['event'] == 'PostToolUse' and row.get('call') and re.search(codex_hooks.WATCH, row.get('tool') or ''):
-            if (row.get('session'), row['call']) not in checked:
-                yield row, 'NOHOOK', f'{row["tool"]} finished without a check before it: {row.get("action", "")}'
-    for group in sessions.values():
-        seen, path = {row.get('call') for row in group}, next((row['transcript'] for row in group if row.get('transcript')), None)
-        for key, (when, name, action) in tool_calls(Path(path)).items() if path else ():
-            if key not in seen and group[0]['t'] <= when <= group[-1]['t']:
-                yield {**group[0], 't': when, 'tool': name}, 'NOHOOK', f'{name} ran without a hook record: {action}'
+def records(file, mark):
+    with file.open('rb') as lines:
+        for line in lines:
+            if mark in line:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict):
+                    yield row, rules.moment(line) // 10**6
+
+
+def claude_edits(first):
+    for file in (HOME / '.claude/projects').glob('*/*.jsonl'):
+        if max(log.stat().st_mtime for log in (file, *(file.with_suffix('') / 'subagents').glob('*.jsonl'))) * 1000 >= first:
+            cwd = next((row['cwd'] for row, _ in records(file, b'"cwd"') if row.get('cwd')), None)
+            yield file.stem, cwd, [(when, key, action) for key, (when, _, action) in tool_calls(file).items()]
+
+
+def codex_edits(first):
+    home = HOME / '.codex'
+    for file in (*home.glob('sessions/**/*.jsonl'), *home.glob('archived_sessions/**/*.jsonl')):
+        if file.stat().st_mtime * 1000 >= first:
+            meta = next((row.get('payload') or {} for row, _ in records(file, b'"session_meta"')), {})
+            items = [((row.get('payload') or {}).get('item') or {}, when) for row, when in records(file, b'"FileChange"')]
+            yield meta.get('id') or file.stem, meta.get('cwd'), [(when, item.get('id'), ', '.join(item.get('changes') or {})) for item, when in items
+                                                                 if item.get('type') == 'FileChange' and item.get('status') == 'completed']
+
+
+def agy_edits(first):
+    for file in (HOME / '.gemini/antigravity-cli/brain').glob('*/.system_generated/logs/transcript.jsonl'):
+        if file.stat().st_mtime * 1000 >= first:
+            yield file.parents[2].name, None, [(agy_hooks.written(row) // 10**6, None, unquoted((call.get('args') or {}).get('Path')))
+                                               for row, _ in records(file, b'"tool_calls"') for call in row.get('tool_calls') or []
+                                               if re.search(agy_hooks.WATCH, str(call.get('name')))]
+
+
+def unquoted(path):
+    try:
+        return str(json.loads(path))
+    except (ValueError, TypeError):
+        return str(path)
+
+
+def unlogged(rows, agent, first, last):
+    own = [row for row in rows if row.get('agent') == agent]
+    begin = own[0]['t'] if own else first
+    checked = [row for row in own if row['event'] == 'PreToolUse' and EDITS.search(row.get('tool') or '')]
+    calls, seen, shown, early = {row['call'] for row in checked if row.get('call')}, set(), set(), []
+    sessions, total, missed, found = 0, 0, 0, []
+
+    def report(kind, when, session, cwd, detail):
+        found.append(({'id': '-', 't': when, 'agent': agent, 'session': session, 'project': project_of(cwd) if cwd else 'unknown project'}, kind, detail))
+
+    for session, cwd, edits in {'claude': claude_edits, 'codex': codex_edits, 'agy': agy_edits}[agent](first):
+        shown |= {session} if edits else set()
+        edits = [edit for edit in edits if first <= edit[0] <= last and edit[1] not in seen]
+        seen |= {edit[1] for edit in edits if edit[1]}
+        early += [edit for edit in edits if edit[0] < begin]
+        edits = [edit for edit in edits if edit[0] >= begin]
+        if agent == 'agy':
+            mine = [row for row in checked if (row.get('child') or row.get('session')) == session and row['t'] >= first - 2000]
+            cwd, left, missing = next((row.get('cwd') for row in mine), None), Counter(plain(row.get('action')) for row in mine), []
+            for edit in edits:
+                missing += [] if left[plain(edit[2])] > 0 else [edit]
+                left[plain(edit[2])] -= 1
+        else:
+            missing = [edit for edit in edits if edit[1] not in calls]
+        sessions, total, missed = sessions + bool(edits), total + len(edits), missed + len(missing)
+        if missing:
+            report('NOHOOK', missing[0][0], session, cwd, f'{len(missing)} edits without a hook record, first: {missing[0][2]}')
+    if early:
+        report('EARLY', min(early)[0], '', None, f'{len(early)} edits before the first log line of {agent}')
+    unread = {row['session']: row for row in checked if row.get('decision') == 'passed' and first <= row['t'] <= last and not {row.get('session'), row.get('child')} & shown}
+    for session, row in unread.items():
+        report('UNREAD', row['t'], session, row.get('cwd'), f'the log has edits, but no session file shows them: {row.get("action", "")}')
+    since = f'{datetime.fromtimestamp(max(first, begin) / 1000):%m-%d %H:%M}'
+    return f'{agent}: {total} edits in {sessions} sessions, {missed} without a hook record, compared from {since}', found
 
 
 def plain(path):
@@ -85,9 +151,10 @@ def plain(path):
 
 
 def suspects(rows):
-    streak, planned, based = Counter(), defaultdict(set), set()
+    streak, planned, based, latest = Counter(), defaultdict(set), set(), {}
     for row in rows:
         key, decision = (row.get('agent'), row.get('session')), row.get('decision')
+        latest[key] = row
         if row.get('error'):
             yield row, 'CRASH', f'{row["event"]} {row.get("tool", "")}: {row["error"]}'
         if 'end' not in row and time.time() * 1000 - row['t'] > 120_000:
@@ -106,8 +173,8 @@ def suspects(rows):
                     for name in [name for name in streak if name[:2] == key]:
                         del streak[name]
                 planned[key] |= {plain(path) for path in row.get('code') or []}
-        if row['event'] == 'Stop' and 'end' in row:
-            if planned[key] and row.get('git') == 'no snapshot' and key not in based:
+        if row['event'] == 'Stop' and 'end' in row and not row.get('child') and row.get('dropped') not in UNFINISHED:
+            if planned[key] and row.get('git', 'no snapshot') == 'no snapshot' and key not in based:
                 yield row, 'NOBASE', f'code was edited but Stop had no snapshot: {", ".join(sorted(planned[key])[:3])}'
             based.add(key)
             if row.get('dropped') == 'reminded before' and row.get('left'):
@@ -115,28 +182,45 @@ def suspects(rows):
             if decision != 'reminded':
                 planned[key] = set()
                 based.discard(key)
+    for key, names in planned.items():
+        if names and time.time() * 1000 - latest[key]['t'] > 3_600_000:
+            yield latest[key], 'NOSTOP', f'code was edited, but no Stop came after it: {", ".join(sorted(names)[:3])}'
 
 
 def outcomes(rows, agent):
-    reminded, still, gate = Counter(), Counter(), Counter()
+    reminded, still, settled, gate, held, refused = Counter(), Counter(), Counter(), Counter(), {}, set()
     for row in (row for row in rows if row.get('agent') == agent):
+        turn = row.get('session'), row.get('turn')
         if row['event'] == 'Stop' and 'files' in row:
-            reminded.update(row.get('left') if row.get('decision') == 'reminded' else ())
-            still.update(row.get('left') if row.get('dropped') == 'reminded before' else ())
-        if row['event'] == 'PreToolUse' and (row.get('research') or row.get('rule') == 'research'):
-            gate[row.get('research') or 'refused'] += 1
+            if row.get('decision') == 'reminded':
+                held[turn] = row.get('left') or []
+                reminded.update(held[turn])
+            elif turn in held:
+                for code in held.pop(turn):
+                    (still if code in (row.get('left') or []) else settled)[code] += 1
+        if row['event'] == 'PreToolUse' and row.get('rule') == 'research':
+            gate['refused'] += 1
+            refused.add(turn)
+        elif row['event'] == 'PreToolUse' and row.get('research'):
+            gate[row['research']] += 1
     if reminded or gate:
-        yield f'{agent}: what came of each rule. Open after most reminders means a likely false rule.'
+        yield f'{agent}: what came of each rule. These are counts, not a verdict: read the reminders before calling a rule wrong.'
     for code, count in reminded.most_common():
-        yield f'  {code}: reminded {count}, still open after it {still[code]}'
+        yield (f'  {code}: reminded {count}, still open after it {still[code]}, settled {settled[code]}, '
+               f'never checked again {count - still[code] - settled[code]}')
     if gate:
-        yield f'  research gate: edits refused {gate["refused"]}, let through by a lookup {gate["lookup"]}, by `Nguồn cũ` {gate["claim"]}'
+        others = ''.join(f', {name} {count}' for name, count in gate.items() if name not in ('refused', 'lookup', 'claim'))
+        yield (f'  research gate: edits refused {gate["refused"]}, let through by a lookup {gate["lookup"]}, by `Nguồn cũ` {gate["claim"]}{others}; '
+               f'requests with a refusal {len(refused)}')
 
 
 def main(days=14, wanted=''):
-    rows, broken = load(float(days), wanted)
+    now = time.time() * 1000
+    first, (every, broken) = now - float(days) * 86_400_000, load()
+    rows = [{**row, 'project': project_of(row.get('cwd'))} for row in every if row['t'] >= first]
+    rows = [row for row in rows if wanted.lower() in row['project'].lower()]
     if not rows:
-        return print(f'No hook events in {rules.LOG} for the last {days} days')
+        print(f'No hook events in {rules.LOG} for the last {days} days')
     projects = defaultdict(list)
     for row in rows:
         projects[row['project'], row.get('agent')].append(row)
@@ -150,9 +234,17 @@ def main(days=14, wanted=''):
         print('  ' + (', '.join(f'{name} {count}' for name, count in said.most_common()) or 'nothing refused or reminded'))
     print('', *(line for agent in ('claude', 'codex', 'agy') for line in outcomes(rows, agent)), sep='\n')
     found = defaultdict(list)
-    for row, kind, detail in [*suspects(rows), *unhooked(rows)]:
+    for row, kind, detail in suspects(rows):
         found[kind].append((row, detail))
-    print('\nSuspects to check by hand:' if found else '\nNo suspects')
+    print('\nEdits in the session records of each agent, compared with the log:')
+    for agent in ('claude', 'codex', 'agy'):
+        summary, missing = unlogged(every, agent, first, now - 60_000)
+        print(f'  {summary}')
+        for row, kind, detail in missing:
+            if wanted.lower() in row['project'].lower() or row['project'] == 'unknown project':
+                found[kind].append((row, detail))
+    found = {kind: items for kind, items in found.items() if items}
+    print('\nSuspects to check by hand:' if found else f'\n{broken} log lines could not be read' if broken else '\nNo suspects')
     for kind, items in sorted(found.items(), key=lambda item: ORDER.index(item[0])):
         print(f'\n{kind} ({len(items)}): {MEANING[kind]}')
         for row, detail in items[-12:]:
@@ -162,9 +254,12 @@ def main(days=14, wanted=''):
 MEANING = {
     'CRASH': 'the hook failed, so the call was not checked',
     'CUT': 'the hook was stopped before it finished, perhaps by a timeout, so the call was not checked',
-    'NOHOOK': 'the transcript shows a watched call that no hook logged',
+    'NOHOOK': 'the session record shows edits that no hook logged: the hooks were off, skipped or the log was lost',
+    'UNREAD': 'a session file was moved or deleted, or its format changed, so this session cannot be compared',
+    'EARLY': 'made before the hooks were installed, or older log files are gone',
     'BLIND': 'the hook ran without the evidence it needs',
     'NOBASE': 'Stop could not compare the code',
+    'NOSTOP': 'the turn was interrupted or the Stop hook did not run, so its end was not checked',
     'OPEN': 'the agent ended the turn with checks still open; read its last reply for the reason',
     'LOOP': 'the agent was stuck, perhaps on a false refusal',
     'SLOW': 'slow hook',

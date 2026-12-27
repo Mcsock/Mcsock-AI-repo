@@ -54,20 +54,25 @@ The hooks of all three agents write to `~/.local/state/mcsock-agent/log/`, one f
 
 To review after working in other projects:
 
-1. Run [hook_audit.py](../scripts/hook_audit.py) with the number of days and, if wanted, part of a project path. For each agent it first shows, for each rule, how often it reminded, how often that was still open afterwards, and whether edits passed the research gate by a lookup or by `Nguồn cũ`. Use this to decide which rule to drop.
-2. Take each suspect to the transcript named in its log line, and decide: real slip, false reminder, or justified.
-3. Reproduce a real slip or hook fault as a failing test, then fix the hook.
+1. Run [hook_audit.py](../scripts/hook_audit.py) with the number of days and, if wanted, part of a project path.
+2. Check first that the data is whole: the lines under "Edits in the session records" compare the edits in the session files of all three agents with the log. Expect `0 without a hook record` and no NOHOOK, EARLY, UNREAD or NOSTOP that you cannot explain. Edits of the last minute are left out.
+3. Read what came of each rule: reminded, still open, settled, never checked again (the turn was interrupted). These counts do not say whether a reminder was right. Before dropping a rule, read its reminders (`reason` in the log) with the transcript and count the wrong ones.
+4. Take each suspect to the transcript named in its log line, and decide: real slip, false reminder, or justified.
+5. Reproduce a real slip or hook fault as a failing test, then fix the hook.
 
 | Suspect | Meaning |
 |---|---|
 | CRASH, CUT | The hook failed (it also shows a warning), or never finished. The call then went through unchecked |
-| NOHOOK | A watched call has no log line (Claude, from the transcript), or finished without a check before it (Codex) |
+| NOHOOK | A session on this computer has edits that are not in the log: the hooks were off or skipped, or a log file was lost |
+| EARLY | Edits from before the first log line of that agent: made before the install, or older log files are gone |
+| UNREAD | The log has edits of a session that no session file shows: the file was moved or deleted, or its format changed |
+| NOSTOP | Code was edited and no Stop followed for an hour: interrupted, or the Stop hook did not run |
 | BLIND, NOBASE | The hook had no transcript, Git state or snapshot to check with |
 | OPEN | The turn ended after a reminder with checks still open |
 | LOOP | Three refusals in a row: a possible false refusal |
 | SLOW | Over 3 seconds, or over 20 at Stop |
 
-The log stays on this computer for 60 days. It holds no file content, heredoc text or tool output, and the comments a refusal quotes are left out. Tokens, passwords, URL queries and similar values are masked by pattern, so an unusual secret in a command can remain. It costs about 2 ms per call, and a failure to write it never changes what a hook decides.
+The log stays on this computer for 60 days. Claude Code keeps its own session files for at least 30 days by default, so review within that time. The audit does not notice a missing SessionStart, a missing Stop in a turn without code edits, or a session that left neither a file nor a log line. It reads the default folders of the three agents, not `CODEX_HOME` or `CLAUDE_CONFIG_DIR`. It holds no file content, heredoc text or tool output, and the comments a refusal quotes are left out. Tokens, passwords, URL queries and similar values are masked by pattern, so an unusual secret in a command can remain. It costs about 2 ms per call, and a failure to write it never changes what a hook decides.
 
 ## Limits
 

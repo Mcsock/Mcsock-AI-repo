@@ -1,4 +1,6 @@
+from contextlib import redirect_stdout
 from datetime import datetime, timezone
+import io
 import json
 import os
 from pathlib import Path
@@ -224,13 +226,15 @@ class RuleTests(unittest.TestCase):
     def suspects(self, *rows):
         base = {'agent': 'codex', 'session': 's', 'event': 'PreToolUse', 'cwd': str(self.project), 'end': 1, 'decision': 'passed'}
         found = [{**base, 'id': str(number), 't': number, **row} for number, row in enumerate(rows)]
-        return [kind for _, kind, _ in [*hook_audit.suspects(found), *hook_audit.unhooked(found)]]
+        return [kind for _, kind, _ in hook_audit.suspects(found)]
 
     def test_audit_lists_what_slipped(self):
         edit, after = {'call': 'c2', 'tool': 'apply_patch', 'code': ['a.py']}, {'event': 'PostToolUse', 'tool': 'apply_patch', 'call': 'c2', 'ok': True}
         blind, held = {'event': 'Stop', 'git': 'no snapshot'}, {'event': 'Stop', 'dropped': 'reminded before', 'left': ['tests']}
         refused = {'decision': 'refused', 'rule': 'research'}
-        for rows, wanted in (((edit, after), []), ((after,), ['NOHOOK']), ((edit, blind), ['NOBASE']), ((edit, {**blind, 'git': 'ok'}), []), ((held,), ['OPEN']),
+        for rows, wanted in (((edit, after), ['NOSTOP']), ((edit, blind), ['NOBASE']), ((edit, {'event': 'Stop'}), ['NOBASE']),
+                             ((edit, {**blind, 'git': 'ok', 'child': 'c'}), ['NOSTOP']), ((edit, {'event': 'Stop', 'dropped': 'a subagent or command still runs'}), ['NOSTOP']),
+                             ((edit, {**edit, 't': int(time.time() * 1000)}), []), ((edit, {**blind, 'git': 'ok'}), []), ((held,), ['OPEN']),
                              ((refused,) * 3, ['LOOP']), (({'error': 'KeyError x'},), ['CRASH']), (({'blind': 'x'},), ['BLIND']), (({'ms': 4000},), ['SLOW'])):
             self.assertEqual(wanted, self.suspects(*rows), rows)
         cut = {'id': 'c', 't': 0, 'agent': 'agy', 'session': 's', 'event': 'Stop'}
@@ -245,11 +249,128 @@ class RuleTests(unittest.TestCase):
         bad = [{'id': 'b', 't': now, 'end': 1}, {**good, 'id': 'c', 't': None}, {**good, 'id': 'd', 'ms': '125'}, {**good, 'id': 'e', 'cwd': 42}, {**good, 'id': 'f', 'code': 5},
                {**good, 'id': 'h', 'event': 'Stop', 'end': 1, 'files': [None]}, {**good, 'id': 'i', 'session': ['s']}, [1], 'x']
         (folder / 'a.jsonl').write_text('\n'.join(json.dumps(item, ensure_ascii=False) for item in (good, *bad)) + '\n', encoding='utf-8')
-        with patch.object(rules, 'LOG', folder):
-            rows, broken = hook_audit.load(1, '')
+        with patch.object(rules, 'LOG', folder), patch.object(hook_audit, 'HOME', self.home):
+            rows, broken = hook_audit.load()
             hook_audit.main(1)
         self.assertEqual((['g'], 9), ([item['id'] for item in rows], broken))
-        self.assertEqual([], list(hook_audit.unhooked(rows)))
+
+    def records(self, path, *rows):
+        path = self.home / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(''.join(json.dumps(row) + '\n' for row in rows) + 'torn {"tool_use"\n', encoding='utf-8')
+
+    def sessions(self):
+        stamp, cwd = '2026-12-27T07:00:00.000Z', str(self.project)
+        edit = lambda key: {'timestamp': stamp, 'cwd': cwd, 'message': {'content': [{'type': 'tool_use', 'name': 'Edit', 'id': key, 'input': {'file_path': f'{key}.py'}}]}}
+        copy = {'type': 'api-request-blob', 'message': {'content': [block for key in ('c1', 'c2') for block in edit(key)['message']['content']]}}
+        self.records('.claude/projects/p/one.jsonl', edit('c1'), edit('c2'), copy, edit('bad'), {'message': {'content': [None, 5]}},
+                     {'timestamp': stamp, 'message': {'content': [{'type': 'tool_result', 'tool_use_id': 'bad', 'content': '<tool_use_error>x'}]}})
+        self.records('.claude/projects/p/fork.jsonl', edit('c1'))
+        os.utime(self.home / '.claude/projects/p/one.jsonl', (0, 0))
+        self.records('.claude/projects/p/one/subagents/agent-a.jsonl', edit('c3'))
+        change = lambda key, status='completed': {'timestamp': stamp, 'type': 'event_msg', 'payload': {
+            'type': 'item_completed', 'item': {'type': 'FileChange', 'id': key, 'status': status, 'changes': {f'{key}.py': {}}}}}
+        meta = {'timestamp': stamp, 'type': 'session_meta', 'payload': {'id': 'two', 'cwd': cwd}}
+        self.records('.codex/archived_sessions/rollout-two.jsonl', meta, change('x1'), change('x2'), change('x3', 'failed'))
+        call = lambda name: {'created_at': '2026-12-27T07:00:00Z', 'type': 'PLANNER_RESPONSE', 'tool_calls': [
+            {'name': 'edit_file', 'args': {'Path': json.dumps(f'C:\\w\\{name}')}}, {'name': 'read_file', 'args': {}}]}
+        self.records('.gemini/antigravity-cli/brain/three/.system_generated/logs/transcript.jsonl', call('g.py'), call('h.py'), call('h.py'))
+        return 1798354800000
+
+    def row(self, agent, session, when, call, **more):
+        return {'id': f'{agent}{when}{call}', 't': when, 'agent': agent, 'session': session, 'event': 'PreToolUse', 'tool': 'Edit', 'call': call,
+                'decision': 'passed', 'cwd': str(self.project), **more}
+
+    def compare(self, rows, first, last=None):
+        with patch.object(hook_audit, 'HOME', self.home):
+            return {agent: [(kind, detail) for _, kind, detail in hook_audit.unlogged(rows, agent, first, last or first + 10**9)[1]] for agent in ('claude', 'codex', 'agy')}
+
+    def logged(self, now, *left_out):
+        rows = [self.row('claude', 'one', now, 'c1'), self.row('claude', 'one', now, 'c2'), self.row('claude', 'one', now, 'c3', child='a'),
+                self.row('codex', 'two', now, 'x1'), self.row('codex', 'parent', now, 'x2', child='two'),
+                self.row('agy', 'three', now, 'g1', action='C:\\w\\g.py'), self.row('agy', 'root', now, 'g2', child='three', action='c:/w/h.py'),
+                self.row('agy', 'three', now, 'g4', action='C:\\w\\h.py')]
+        begin = [{**self.row(agent, 'zero', now - 60_000, 'z'), 'event': 'SessionStart'} for agent in ('claude', 'codex', 'agy')]
+        return [*begin, *(row for row in rows if row['call'] not in left_out)]
+
+    def test_audit_finds_edits_that_no_hook_logged(self):
+        now = self.sessions()
+        self.assertEqual({'claude': [], 'codex': [], 'agy': []}, self.compare(self.logged(now), now - 120_000))
+        found = self.compare(self.logged(now, 'c2', 'x2', 'g1'), now - 120_000)
+        self.assertEqual({'claude': 'c2.py', 'codex': 'x2.py', 'agy': 'C:\\w\\g.py'}, {agent: items[0][1].split('first: ')[1] for agent, items in found.items()})
+        self.assertEqual([['NOHOOK']] * 3, [[kind for kind, _ in items] for items in found.values()])
+
+    def test_audit_is_not_fooled_by_an_extra_or_unnamed_record(self):
+        now = self.sessions()
+        twice = self.row('agy', 'three', now + 1, 'g3', action='C:\\w\\g.py')
+        self.assertIn('1 edits without a hook record, first: C:\\w\\h.py', self.compare([*self.logged(now, 'g2'), twice], now - 120_000)['agy'][0][1])
+        unnamed = {key: value for key, value in self.row('codex', 'two', now, 'x').items() if key != 'call'}
+        self.assertEqual('NOHOOK', self.compare([*self.logged(now, 'x2'), unnamed], now - 120_000)['codex'][0][0])
+
+    def test_audit_counts_the_copies_of_a_fork_once(self):
+        now = self.sessions()
+        with patch.object(hook_audit, 'HOME', self.home):
+            self.assertIn('claude: 3 edits in ', hook_audit.unlogged(self.logged(now), 'claude', now - 120_000, now + 1)[0])
+
+    def test_audit_names_edits_from_before_the_first_log_line(self):
+        now = self.sessions()
+        late = [{**self.row(agent, 'later', now + 60_000, 'z'), 'event': 'SessionStart'} for agent in ('claude', 'codex', 'agy')]
+        found = self.compare(late, now - 120_000)
+        self.assertEqual([['EARLY']] * 3, [[kind for kind, _ in items] for items in found.values()])
+        self.assertIn('3 edits', found['claude'][0][1])
+
+    def test_audit_has_no_false_alarm_at_the_edges_of_the_window(self):
+        now = self.sessions()
+        rows = [{**row, 't': row['t'] - 50} for row in self.logged(now)]
+        self.assertEqual({'claude': [], 'codex': [], 'agy': []}, self.compare(rows, now - 10))
+        self.assertEqual({'claude': [], 'codex': [], 'agy': []}, self.compare(self.logged(now, 'c2', 'x2', 'g1', 'g2', 'g4'), now - 120_000, now - 1))
+
+    def test_audit_names_logged_edits_that_no_session_file_shows(self):
+        now = self.sessions()
+        for agent in ('claude', 'codex', 'agy'):
+            gone = self.row(agent, 'gone', now, 'q', action='q.py')
+            self.assertEqual(['UNREAD'], [kind for kind, _ in self.compare([*self.logged(now), gone], now - 120_000)[agent]])
+            self.assertEqual([], self.compare([*self.logged(now), {**gone, 'decision': 'refused'}], now - 120_000)[agent])
+
+    def test_audit_reports_a_session_without_any_log(self):
+        self.sessions()
+        text = io.StringIO()
+        with patch.object(rules, 'LOG', self.home / 'none'), patch.object(hook_audit, 'HOME', self.home), patch.object(hook_audit.time, 'time', lambda: 1798355000), redirect_stdout(text):
+            hook_audit.main(1)
+        self.assertRegex(text.getvalue(), r'(?s)No hook events.*claude: 3 edits in \d sessions, 3 without a hook record.*NOHOOK \(4\)')
+
+    def test_audit_leaves_out_edits_of_the_last_minute(self):
+        self.sessions()
+        text = io.StringIO()
+        with patch.object(rules, 'LOG', self.home / 'none'), patch.object(hook_audit, 'HOME', self.home), patch.object(hook_audit.time, 'time', lambda: 1798354830), redirect_stdout(text):
+            hook_audit.main(1)
+        self.assertIn('claude: 0 edits', text.getvalue())
+
+    def test_audit_shows_a_crash_without_an_event_and_damaged_lines(self):
+        folder, text, now = self.home / 'log', io.StringIO(), int(time.time() * 1000)
+        folder.mkdir()
+        (folder / 'a.jsonl').write_text(json.dumps({'id': 'a', 't': now, 'agent': 'codex', 'session': 'None', 'end': 1, 'error': 'ValueError at x', 'decision': 'error'}) + '\ntorn\n', encoding='utf-8')
+        with patch.object(rules, 'LOG', folder), patch.object(hook_audit, 'HOME', self.home), redirect_stdout(text):
+            hook_audit.main(1)
+        self.assertRegex(text.getvalue(), r'(?s)1 unreadable lines.*CRASH \(1\)')
+        (folder / 'a.jsonl').write_text('torn\n', encoding='utf-8')
+        with patch.object(rules, 'LOG', folder), patch.object(hook_audit, 'HOME', self.home), redirect_stdout(text):
+            hook_audit.main(1)
+        self.assertNotIn('No suspects', text.getvalue())
+
+    def test_audit_pairs_each_reminder_with_its_own_turn(self):
+        stop = lambda turn, left, decision='passed', **more: {'agent': 'codex', 'session': 's', 'turn': turn, 'event': 'Stop', 'end': 1, 'files': [], 'left': left, 'decision': decision, **more}
+        rows = [stop('a', ['tests'], 'reminded'), stop('a', []), stop('b', ['source'], 'reminded'), stop('b', ['tests', 'source'], dropped='reminded before'),
+                stop('b', ['source'], dropped='reminded before'), stop('c', ['tests'], 'reminded'), stop('d', [])]
+        text = '\n'.join(hook_audit.outcomes(rows, 'codex'))
+        self.assertIn('tests: reminded 2, still open after it 0, settled 1, never checked again 1', text)
+        self.assertIn('source: reminded 1, still open after it 1, settled 0, never checked again 0', text)
+
+    def test_audit_shows_every_way_through_the_research_gate(self):
+        edit = lambda turn, **more: {'agent': 'agy', 'session': 's', 'turn': turn, 'event': 'PreToolUse', 'end': 1, 'decision': 'passed', **more}
+        no = {'decision': 'refused', 'rule': 'research'}
+        rows = [edit('a', **no), edit('a', **no), edit('a', research='claim'), edit('b', **no), edit('c', research='delegated')]
+        self.assertIn('edits refused 3, let through by a lookup 0, by `Nguồn cũ` 1, delegated 1; requests with a refusal 2', '\n'.join(hook_audit.outcomes(rows, 'agy')))
 
 
 if __name__ == '__main__':

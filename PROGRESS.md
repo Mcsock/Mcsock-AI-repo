@@ -118,3 +118,12 @@
 - The rule files of Codex and Antigravity (template and installed) now say that the hook supplies both skills, as in the Claude file.
 - Known, left alone because the Claude hook is frozen: output of one very long word after `cat "$f"` can make the research check slow enough to time out, and the edit then passes. Codex and agy have the fix.
 - Next: after a week, drop a rule that is wrong in more than half of its reminders.
+
+## 2026-12-27 Hook log checked against the session records
+- The log is whole: 590 runs, none damaged, unfinished or failed; 12 processes writing 6,000 lines at once lost none.
+- `hook_audit.py` first got a comparison with the session files of all three agents. Then GPT-6.3 Astra (high) and Gemini Orchestrator (Neon) audited it, read only. Each finding was checked before it was fixed.
+- Fixed: a session missing from the log was never seen; copies of messages without a time hid most Claude edits; edits from before the first log line, sessions without a file and turns without a Stop were silent; forks were counted twice; an extra agy record could hide a missing one; a settled reminder could count as open; crashes without an event were only "unreadable lines". No hook script changed, so Codex needs no new approval.
+- Not fixed: a log write that fails without a message, and seeing every missing Stop or SessionStart, need a change to the frozen hook scripts. `CODEX_HOME` and `CLAUDE_CONFIG_DIR` are not read, since this computer does not set them.
+- Checks: 26 deliberate faults in the audit, all caught.
+- Baseline: the log starts at 09:38 (Claude), 11:18 (Codex) and 11:15 (agy) on 2026-12-27; 24, 9 and 10 edits on disk since then, all in the log. Known entries: EARLY 12 (Claude, 2026-12-24), UNREAD 1 (`codex-hook-test`), NOBASE 1 (the turn in which the lean set was installed).
+- Next: from 2027-01-03 run `python -X utf8 scripts/hook_audit.py 7`, check that the data is whole, then read the reminders of each rule before dropping one.
