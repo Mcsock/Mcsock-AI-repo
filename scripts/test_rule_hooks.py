@@ -904,7 +904,7 @@ class HookTests(unittest.TestCase):
         import codex_hooks
         import rule_hooks
         anchored = 'BARE_ADDRESS', 'TEXT_REQUEST', 'NOT_A_RUN', 'HARMLESS'
-        texts = 'a' * 30_000, '\n' * 30_000, ' ' * 3_000, 'python ' + '-X ' * 40 + 'x.py', 'cat ' * 2_000
+        texts = 'a' * 30_000, '\n' * 30_000, ' ' * 3_000, 'python ' + '-X ' * 40 + 'x.py', 'cat ' * 2_000, 'python ' + '-X a ' * 40 + 'x', 'Set-Content ' + '"a b.c ' * 2_000, 'New-Item -Value ' * 1_000, 'git "' * 2_000, "@'\n" * 2_000, '> "' * 2_000
         for name, pattern in [*vars(rule_hooks).items(), *vars(codex_hooks).items()]:
             for found in pattern if name == 'SHELL_WRITES' else [pattern] if isinstance(pattern, re.Pattern) else []:
                 for text in texts:
@@ -1130,6 +1130,195 @@ class HookTests(unittest.TestCase):
         text = next((self.home / 'log').glob('*')).read_text(encoding='utf-8')
         self.assertNotIn('hunter22', text)
         self.assertIn('check-icm.ps1 failed', text)
+
+    def targets(self, command, cwd='C:/work/app'):
+        import rule_hooks
+        base = Path(cwd).resolve()
+        return [path.relative_to(base).as_posix() if path.is_relative_to(base) else path.as_posix()
+                for path in rule_hooks.shell_writes(command, cwd)[0]]
+
+    def test_text_that_is_written_is_not_a_target(self):
+        for command in ("Set-Content -Path README.md -Value 'tools/graphify/x.py'", "Set-Content notes.md 'fixed app.py'",
+                        "Add-Content -Path notes.md -Value (Get-Content a.py)", "Set-Content -Path 'my notes.md' \"see app.py\"",
+                        "New-Item -Path notes.md -Value 'see app.py'", 'Set-Content -Path a.md -Value "one\ntwo app.py"',
+                        "sed -n '/x-id/p' src/app.py", 'Copy-Item a.py -Destination backup', 'Copy-Item a.py -Destination b.txt -Force'):
+            self.assertEqual([], self.targets(command), command)
+        for command in ("Set-Content -Path a.py -Value 'x'", "Set-Content -Value 'x' -Path a.py", "Set-Content -Value 'see b.md' a.py",
+                        "'x' | Set-Content -Encoding utf8 -NoNewline a.py", "'x' | Out-File -FilePath a.py -Append", "Set-Content a.py 'see b.py'",
+                        "New-Item -ItemType File -Path a.py -Value 'x'", "New-Item a.py -Value 'x'", 'Set-Content -Value "one\ntwo" -Path a.py',
+                        "sed -Ei 's/a/b/' a.py", "sed -i.bak 's/a/b/' a.py", "sed --in-place 's/a/b/' a.py", "sed -n -i '1p' a.py",
+                        'echo x 1> a.py', 'make &> a.py', 'make &>> a.py', 'Copy-Item b.py a.py -Force', 'Move-Item -Path b.py -Destination a.py -Force',
+                        'cp b.py a.py 2>/dev/null || true', 'cp b.py a.py > log.txt 2>&1'):
+            self.assertEqual(['a.py'], self.targets(command), command)
+        self.assertEqual(['Dockerfile'], self.targets("echo 'FROM x' > \"Dockerfile\""))
+        self.assertEqual(['sub/Makefile'], self.targets("cat > 'sub/Makefile' <<'E'\nall:\nE"))
+
+    def test_only_text_that_runs_is_a_script(self):
+        code = "open('a.py', 'w').write('x')"
+        for command in (f"cat > notes.md <<'E'\nUse {code}\nE", f"cat > notes.md <<\\E\nUse {code}\nE", f"tee notes.md <<'E'\n{code}\nE\ngit add notes.md",
+                        f'git commit -m "Use {code}"', f"git commit -F - <<'E'\n{code}\nE", f"Set-Content notes.md @'\n{code}\n'@"):
+            self.assertEqual([], self.targets(command), command)
+        for command in (f"python - <<'E'\n{code}\nE", f"cat <<'E' | python3 -\n{code}\nE", f'python -c "{code}"', f"C:/v/Scripts/python.exe - <<'E'\n{code}\nE",
+                        f"\"$PY\" - <<'E'\n{code}\nE", f"cat > /tmp/fix.py <<'E'\n{code}\nE\npython /tmp/fix.py", f'git status; python -c "{code}"',
+                        f"$code = @'\n{code}\n'@\n$code | python -"):
+            self.assertIn('a.py', self.targets(command), command)
+        self.load_skill()
+        chart = 'import matplotlib.pyplot as plt\nplt.plot([1])'
+        for command in (f"cat > README.md <<'E'\n{chart}\nE", f'git commit -m "{chart}"'):
+            self.assertIsNone(self.pre('Bash', command=command), command)
+        self.assertIn('craft-floor.md', self.pre('Bash', command=f"cat > {self.home.as_posix()}/c.txt <<'E'\n{chart}\nE\npython {self.home.as_posix()}/c.txt"))
+        doc = "cat > notes.md <<'E'\nopen('tools/graphify/a.py', 'w')\nE"
+        self.assertIsNone(self.pre('Bash', cwd=REPO, command=doc))
+
+    def test_quoted_arrow_is_not_a_redirect(self):
+        for command in ('grep -n "x > a.py" b.txt', "rg '> tools/graphify/x.py' docs", 'cat b | grep.exe "> a.py"', 'git commit -m "x > a.py"',
+                        "Select-String -Pattern 'x > a.py' b.txt", 'echo "see x > a.py" > notes.md', 'echo "one\ntwo > a.py"'):
+            self.assertEqual([], self.targets(command), command)
+        for command in ('echo "x > b.py" > a.py', 'echo "x" > "a.py"', 'grep "x" b.txt >> \'a.py\'', 'bash -c "echo x > a.py"', 'echo "echo x > a.py" | bash',
+                        'echo "$(date > a.py)"', "powershell -Command 'echo x > a.py'", 'echo "x" | tee "a.py"', 'git show HEAD:b.py > "a.py"',
+                        '''test "$(grep -c 'x' "b.txt")" = 4; echo 'x' > a.py; echo "y"''',
+                        '''echo "open('a.py', 'w')" | python -'''):
+            self.assertEqual(['a.py'], self.targets(command), command)
+
+    def test_script_paths_follow_cd_and_variables(self):
+        code = "open('a.py', 'w').write('x')"
+        self.assertEqual(['a.py'], self.targets(f'python -c "{code}"; cd /tmp'))
+        self.assertEqual(['sub/a.py'], self.targets(f'cd sub && python -c "{code}"; cd ..'))
+        with unittest.mock.patch.dict(os.environ, USERPROFILE='C:/work/app', HOME='C:/work/app'):
+            self.assertEqual(['x/a.py'], self.targets("$f = \"$env:USERPROFILE/x/a.py\"; [IO.File]::WriteAllText($f, 'x')"))
+            self.assertEqual(['x/a.py'], self.targets('python -c "open(\'$HOME/x/a.py\', \'w\')"'))
+
+    def test_new_look_is_seen_in_every_tool(self):
+        import rule_hooks
+        gui = "import tkinter as tk\ntk.Button(fg_color='red').pack()"
+        folder = str(self.project)
+        (self.project / 'app.py').write_text('x = 1\n', encoding='utf-8')
+        view = {'file_path': f'{folder}/view.tsx', 'old_string': 'a'}
+        for look, tool, given in (
+                ('ui', 'Bash', {'command': f"cat > gui.py <<'E'\n{gui}\nE"}),
+                ('ui', 'Edit', {'file_path': f'{folder}/app.py', 'old_string': 'x = 1', 'new_string': gui}),
+                ('other', 'NotebookEdit', {'notebook_path': f'{folder}/c.ipynb', 'new_source': 'import matplotlib.pyplot as plt\nplt.plot([1])'}),
+                (None, 'Edit', {**view, 'new_string': 'const [n, setN] = useState<number>(0)'}),
+                (None, 'Edit', {**view, 'new_string': 'export async function load(): Promise<User> { return get<User>() }'}),
+                ('ui', 'Edit', {**view, 'new_string': 'return <App/>'}), ('ui', 'Edit', {**view, 'new_string': 'Hello<br/>'}),
+                ('ui', 'Edit', {**view, 'new_string': '  <div>'})):
+            self.assertEqual(look, rule_hooks.visual(tool, given, folder), given)
+
+    def test_design_doc_in_a_folder_without_a_project(self):
+        doc = self.project / 'DESIGN.md'
+        doc.write_text('x', encoding='utf-8')
+        page = {'file_path': str(self.project / 'index.html'), 'content': '<h1>Hi</h1>'}
+        self.write_log(*READY, row('Skill', skill='ui-ux-pro-max'))
+        self.assertIn('DESIGN.md', self.pre('Write', **page) or '')
+        self.write_log(*READY, row('Skill', skill='ui-ux-pro-max'), row('Read', file_path=str(doc)))
+        self.assertIsNone(self.pre('Write', **page))
+
+    def test_windows_names_of_research_and_graph_commands(self):
+        import rule_hooks
+        source = '-c "import inspect, json; print(inspect.getsource(json))"'
+        for need, command in (('graphify', 'C:\\u\\bin\\graphify.exe query "a"'), ('graphify', 'graphify.cmd query "a"'),
+                              ('graphify', '& "C:\\my bin\\graphify.exe" query "a"'), ('graphify', 'cd x; graphify query a'),
+                              ('research', 'curl.exe https://docs.python.org/3/'), ('research', 'Invoke-WebRequest https://docs.python.org/3/'),
+                              ('research', '$r = iwr -Uri https://docs.python.org/3/'), ('research', f'python -X utf8 {source}'),
+                              ('research', f'C:\\Python314\\python.exe {source}'), ('research', 'gh.exe search code x')):
+            self.assertTrue(rule_hooks.does('PowerShell', {'command': command}, need), command)
+        for need, command in (('graphify', 'graphify.cmd update .'), ('graphify', '"C:\\bin\\graphify.exe" install'),
+                              ('graphify', 'echo graphify query a'), ('research', 'iwr http://localhost:3000/'), ('research', 'echo curl.exe https://x.io')):
+            self.assertFalse(rule_hooks.does('PowerShell', {'command': command}, need), command)
+
+    def test_file_put_in_place_with_an_old_time_is_a_change(self):
+        self.repo(a_py='x = 1\n')
+        ready = self.home / 'ready.py'
+        ready.write_text('x = 2\n', encoding='utf-8')
+        os.utime(ready, (time.time() - 60,) * 2)
+        self.events(*READY)
+        self.assertIsNone(self.pre('Bash', command='python scripts/apply.py'))
+        shutil.copy2(ready, self.project / 'a.py')
+        self.assertIn('no test run', self.stopped())
+
+    def test_undone_commit_is_not_a_change(self):
+        self.repo(a_py='x = 1\n')
+        (self.project / 'a.py').write_text('x = 2\n', encoding='utf-8')
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'y'], cwd=self.project, check=True)
+        os.utime(self.project / 'a.py', (time.time() - 60,) * 2)
+        self.events(*READY)
+        self.assertIsNone(self.pre('Bash', command='python scripts/apply.py'))
+        subprocess.run(['git', 'reset', '-q', '--soft', 'HEAD~1'], cwd=self.project, check=True)
+        self.assertEqual('', self.stopped())
+
+    def test_saved_diff_is_found_by_any_spelling(self):
+        self.repo(a_py='x = 1\n')
+        saved = self.home / 'saved.txt'
+        saved.write_text('diff --git a/a.py b/a.py\n', encoding='utf-8')
+        cut = event('Bash', f'<persisted-output>\nOutput too large (44KB). Full output saved to: {saved}\n\nPreview', command='git diff')
+        posix = saved.as_posix()
+        for number, reader in enumerate((event('Read', file_path=posix.lower()), event('Bash', command=f'cat /{posix[0].lower()}{posix[2:]}'))):
+            self.events(*READY)
+            self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+            (self.project / 'a.py').write_text(f'x = {number + 2}\n', encoding='utf-8')
+            self.assertNotIn('full diff', self.stopped(event('Bash', '3 passed', command='pytest'), cut, reader))
+
+    def test_later_turn_without_git_is_not_blamed(self):
+        given = {'file_path': str(self.project / 'a.py'), 'content': 'x = 1\n'}
+        self.write_log(*READY)
+        self.assertIsNone(self.pre('Write', **given))
+        done = event('Write', **given), event('Bash', '3 passed', command='pytest -q')
+        self.assertEqual('', self.stopped(*done))
+        failed = event('Bash', 'Exit code 1\n1 failed', error=True, command='pytest slow')
+        self.assertEqual('', self.stopped(*done, failed))
+        self.assertIsNone(self.pre('Write', **given))
+        self.assertIn('no test run', self.stopped(*done, failed, event('Write', **given)))
+
+    def test_shortened_diff_and_installed_test_tool_do_not_count(self):
+        import rule_hooks
+        two = 'diff --git a/a.py b/a.py\nindex 1..2 100644'
+        for command, text, names in (('git diff | head -2', two, []), ('git diff | head -3', two, ['a.py']), ('git diff | cat', two, ['a.py']),
+                                     ("git diff | head -50 | grep '^diff '", two, []), ('git diff | cat | grep x', two, [])):
+            self.assertEqual(names, rule_hooks.diff_files(command, text), command)
+        for command, tested in (('python -m pip install pytest', None), ('uv run pip install pytest', None), ('python -m pip show pytest', None),
+                                ('python -m pytest -q', True), ('uv run --with x pytest', True), ('coverage run -m pytest', True)):
+            self.assertEqual(tested, rule_hooks.test_result(command, 'fine'), command)
+
+    def test_escaped_heredoc_stays_out_of_the_log(self):
+        import rule_hooks
+        for start in ('<<\\EOF', '<<-\\EOF', '<< \\EOF'):
+            self.assertNotIn('hunter22', rule_hooks.hide(f'cat > a.md {start}\nhunter22\nEOF\nls'))
+
+    def test_design_is_checked_once_per_edit(self):
+        import rule_hooks
+        tool, move = 'mcp__0f__edit-design-v2', 'ops.push(move({locator_id:"a"}));'
+        guide = row('Read', file_path='C:/r/design/impeccable/reference/craft-floor.md')
+        self.write_log(guide)
+        self.assertIsNone(self.pre(tool, code=move))
+        self.write_log(guide, row(tool, code=move))
+        self.assertIn('looked', self.hook('stop')['reason'])
+        with unittest.mock.patch.object(rule_hooks, 'STATE', self.home / '.local/state/mcsock-agent/hooks'):
+            self.assertFalse(rule_hooks.mark('s1', 'design edited').exists())
+        self.assertIsNone(self.pre(tool, code=move))
+        self.write_log(guide, row(tool, code=move), row(tool, code=move))
+        self.assertIn('looked', self.hook('stop')['reason'])
+
+    def test_checks_end_before_the_hook_is_killed(self):
+        import rule_hooks
+        with unittest.mock.patch.object(rule_hooks, 'LOG', self.home / 'log'), unittest.mock.patch.dict(rule_hooks.CLOCK):
+            for name, most in (('PreToolUse', 15), ('SessionStart', 15), ('Stop', 50)):
+                left = []
+                rule_hooks.logged('claude', name, {'session_id': 's'}, lambda: left.append(rule_hooks.time_left(99)))
+                self.assertTrue(most - 2 < left[0] <= most, (name, left))
+        with unittest.mock.patch('subprocess.run', side_effect=subprocess.TimeoutExpired('git', 1)) as run:
+            self.assertIsNone(rule_hooks.code_files(REPO))
+            self.assertIn('timeout', run.call_args.kwargs)
+
+    def test_agent_does_not_read_the_main_log_for_its_own_skills(self):
+        import rule_hooks
+        child = self.log.with_suffix('') / 'subagents/agent-a1.jsonl'
+        child.parent.mkdir(parents=True)
+        child.write_text('', encoding='utf-8')
+        data = {'session_id': 's1', 'agent_id': 'a1', 'transcript_path': str(self.log)}
+        with (unittest.mock.patch.object(rule_hooks, 'STATE', self.home / 'state'),
+              unittest.mock.patch.object(rule_hooks, 'finished_calls', return_value=[]) as read):
+            rule_hooks.missing(data, ['ponytail'])
+            self.assertEqual([child], [call.args[0] for call in read.call_args_list])
 
 
 if __name__ == '__main__':

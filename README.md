@@ -29,6 +29,12 @@ Codex (cài xong phải duyệt bốn hook trong `/hooks`, nếu không Codex b�
 python -I -B scripts/codex_hooks.py install
 ```
 
+Antigravity CLI:
+
+```powershell
+python -I scripts/agy_hooks.py install
+```
+
 `graphify` chỉ cần cho dự án lớn; thiếu thì hook chỉ nhắc, không chặn:
 
 ```powershell
@@ -42,7 +48,7 @@ uv tool install graphifyy
 | Cài đặt, đồng bộ upstream | [agent-install.md](./_shared/agent-install.md) |
 | Kiểm tra, đồng bộ, hoàn tác | [agent-doctor.md](./_shared/agent-doctor.md) |
 | Chọn skill theo việc | [routing-matrix.md](./_shared/routing-matrix.md) |
-| Hook bắt agent theo rule code và thiết kế | [Claude Code](./_shared/rule-hooks.md), [Codex](./_shared/codex-hooks.md) |
+| Hook bắt agent theo rule code và thiết kế | [Claude Code](./_shared/rule-hooks.md), [Codex](./_shared/codex-hooks.md), [Antigravity](./_shared/agy-hooks.md) |
 | Xem log hook và tìm chỗ bị lọt | [Log and audit](./_shared/rule-hooks.md#log-and-audit) |
 | Nối Antigravity, Claude Code và Codex | [anti-claudex](./anti-claudex/CONTEXT.md) |
 | Skill chưa cài | [skills.json](./personal-config/skills.json) |

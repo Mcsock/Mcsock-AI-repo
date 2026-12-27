@@ -31,12 +31,23 @@ EXT = '(?:' + '|'.join(sorted(CODE - BARE, key=len, reverse=True)) + r')(?![\w.]
 BARE_NAME = r'(?:Dockerfile|Makefile)(?![\w.])'
 WORD = r'''(?<![^\s'"|;&<>()])'''
 TARGET = (rf'''("[^"\n]*\.{EXT}"|'[^'\n]*\.{EXT}'|{WORD}[^\s'"|;&<>()]+\.{EXT}'''
+          rf"""|"(?:[^"\n]*[\\/])?{BARE_NAME}"|'(?:[^'\n]*[\\/])?{BARE_NAME}'"""
           rf'''|(?:{WORD}[^\s'"|;&<>()]*[\\/])?(?<![\w.-]){BARE_NAME})''')
+BEFORE_PATH = (r'''(?:\s-(?:Value|InputObject)[\s:]+(?:"[^"]*"|'[^']*'|\([^)\n]*\)|[^\s'"|;(-][^\s'"|;]*(?![^\s|;]))'''
+               r'''|(?!\s-(?:Value|InputObject)\b|\s(?:"[^"\n]*\.\w+"|'[^'\n]*\.\w+'|[^\s'"|;$()]+\.\w+)(?=\s|$))[^|;\n])*?\s''')
 SHELL_WRITES = [re.compile(pattern + TARGET, re.I) for pattern in (
-    r'(?<![\d&=-])>>?\s*', r'\btee\s+(?:-a\s+)?', r'\bsed\s[^|;&\n]*?-i[^|;&\n]*?\s',
-    r'\b(?:Set-Content|Add-Content|Out-File)\b[^|;\n]*?\s', r'\bNew-Item\b(?=[^|;\n]*-Value)[^|;\n]*?\s')]
+    r'(?:(?<![\d&=-])|(?<![^\s;|&()])[1&])>>?\s*', r'\btee\s+(?:-a\s+)?', r'\bsed\s(?:[^|;&\n]*?\s)?(?:-\w*i|--in-place)[^|;&\n]*?\s',
+    r'\b(?:Set-Content|Add-Content|Out-File)\b' + BEFORE_PATH, r'\bNew-Item\b(?=[^|;\n]*-Value)' + BEFORE_PATH)]
 SHELL_WRITES.append(re.compile(r'(?:^|[;&|(\n])[ \t]*(?:cp|mv|copy|move|Copy-Item|Move-Item)\s[^|;&\n]*?(?<=\s)' + TARGET
-                               + r'(?=\s*(?:$|[;&|\n)]))', re.I))
+                               + r'(?=(?:\s+(?:-(?:Force|Recurse|PassThru|Verbose|ErrorAction\s+\w+)(?![^\s;|&)])|[\d&]?>>?\s*&?[^\s;&|]+))*'
+                               + r'\s*(?:$|[;&|\n)]))', re.I))
+RUNNER = re.compile(r'(?:(?<![\w.$-])(?:python[\d.]*|py|node|pwsh|powershell|uv|deno|bun|tsx|ruby|perl|php|bash|sh|zsh|ssh|wsl)(?:\.exe)?'
+                    r'|\$\{?\w*(?:py|python|node)\w*\}?)["\x27]?(?=\s|$)', re.I)
+WRITTEN_FILE = re.compile(r"""(?:>|\btee\s+(?:-a\s+)?)\s*["']?([^\s"'|;&<>]+)""")
+HERE_STRING = re.compile(r"""@(["'])[ \t]*\r?\n.*?\n\1@""", re.S)
+QUOTE = r""""(?:\\.|[^"\\])*"|'[^']*'"""
+ONLY_TEXT = re.compile(r'''(?:^|(?<=[;&|(\n]))[ \t]*(?:[^\s"']*[\\/])?(?:git|gh|[ef]?grep|rg|findstr|Select-String|sls|echo|printf|Write-(?:Host|Output))'''
+                       rf'''(?:\.exe)?\s(?:{QUOTE}|[^"';&|\n)])*''', re.I)
 PATCH = re.compile(r'(?:^|[;&|(\n])[ \t]*(?:git\s+apply|patch)\b(?![^|;&\n]*--(?:check|stat|numstat|dry-run))([^|;&\n]*)')
 SCRIPT_WRITE = re.compile(r'''\.write_(?:text|bytes)\(|\bopen\([^)\n]*,\s*['"][wa]|WriteAllText\(|writeFileSync\(''')
 LITERAL_WRITE = re.compile(r'''(?:\bopen\(\s*r?(?=['"][^'"\n]*['"]\s*,\s*['"][wa])|\bPath\(\s*r?(?=[^)\n]*\)\.write_)'''
@@ -63,7 +74,7 @@ TEST_RUN = re.compile(r'(?:^|[;&|(\n])[ \t]*(?:\w+=\S+\s+)*(?:(?:npx|bunx)\s+|[^
                       r'|\b(?:npm|pnpm|yarn|bun|go|cargo|dotnet|mix|flutter|deno|make|mvn|gradle|gradlew)\b[^|;&\n]*\btest\b'
                       r'''|\b(?:python[\d.]*|py|node)(?:\.exe)?["']?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\S+\s+)*\S*test\S*\.(?:py|m?js|ts)\b'''
                       r'|\bnode\s+--test\b|-File\s+\S*(?:test|check)\S*\.ps1\b', re.I)
-TEST_LIST = re.compile(r'\s--(?:collect-only|co|version|help|list(?:Tests)?)(?![\w-])|\s-h(?![\w-])')
+TEST_LIST = re.compile(r'(?<![\w./\\-])pip\d?\s+\w|\s--(?:collect-only|co|version|help|list(?:Tests)?)(?![\w-])|\s-h(?![\w-])')
 NOT_A_RUN = re.compile(r'[ \t]*(?:git|printf|pip\d?|write-output|write-host)\b', re.I)
 DIFF_VIEW = re.compile(r'\bgit\b[^|;&\n]*\s(?:diff\b(?![^|;&\n]*\s--quiet)|show\b(?!(?:(?!\s--\s)[^|;&\n])*\s["\x27]?[^\s:"\x27-][^\s:"\x27]+:))|\bgh\s+pr\s+diff\b')
 TEST_FAILED = re.compile(r'(?im)\b[1-9]\d* (?:failed|failures?|errors?)\b|(?<!expected )\b(?:failures|errors)=[1-9]|^[ \t]*(?:--- )?FAIL(?:ED)?\b'
@@ -84,13 +95,13 @@ HARMLESS = re.compile(r"""(?i)[ \t\r]*(?:$|(?:cd|ls|dir|pwd|cat|head|tail|rg|gre
     |gh\s+(?:search|repo\s+view|(?:pr|run|issue)\s+(?:view|list|diff|checks|status))|graphify\s+query
     |git\s+(?:-C\s+\S+\s+|--no-pager\s+)*(?:status|log|diff|show|blame|branch|rev-parse|ls-files|grep|remote|describe))(?:\s|$))""".replace('\n    ', ''))
 NO_FILE = re.compile(r'\d?>\s*(?:/dev/null|&\d|\$null)')
-HEREDOC = re.compile(r"""<<(-)?[ \t]*(['"]?)(\w+)\2([^\n]*)\n(.*?)^(?(1)\t*)\3\r?$""", re.S | re.M)
+HEREDOC = re.compile(r"""<<(-)?[ \t]*(['"]?)\\?(\w+)\2([^\n]*)\n(.*?)^(?(1)\t*)\3\r?$""", re.S | re.M)
 ASSIGN = re.compile(r"""(?:^|[;&\s])(?:export\s+|\$)?(\w+)\s*=\s*("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
 MOVE = re.compile(r"""(?:^|[;&(\n])[ \t]*(?:cd|Set-Location)\s+("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
-CALL = r'(?:^|[;&|(\n])[ \t]*(?:\S*/)?'
-SEARCH = re.compile(CALL + r'''(?:gh\s+search|gh\s+api\s+\S*(?:search|repos)|yt-dlp|opencli|mcporter|(?:npx\s+)?ctx7
-    |agent-reach(?:\.exe)?\s+(?!doctor|install|-)|curl\s[^\n;|]*https?://(?!localhost|127\.))'''.replace('\n    ', ''))
-SOURCE = re.compile(CALL + r'(?:python[\d.]*|py)(?:\.exe)?\s+(?:-\w+\s+)*-c\s[^\n]{0,400}?\binspect\.getsource(?:lines)?\(')
+CALL = r'''(?:^|[;&|(\n])[ \t]*(?:\$\w+[ \t]*=[ \t]*)?(?:["'][^"'\n]*[\\/]|\S*[\\/])?'''
+SEARCH = re.compile(CALL + r'''(?:gh(?:\.exe)?\s+(?:search|api\s+\S*(?:search|repos))|yt-dlp|opencli|mcporter|(?:npx\s+)?ctx7
+    |agent-reach(?:\.exe)?\s+(?!doctor|install|-)|(?:curl(?:\.exe)?|(?i:Invoke-WebRequest|Invoke-RestMethod|iwr|irm))\s[^\n;|]*https?://(?!localhost|127\.))'''.replace('\n    ', ''))
+SOURCE = re.compile(CALL + r'(?:python[\d.]*|py)(?:\.exe)?["\x27]?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\w+\s+)*-c\s[^\n]{0,400}?\binspect\.getsource(?:lines)?\(')
 VALUE = r"""(?:"[^"]*"?|'[^']*'?|[^\s"';&|]+)"""
 SAME_COMMAND = r"""(?:"[^"]*"|'[^']*'|[^\n;|&"'])*?"""
 SECRETS = [(re.compile('(?i)' + pattern), found) for pattern, found in (
@@ -105,7 +116,7 @@ SECRETS = [(re.compile('(?i)' + pattern), found) for pattern, found in (
     (r'(\baws\s+configure\s+set\s+\S+\s+|\bConvertTo-SecureString\s+(?:-String\s+)?)' + VALUE, r'\1***'),
     (r'(\bgh\s+secret\s+set\b)[^\n;|]*', r'\1 ***'),
     (r'\b(?:sk-|gh[opsu]_|github_pat_|xox[a-z]-|AKIA|AIza|eyJ)[\w.-]{8,}', '***'))]
-GRAPH = re.compile(CALL + r'graphify(?:\.exe)?\s+(?!update|extract|install|hook|-)\w')
+GRAPH = re.compile(CALL + r'graphify(?:\.(?:exe|cmd))?["\x27]?\s+(?!update|extract|install|hook|-)\w')
 OUTSIDE = re.compile(r'https?://(?!localhost|127\.|\[::1\])')
 BARE_ADDRESS = re.compile(r'(?!localhost|127\.)[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)')
 LIBRARY = re.compile(r'[\\/](?:site-packages|node_modules|c?python[\w.-]*[\\/]lib|lib[\\/]python[\d.]+)[\\/]', re.I)
@@ -134,7 +145,7 @@ STYLE = re.compile(r'\b(?:fg|bg|text|hover|border|button)_color\s*=|\.(?:grid|pa
                    r'|\b(?:className|class|style|corner_radius|font|pad[xy]|sticky|background|foreground)\s*='
                    r'|\bstyle\.(?:configure|map)\(')
 GUI = re.compile(r'^[ \t]*(?:import|from)\s+(?:customtkinter|tkinter|PyQt\d|PySide\d|kivy|wx|flet|nicegui|streamlit|dearpygui)\b', re.M)
-MARKUP = re.compile(r'<[A-Za-z][\w.]*[\s/>]')
+MARKUP = re.compile(r'(?<![\w$])<[A-Za-z][\w.]*[\s/>]|<[A-Za-z][\w.]*\s*/>')
 BOOT = ('import os, sys; path, mode = sys.argv[1:]; found = os.path.isfile(path); sys.path.insert(0, os.path.dirname(path)); '
         'found and __import__("rule_hooks").main(mode)')
 INLINE_SCRIPT = re.compile(r'(?ms)^# /// \w+$.*?^# ///$')
@@ -159,7 +170,7 @@ def hide(text):
                 ends.pop(0)
             continue
         kept.append(line)
-        ends = re.findall(r"""(?<!<)<<(-?)[ \t]*['"]?(\w+)""", line) or [('', quote + '@') for quote in re.findall(r"""@(['"])\s*$""", line)]
+        ends = re.findall(r"""(?<!<)<<(-?)[ \t]*['"\\]?(\w+)""", line) or [('', quote + '@') for quote in re.findall(r"""@(['"])\s*$""", line)]
     text = '\n'.join(kept)[:2000]
     for pattern, found in SECRETS:
         text = pattern.sub(found, text)
@@ -200,7 +211,7 @@ def append(path, row):
 
 def logged(agent, event, data, work, version=None):
     begin, clock, session = time.time_ns(), time.perf_counter(), str(data.get('session_id'))
-    CLOCK['end'] = time.monotonic() + 50
+    CLOCK['end'] = time.monotonic() + (50 if event == 'Stop' else 15)
     path = LOG / f'{time.strftime("%Y-%m-%d")}-{agent}-{re.sub("[^a-zA-Z0-9]", "", session)[:8]}.jsonl'
     head = {'id': f'{begin}-{os.getpid()}', 't': begin // 10**6}
 
@@ -285,8 +296,8 @@ def test_result(command, text, ok=True):
 
 def diff_files(command, text):
     command = HEREDOC.sub('', command)
-    cuts = [PIPE.search(re.split(r'[;\n]|&&', command[view.end():])[0]) for view in DIFF_VIEW.finditer(command)]
-    if not cuts or CUT_OUTPUT.search(text) or any(cut and not (cut[1] and text.count('\n') < int(cut[1])) for cut in cuts):
+    views = [re.split(r'[;\n]|&&', command[view.end():])[0] for view in DIFF_VIEW.finditer(command)]
+    if not views or CUT_OUTPUT.search(text) or any(not cut[1] or len(text.splitlines()) >= int(cut[1]) for view in views for cut in PIPE.finditer(view)):
         return []
     return [unquote(name) for name in DIFF_FILE.findall(text)]
 
@@ -362,8 +373,12 @@ def reads(name, given):
     return '\n'.join(hit[1] for hit in READ.finditer(given.get('command', ''))) if name in ('Bash', 'PowerShell') else ''
 
 
+def plain_path(text):
+    return re.sub(r'(?<![\w.:~])/([a-z])/', r'\1:/', text.replace('\\', '/').lower()).replace('/./', '/')
+
+
 def names_file(text, root, file, ending=''):
-    text = re.sub(r'(?<![\w.:~])/([a-z])/', r'\1:/', text.replace('\\', '/').lower()).replace('/./', '/')
+    text = plain_path(text)
     root, file = re.escape(root.lower().rstrip('/')), re.escape(file.lower()) + ending
     return bool(re.search(rf'(?:{root}/{file}|(?<![\w/:~$}}.-])(?:\.{{1,2}}/)*{file})(?![\w.-])', text))
 
@@ -422,16 +437,16 @@ def missing(data, needs):
         return []
     session = data.get('session_id')
     seen = {need: mark(session, f'{agent}|{need}' + (f'|{compaction(session)}' if need in CODE_SKILLS else '')) for need in needs}
-    left = [need for need in needs if not seen[need].exists()]
+    left, compacted = [need for need in needs if not seen[need].exists()], compaction(session)
     for source in dict.fromkeys((log, main)):
-        if not left or not source.is_file():
-            break
         shared = [need for need in left if source == log or need not in CODE_SKILLS and not need.startswith('design')]
+        if not shared or not source.is_file():
+            break
         found = set()
         for name, given, _, _, _, when, _ in finished_calls(source):
             if name == 'compacted':
                 found -= set(CODE_SKILLS)
-            stale = 0 < when < compaction(session)
+            stale = 0 < when < compacted
             found |= {need for need in shared if need not in found and not (stale and need in CODE_SKILLS) and does(name, given, need)}
         for need in found:
             set_mark(seen[need])
@@ -467,9 +482,9 @@ def code_files(root):
                    '-x', '.*', '-x', 'node_modules', '-x', 'venv']
     try:
         if command[1] != 'ls-files' and not empty.exists():
-            subprocess.run(['git', 'init', '-q', '--bare', str(empty)], capture_output=True)
-        listing = subprocess.run(command, cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace')
-    except OSError:
+            subprocess.run(['git', 'init', '-q', '--bare', str(empty)], capture_output=True, timeout=time_left(8))
+        listing = subprocess.run(command, cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=time_left(8))
+    except (OSError, subprocess.TimeoutExpired):
         return None
     if listing.returncode:
         return None
@@ -548,30 +563,63 @@ def expand(text, known):
     return re.sub(r'\$\{?(env:)?(\w+)\}?', lambda match: known.get(match[2].upper() if match[1] else match[2], match[0]), text, flags=re.I)
 
 
-def shell_writes(command, cwd):
+def blank(match):
+    return '\n' + ' ' * (len(match[0]) - 1)
+
+
+def without_text(shell):
+    def quiet(match):
+        if re.match(rf'\|[^|;&\n]*?{RUNNER.pattern}', shell[match.end():], re.I):
+            return match[0]
+        return re.sub(QUOTE, lambda text: text[0] if match[0][:text.start()].rstrip().endswith('>') or text[0][0] == '"' and '$(' in text[0]
+                      else ' ' * len(text[0]), match[0])
+
+    return ONLY_TEXT.sub(quiet, shell)
+
+
+def executed(command):
     shell = HEREDOC.sub(lambda match: match[4], command)
+
+    def body(match):
+        line = command[command.rfind('\n', 0, match.start()) + 1:match.start()] + match[4]
+        if RUNNER.search(line) or any(re.search(rf'{RUNNER.pattern}[^\n;|&]*{re.escape(re.split(r"[\\/]", name)[-1])}', shell, re.I)
+                                      for name in WRITTEN_FILE.findall(line)):
+            return match[0]
+        rest = match.start(4) - match.start(), match.end() - match.end(4)
+        return ' ' * rest[0] + match[4] + '\n' + ' ' * (rest[1] - 1)
+
+    text = without_text(HEREDOC.sub(body, command))
+    return text if RUNNER.search(text) else HERE_STRING.sub(blank, text)
+
+
+def variables(command):
     known = {name: os.environ[name] for name in ('TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE') if name in os.environ}
-    for match in ASSIGN.finditer(shell):
+    for match in ASSIGN.finditer(HEREDOC.sub(lambda match: match[4], command)):
         known[match[1]] = expand(match[2].strip('\'"'), known)
-    shell = expand(shell, known)
-    moves = [(match.start(), match[1]) for match in MOVE.finditer(shell)]
+    return known
 
-    def located(raw, position):
-        folder = cwd
-        for start, target in moves:
-            if start < position:
-                folder = resolve(target, folder)
-        return resolve(raw, folder)
 
-    direct = [located(match[1], match.start(1)) for pattern in SHELL_WRITES for match in pattern.finditer(shell)
+def located(raw, text, position, folder, known):
+    for move in MOVE.finditer(text, 0, position):
+        folder = resolve(expand(move[1], known), folder)
+    return resolve(expand(raw, known), folder)
+
+
+def shell_writes(command, cwd):
+    known = variables(command)
+    shell = expand(without_text(HEREDOC.sub(lambda match: match[4], command)), known)
+    direct = [located(match[1], shell, match.start(1), cwd, known) for pattern in SHELL_WRITES for match in pattern.finditer(shell)
               if '$' not in match[1]]
     for match in PATCH.finditer(shell):
         for word in re.findall(r'[^\s<>\'"]+', match[1]):
-            patch = located(word, match.start())
+            patch = located(word, shell, match.start(), cwd, known)
             if not word.startswith('-') and patch.is_file():
                 found = re.findall(r'(?m)^\+\+\+ (?:b/)?([^\t\n]+)', patch.read_text(encoding='utf-8', errors='replace'))
-                direct += [located(name.strip(), match.start()) for name in found if name != '/dev/null']
-    scripted, named = ([located(raw, len(shell)) for raw in found if not re.search(r'[$*`]|://', raw)] for found in script_targets(command))
+                direct += [located(name.strip(), shell, match.start(), cwd, known) for name in found if name != '/dev/null']
+    text = executed(command)
+    last = max((match.start() for match in SCRIPT_WRITE.finditer(text)), default=0)
+    scripted, named = ([located(raw, text, last, cwd, known) for raw in found if not re.search(r'[$*`]|://', expand(raw, known))]
+                       for found in script_targets(text))
     return direct + scripted, named
 
 
@@ -624,7 +672,7 @@ def is_code(path):
 
 def changed_lines(tool, given):
     if tool != 'Edit':
-        return given.get('content') or given.get('command') or ''
+        return given.get('content') or given.get('command') or given.get('new_source') or ''
     old, new = (Counter(str(given.get(key, '')).splitlines()) for key in ('old_string', 'new_string'))
     return '\n'.join([*(old - new), *(new - old)])
 
@@ -644,7 +692,8 @@ def visual(tool, given, cwd):
     if design:
         return 'other' if design_call(design[1], given) else None
     command = given.get('command', '') if tool in ('Bash', 'PowerShell') else ''
-    if DOC_LIB.search(command) and DOC_STYLE.search(command):
+    ran = executed(command) if DOC_LIB.search(command) else ''
+    if RUNNER.search(ran) and DOC_LIB.search(ran) and DOC_STYLE.search(ran):
         return 'other'
     direct, named = writes(tool, given, cwd)
     for path in direct + [path for path in named if path.is_file()]:
@@ -652,14 +701,13 @@ def visual(tool, given, cwd):
         if path.name.startswith('test_') or ext not in CODE and ext != 'svg' and not THEME.search(path.name):
             continue
         before = path.read_text(encoding='utf-8', errors='replace') if path.is_file() else ''
-        content = given.get('content', '') if tool == 'Write' else ''
         if DOC_LIB.search(f'{before}\n{changed_lines(tool, given)}') and DOC_STYLE.search(changed_lines(tool, given)):
             return 'other'
         if scratch(path):
             continue
         if ext == 'svg':
             return 'other'
-        if ext == 'py' and not GUI.search(before) and not GUI.search(content):
+        if ext == 'py' and not GUI.search(before) and not GUI.search(changed_lines(tool, given)):
             continue
         if ext in ('css', 'scss', 'html', 'json') or STYLE.search(changed_lines(tool, given)):
             return 'ui'
@@ -668,8 +716,12 @@ def visual(tool, given, cwd):
     return None
 
 
+def design_root(path):
+    return project_root(path) or (path if path.is_dir() else path.parent)
+
+
 def design_doc(path):
-    root = project_root(path) or path
+    root = design_root(path)
     found = [root / 'DESIGN.md', *sorted(root.glob('design-system/**/MASTER.md'))]
     return next((file.relative_to(root).as_posix() for file in found if file.is_file()), None)
 
@@ -678,14 +730,16 @@ def design_needs(path, other):
     needs = {'design': f'read {(REPO / CRAFT).as_posix()}' if other else 'load the ui-ux-pro-max skill'}
     doc = design_doc(path)
     if doc:
-        needs[f'design|{(project_root(path) or path).as_posix()}|{doc}'] = f'read {doc}, the design rules of this project, and keep to them'
+        needs[f'design|{design_root(path).as_posix()}|{doc}'] = f'read {doc}, the design rules of this project, and keep to them'
     return needs
 
 
 def unseen_design(data, calls):
     session = data.get('session_id')
-    if not mark(session, 'design edited').exists() or not calls:
+    edited = mark(session, 'design edited')
+    if not edited.exists() or not calls:
         return []
+    edited.unlink(missing_ok=True)
     edits, seen = 0, True
     for name, given, cwd, image, *_ in (call for call in calls if call[-1]):
         if visual(name, given, cwd):
@@ -725,12 +779,12 @@ def unchecked_code(data, calls, root, state):
         if ok:
             viewed.update(dict.fromkeys(diff_files(command, text), when))
             for path, names in saved.items():
-                if path in command or path == given.get('file_path'):
+                if plain_path(path) in plain_path(f'{command} {given.get("file_path", "")}'):
                     viewed.update(dict.fromkeys(names, when))
             if command and (kept := SAVED.search(text[:2000])):
                 saved[kept[1]] = diff_files(command, tail_of(kept[1]))
+    mark(session, 'code edited').unlink(missing_ok=True)
     if state:
-        mark(session, 'code edited').unlink(missing_ok=True)
         needs = [need for need in CODE_SKILLS if installed(need)] + ['research']
         return check_code(session, root, state, tested, lambda name: viewed.get(name, 0), lambda: missing(data, needs), extra)
     told = mark(session, f'unchecked|{extra}')
@@ -852,7 +906,7 @@ def changed_code(root, base, state):
         if not watched(root, name):
             continue
         now, old = stamp(root / name), base['files'].get(name)
-        if old and (old[0] == now or (text := file_text(root / name)) and old[-1] == digest(text)) or now and now[0] < base['time'] and not (new and name in state[1] and not old):
+        if old and (old[0] == now or (text := file_text(root / name)) and old[-1] == digest(text)) or now and now[0] < base['time'] and not (name in state[1] and not old):
             continue
         changed[name] = max(now[0] if now else 0, base['time']), new or not now
     return changed
@@ -989,7 +1043,7 @@ def refusal(data):
         needs[f'spec|{root.as_posix()}|{feature.relative_to(root).as_posix()}'] = spec_note(feature)
     if look:
         folder, other = Path(data.get('cwd') or '.').resolve(), look == 'other'
-        needs |= design_needs(folder if other else (paths + named)[0], other)
+        needs |= design_needs(folder if other else (code or paths + named)[0], other)
     left = missing(data, list(needs))
     if left:
         FACTS.update(rule='steps', missing=left)

@@ -77,6 +77,7 @@ The log stays on this computer for 60 days. It holds no file content, heredoc te
 - `graphify update .` writes a `graphify-out/` folder in the project.
 - Code includes backend config: Dockerfile, Makefile, YAML, TOML, Terraform, Prisma, Protobuf, GraphQL, notebooks. YAML and TOML do not count towards a large project.
 - Shell edits are found by pattern (`>`, `tee`, `sed -i`, `cp`, `mv`, `git apply` with a patch file, `Set-Content`, `New-Item -Value`, `open(..., 'w')`). `TEMP`, `TMP`, `TMPDIR`, `HOME` and `USERPROFILE` are known. An edit by a formatter, a script file or a path in an unknown variable is not refused beforehand; in a Git project the Stop check finds it.
+- Text that is only written does not count: a heredoc into a document, a `-Value`, a commit message. A script written by a heredoc counts when the same command runs it with an interpreter. A `>` inside quotes is ignored for `git`, `gh`, `grep`, `rg`, `findstr`, `Select-String`, `echo`, `printf` and `Write-Host`, unless the output goes to a shell or interpreter. After other commands, such as `awk`, it still counts as a write.
 - The design rule covers any task that needs design; the hook sees only the tools and libraries listed above. Work by mouse in a desktop app (Figma, Word, PowerPoint), Claude Docs and inline widgets are not seen. The rest relies on the rule files.
 - Styling is found by pattern (`className=`, `fg_color=`, `padx=`, `.grid(`, `add_slide(`, `Inches(`). Every `use_figma`, `create-design` and image generation call counts as design, a read-only `use_figma` script too.
 - An image viewed by a subagent does not count for the main session, and design edits by a subagent are not checked at Stop.
@@ -85,7 +86,7 @@ The log stays on this computer for 60 days. It holds no file content, heredoc te
 - The first code check of a session counts the project's files. In this repo that takes about 0.2 seconds. The result is kept for the session; if `git` fails, the count is tried again at the next edit.
 - Comments written by a Python script, `echo` or a PowerShell here-string are not refused, but the Stop check reports them.
 - The snapshot takes about 0.45 seconds in this repo, once per request that may change files. It stores hashes, sizes and times, no source text.
-- The Git and ICM checks at Stop share 50 seconds. A Git check that runs out of time is skipped; the audit shows it as BLIND when Git gave no state.
+- The Git and ICM checks at Stop share 50 seconds; the checks before a call share 15. A Git check that runs out of time is skipped; the audit shows it as BLIND when Git gave no state.
 - A file that Git writes again with the same content, by a branch switch or a pull, is not a change.
 - The Stop check cannot tell who made a change: edits by the user or another session count too. Say so when it asks.
 - New and deleted files need a test run but no diff view. The time of a deletion is unknown, so an earlier test run can count for it. A command that runs tests and then edits code counts as tested.
@@ -93,7 +94,7 @@ The log stays on this computer for 60 days. It holds no file content, heredoc te
 - Test runs are found by command name (`pytest`, `npm test`, `go test`, `python test_x.py`), so a custom wrapper is not seen. A failed run cancels an earlier pass. Output hidden by a pipe or a file counts only when it shows a pass. A background run counts from its start, once it ends with exit code 0.
 - Files in the temp folder are exempt from the skill and comment rules.
 - Token budgets and "fewest skills" cannot be checked by a hook.
-- This installer targets Claude Code. [Codex hooks](codex-hooks.md) use a separate installer and share this script's checks; research is recorded in another way there. Antigravity relies on its rules.
+- This installer targets Claude Code. [Codex hooks](codex-hooks.md) use a separate installer and share this script's checks; research is recorded in another way there. [Antigravity hooks](agy-hooks.md) build on the Codex ones.
 
 ## Check
 

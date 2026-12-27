@@ -20,7 +20,7 @@ Chạy từ thư mục gốc bằng Python 3.12 trở lên trên Windows.
 python -I -B -X utf8 scripts/codex_hooks.py install
 ```
 
-1. Mở Codex CLI, gõ `/hooks`. Kiểm tra đường dẫn tới `mcsock-hooks/<version>/codex_hooks.py` và duyệt cả bốn mục. Duyệt `PostToolUse` trước `PreToolUse` để thao tác đọc được ghi nhận trước khi bật kiểm tra. Kiểm tra riêng các hook plugin nếu Codex báo `modified`.
+1. Mở Codex CLI, gõ `/hooks`. Kiểm tra đường dẫn tới `mcsock-hooks/<version>/codex_hooks.py` và duyệt cả bốn mục. Duyệt `PostToolUse` trước `PreToolUse` để thao tác đọc được ghi nhận trước khi bật kiểm tra. Kiểm tra riêng các hook plugin nếu Codex báo `modified`. Trong app Codex Desktop, duyệt ở `codex://settings` > Hooks > User config.
 2. Mở phiên mới. Nếu liên tục bị từ chối dù đã đọc skill, kiểm tra trust của `PostToolUse` và thử đọc bằng `Get-Content` với đường dẫn đầy đủ. Có thể tắt riêng `PreToolUse` trong `/hooks` khi chẩn đoán.
 3. Chạy lại lệnh cài sau khi đổi mã hook, Python hoặc vị trí repo. Sau đó duyệt lại định nghĩa thay đổi. Agent Doctor không cài hay kiểm tra hook.
 
@@ -82,6 +82,9 @@ Hook Codex ghi chung log với hook Claude. Cách đọc log và chạy `hook_au
 - `read_file`, `view_image` và `Skill` chỉ còn đi qua `PostToolUse`, bớt một lần chạy hook cho mỗi lần đọc.
 - Văn bản nằm sau một dòng thụt đầu trùng tên mốc heredoc không còn bị tính là lệnh đã chạy.
 - `Stop` có 60 giây thay vì 30, các bước Git và ICM bên trong dùng chung 50 giây.
+- Lệnh sửa file hoặc patch chỉ được nhắc tới trong tài liệu, commit message hay chuỗi tìm kiếm không còn bị coi là sửa file thật. Trước đây nó có thể chặn hẳn khi nhắc tới file upstream.
+- `Set-Location sub; Set-Content a.py` tính đúng `sub/a.py`. `Remove-Item -Force a.py` và đường dẫn qua biến đã được nhận ra. `$r = graphify query ...` được tính là đã query.
+- Bản cài `37a5786e661c3255` có các sửa đổi trên và các sửa đổi chung ở [hook Claude](rule-hooks.md). Đã duyệt và chạy đúng trong một phiên `codex exec` thật: hai lệnh từng bị báo nhầm đi qua, lệnh sửa code khi chưa đọc skill bị chặn.
 - Còn hở: diff bị Codex cắt bớt không được tính, hãy xem từng file. Lệnh chạy test rồi mới sửa code vẫn được tính là đã test. Các giới hạn khác của `Stop` giống [hook Claude](rule-hooks.md#limits).
 
 **Đã sửa ngày 26/12/2026**
@@ -104,7 +107,7 @@ Kết quả ngày 27/12/2026 trên Windows, Codex CLI 0.180.0
 
 - Sau khi duyệt lại, một phiên `codex exec` thật trên project Git nhỏ ghi đủ 21 lần hook chạy, khớp với bản ghi của Codex. Lần sửa đầu bị từ chối vì chưa research, qua sau khi dùng web search. Đây là lần đầu thấy bước này trong phiên thật.
 - `Stop` thấy đủ ba file đã đổi, gồm một file do script sửa, và công nhận test cùng diff đã xem.
-- 41 test Codex và 87 test Claude đều qua.
+- 44 test Codex, 103 test Claude và 21 test agy đều qua.
 
 Kết quả ngày 26/12/2026 trên Windows, Codex CLI 0.180.0-alpha.5.1
 

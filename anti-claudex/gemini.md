@@ -43,6 +43,7 @@ Claude Code đọc plugin thẳng từ thư mục này. Di chuyển repo thì ph
 
 - Khi sửa code, Gemini chỉ sửa trong project (và thư mục Temp), chạy lệnh trong sandbox không có mạng. Việc cần cài gói hay tải file thì Claude làm.
 - `agy` dừng cả lượt chạy khi thiếu quyền. Plugin báo lỗi và giữ những gì đã sửa.
+- [Hook của agy](../_shared/agy-hooks.md) cũng chạy trong lượt gọi từ plugin.
 - Google cho phép công cụ khác chạy `agy` nguyên bản, nhưng cấm dùng token của nó trong phần mềm khác hoặc biến nó thành proxy.
 
 ## Check

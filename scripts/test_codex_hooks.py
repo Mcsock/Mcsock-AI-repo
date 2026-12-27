@@ -273,6 +273,31 @@ class CodexTests(unittest.TestCase):
             self.assertIn('research', self.deny(self.edit, **about))
             self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch', **about))
 
+    def changed(self, command, cwd='C:/work/app'):
+        data = {'tool_name': 'Bash', 'cwd': cwd, 'tool_input': {'command': command}, 'session_id': 's1', 'hook_event_name': 'PreToolUse'}
+        return sorted({path.relative_to(Path(cwd)).as_posix() for path in hooks.changes(data)[0] if path.is_relative_to(Path(cwd))})
+
+    def test_text_that_names_a_write_is_not_a_write(self):
+        patch = '*** Begin Patch\n*** Update File: a.py\n@@\n-a\n+b\n*** End Patch'
+        for command in ("cat > notes.md <<'E'\nSet-Content a.py 1\nE", f"cat > notes.md <<'E'\n{patch}\nE", f'git commit -m "x\n{patch}"',
+                        'git commit -m "x\nRemove-Item a.py"', 'rg "x > a.py" docs'):
+            self.assertEqual([], self.changed(command), command)
+        for text in ('Remove-Item a.py', patch):
+            self.assertEqual(['notes.md'], self.changed(f"Set-Content notes.md @'\n{text}\n'@"), text)
+        for command in (f"apply_patch <<'E'\n{patch}\nE", f"@'\n{patch}\n'@ | apply_patch", f"cat <<'E' | apply_patch\n{patch}\nE",
+                        'Remove-Item a.py', 'Remove-Item -Force a.py', 'Remove-Item -Recurse -Force -LiteralPath "a.py"', 'Clear-Content -Path a.py',
+                        "Set-Content -Encoding utf8 -NoNewline a.py 'x'", '$d = "C:/work/app"; Remove-Item "$d/a.py"'):
+            self.assertEqual(['a.py'], self.changed(command), command)
+
+    def test_powershell_paths_follow_the_folder(self):
+        self.assertEqual(['sub/a.py'], self.changed('Set-Location sub; Set-Content a.py 1'))
+        self.assertEqual(['sub/a.md'], self.changed('cd sub; Remove-Item a.md; cd ..'))
+        self.assertEqual([], self.changed('Remove-Item "$env:TEMP/a.py"'))
+
+    def test_graph_query_kept_in_a_variable_counts(self):
+        for command, counts in (('$r = graphify query "a"', True), ('graphify.cmd query a', True), ('echo graphify query a', False)):
+            self.assertEqual(counts, bool(hooks.QUERY.search(command)), command)
+
     def test_unreadable_transcript_refuses_once(self):
         self.skills()
         log = self.transcript()

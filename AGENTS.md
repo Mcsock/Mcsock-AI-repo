@@ -11,7 +11,7 @@
 | Pick tools for a task | [routing-matrix.md](_shared/routing-matrix.md) |
 | Design, UI, motion, media | [design-guide.md](_shared/design-guide.md) |
 | Backend, data, QA, automation, RE | [backend-guide.md](_shared/backend-guide.md) |
-| Rule hooks | [Claude Code](_shared/rule-hooks.md) or [Codex](_shared/codex-hooks.md) |
+| Rule hooks | [Claude Code](_shared/rule-hooks.md), [Codex](_shared/codex-hooks.md) or [Antigravity](_shared/agy-hooks.md) |
 | Review the hook log | [Log and audit](_shared/rule-hooks.md#log-and-audit) |
 | Codex or Gemini from Claude Code | [anti-claudex](anti-claudex/CONTEXT.md) |
 | MCP servers | [mcp-servers](mcp-servers/CONTEXT.md) |

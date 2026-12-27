@@ -22,6 +22,7 @@ description: Global rules, sanitized config templates and sync.
 | [opencli/clis/reddit/search.js](opencli/clis/reddit/search.js) | `~/.opencli/clis/reddit/search.js` |
 | [rule hooks](../_shared/rule-hooks.md) | `~/.claude/settings.json`, only with `rule_hooks.py install` |
 | [Codex hooks](../_shared/codex-hooks.md) | `~/.codex/hooks.json`, only with `codex_hooks.py install` |
+| [Antigravity hooks](../_shared/agy-hooks.md) | `~/.gemini/config/hooks.json`, only with `agy_hooks.py install` |
 | [skills.json](skills.json) | Skill registry: 15 core, 5 packs (Codex `skills-vault/`, Antigravity `plugins/pack-*`) |
 | [tooling-inventory.md](tooling-inventory.md) | Reference only |
 

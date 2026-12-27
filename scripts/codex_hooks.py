@@ -40,10 +40,10 @@ SEARCH_FAILED = re.compile(r"(?im)^curl: \(\d+\)|^error connecting to|^gh: |^HTT
 WEB_RECORD = re.compile(r'(?i)web.?search')
 HEADER = re.compile(r'^\*\*\* (Add|Update|Delete) File: (.+)$', re.M)
 RG_VALUE = re.compile(r'''(?<!\S)(?:-[gtTABCm]|--(?:i?glob|type|type-not|max-count|context))\s+(?:"[^"]*"|'[^']*'|\S+)''')
-QUERY = re.compile(r'(?i)(?:^|[;&|(\n])[ \t]*(?=\S)(?:&\s+)?(?:["\x27]?[^\n;|]*[\\/])?graphify(?:\.cmd|\.exe)?["\x27]?\s+query\s+\S')
+QUERY = re.compile(r'(?i)(?:^|[;&|(\n])[ \t]*(?=\S)(?:\$\w+\s*=\s*)?(?:&\s+)?(?:["\x27]?[^\n;|]*[\\/])?graphify(?:\.cmd|\.exe)?["\x27]?\s+query\s+\S')
 STATUS = re.compile(r'(?im)^(?:Process exited with code |Exit code:\s*)(-?\d+)\b')
 NOT_READ = re.compile(r'(?ims)cannot find path .{1,400}?because it does not exist|^[^\n]*?no such file or directory')
-PS_PATH = re.compile(r'''(?i)(?:^|[;|\n])[ \t]*(?:Set-Content|Add-Content|Out-File|Remove-Item|Clear-Content)\s+(?:-(?:LiteralPath|Path|FilePath)\s+)?("[^"\n]+"|'[^'\n]+'|[^\s;|]+)''')
+PS_PATH = re.compile(r'''(?i)(?:^|[;|\n])[ \t]*(?:Set-Content|Add-Content|Out-File|Remove-Item|Clear-Content)\s+(?:-(?:Force|Recurse|NoNewline|Append|Verbose|Confirm:\S+|(?:Encoding|ErrorAction)\s+\w+)\s+)*(?:-(?:LiteralPath|Path|FilePath)\s+)?("[^"\n]+"|'[^'\n]+'|[^\s;|]+)''')
 
 
 RESEARCH = ('research a reference first (built-in web search, Context7, gh search, official docs, or for an offline task the '
@@ -124,14 +124,24 @@ def changes(data):
     elif tool == 'Bash':
         direct, indirect = rules.writes(tool, given, cwd)
         paths = direct + indirect
-        for match in PS_PATH.finditer(command):
-            if not match[1].startswith('-') and '$' not in match[1]:
-                paths.append(rules.resolve(match[1], cwd))
-        for hit in re.finditer(r'(?im)^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$', command):
-            paths.append(rules.resolve(hit[1].strip(), cwd))
+        ran, known = rules.executed(command), rules.variables(command)
+        for match in PS_PATH.finditer(ran):
+            if not re.search(r'^[-(]|\$', rules.expand(match[1], known)):
+                paths.append(rules.located(match[1], ran, match.start(), cwd, known))
+        if re.search(r'\bapply_?patch\b', ran):
+            for hit in re.finditer(r'(?im)^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$', command):
+                paths.append(rules.resolve(hit[1].strip(), cwd))
         if paths or rules.DOC_LIB.search(command):
             looks.add(rules.visual(tool, given, cwd))
             comments.extend(rules.heredoc_comments(command))
+    elif tool in ('Write', 'Edit'):
+        paths = rules.writes(tool, given, cwd)[0]
+        looks.add(rules.visual(tool, given, cwd))
+        if data['hook_event_name'] == 'PreToolUse' and rules.is_code(paths[0]):
+            if given.get('append'):
+                before = paths[0].read_text(encoding='utf-8', errors='replace') if paths[0].is_file() else ''
+                tool, given = 'Write', {'content': before + given['new_string']}
+            comments.extend(rules.new_comments(tool, given, paths[0]))
     else:
         looks.add(look(tool, given, cwd, data['session_id']))
     return paths, looks - {None}, comments
@@ -207,6 +217,11 @@ def output_text(response):
 
 
 class Session:
+    READ_FIRST = 'Before retrying, use Get-Content or cat for file reads. '
+    READ_LAST = ' Check that PostToolUse is trusted in /hooks if reads are not recorded.'
+    VIEWERS = 'view_image or a screenshot'
+    skips = frozenset()
+
     def __init__(self, data):
         self.data = data
         self.sid = data['session_id']
@@ -250,13 +265,16 @@ class Session:
         self.save('research')
         self.save(f'research:{self.turn}')
 
+    def hosted(self):
+        return hosted_search(self.data.get('transcript_path'), self.turn)
+
     def research_gap(self):
         if self.seen(f'research:{self.turn}'):
             return None
         asked = self.seen(f'asked:{self.turn}')
         if (self.seen('research') or self.seen('coded')) and (asked or self.data.get('agent_id')):
             return None
-        found = hosted_search(self.data.get('transcript_path'), self.turn)
+        found = self.hosted()
         if found == 'turn':
             return self.researched()
         if found == 'session':
@@ -283,7 +301,7 @@ class Session:
             if path.name == 'CONTEXT.md' and not path.exists() and not self.seen('icm-architect'):
                 missing.append('read icm-architect/SKILL.md')
         code = next((path for path in paths if rules.is_code(path)), None)
-        gap = self.research_gap() if code else None
+        gap = self.research_gap() if code and 'research' not in self.skips else None
         if code or looks:
             rules.FACTS.update(code=[path for path in paths if rules.is_code(path) and path not in named],
                                guess=[path for path in paths if rules.is_code(path) and path in named], look=sorted(looks),
@@ -295,22 +313,23 @@ class Session:
             if feature := rules.spec(code):
                 if (feature / 'spec.md').is_file() and not self.seen(f'spec:{feature}'):
                     missing.append(f'read {(feature / "spec.md").as_posix()}')
-            if not self.seen(f'graph:{self.root}'):
+            if 'graphify' not in self.skips and not self.seen(f'graph:{self.root}'):
                 if (graph := rules.large(code, self.sid)) and rules.graphify_cli():
                     missing.append(graph)
         if gap == 'none':
             missing.append(RESEARCH)
         if looks:
-            if 'ui' in looks and not self.seen('ui-ux-pro-max'):
+            guide = 'design' not in self.skips
+            if guide and 'ui' in looks and not self.seen('ui-ux-pro-max'):
                 missing.append(f'read {(REPO / UI_SKILL).as_posix()}')
-            elif not self.seen('design'):
+            elif guide and not self.seen('design'):
                 missing.append(f'read {(REPO / rules.CRAFT).as_posix()} or a design SKILL.md')
             doc = rules.design_doc(self.cwd)
             if doc and not self.seen(f'doc:{self.root / doc}'):
                 missing.append(f'read {doc}')
         if missing:
             rules.FACTS.update(rule='steps', missing=[text[:120] for text in missing])
-            return 'Before retrying, use Get-Content or cat for file reads. ' + '. '.join(dict.fromkeys(missing)) + '. Check that PostToolUse is trusted in /hooks if reads are not recorded.'
+            return self.READ_FIRST + '. '.join(dict.fromkeys(missing)) + '.' + self.READ_LAST
         if gap:
             rules.FACTS['rule'] = 'request'
             self.save(f'asked:{self.turn}')
@@ -318,7 +337,7 @@ class Session:
                 return f'This is a new request and nothing was researched for it yet. If it is a new task, {RESEARCH}. If it continues the same task, retry unchanged.'
             return f'No research was seen for this task. If there was none, {RESEARCH}. If you already searched, retry unchanged.'
         if code and comments:
-            key = 'comment:' + self.data['tool_input']['command']
+            key = 'comment:' + json.dumps(self.data['tool_input'], sort_keys=True)
             if self.seen(key):
                 for line in comments:
                     self.save(f'comment ok|{line}')
@@ -418,9 +437,11 @@ class Session:
                 problems.append('Run targeted tests and show that they pass.')
             self.clear('edited')
         if self.seen('visual'):
-            problems.append('View an image of the rendered design (view_image or a screenshot).')
+            if 'design' not in self.skips:
+                problems.append(f'View an image of the rendered design ({self.VIEWERS}).')
             self.clear('visual')
-        problems.extend(rules.repo_problems(self.data, state if root == rules.REPO else None))
+        if 'repo' not in self.skips:
+            problems.extend(rules.repo_problems(self.data, state if root == rules.REPO else None))
         return self.block(problems)
 
     def when(self, name):
@@ -429,7 +450,7 @@ class Session:
 
     def skipped(self):
         left = [f'read {skill}/SKILL.md' for skill in rules.CODE_SKILLS if not self.seen(skill) and installed_skill(skill)]
-        return left + ([] if self.seen('research') or self.research_gap() != 'none' else ['research a reference'])
+        return left + ([] if 'research' in self.skips or self.seen('research') or self.research_gap() != 'none' else ['research a reference'])
 
     def block(self, problems):
         if problems:
@@ -442,7 +463,7 @@ class Session:
             if reason:
                 return {'hookSpecificOutput': {'hookEventName': event, 'permissionDecision': 'deny', 'permissionDecisionReason': reason}}
             tool, command = self.data['tool_name'], (self.data.get('tool_input') or {}).get('command', '')
-            if tool == 'apply_patch' or tool == 'Bash' and not rules.harmless(command):
+            if tool in ('apply_patch', 'Write', 'Edit') or tool == 'Bash' and not rules.harmless(command):
                 rules.FACTS['may_change'] = True
                 rules.keep_base(self.sid, self.cwd)
         elif event == 'PostToolUse':
