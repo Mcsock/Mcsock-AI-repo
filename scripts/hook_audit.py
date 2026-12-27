@@ -23,9 +23,9 @@ def usable(row):
             and all(isinstance(row.get(name, []), list) and all(isinstance(item, str) for item in row.get(name, [])) for name in lists))
 
 
-def load():
+def load(folder=None):
     events, broken = {}, 0
-    for file in rules.LOG.glob('*.jsonl'):
+    for file in (folder or rules.LOG).glob('*.jsonl'):
         for line in file.read_text(encoding='utf-8', errors='replace').split('\n'):
             if not line:
                 continue

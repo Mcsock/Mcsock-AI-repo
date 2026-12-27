@@ -1,4 +1,5 @@
 from collections import Counter
+from functools import cache
 import hashlib
 import json
 import os
@@ -419,16 +420,38 @@ def design_doc(path):
     return next((file.relative_to(root).as_posix() for file in found if file.is_file()), None)
 
 
+@cache
+def shared_git(root):
+    try:
+        folder = root / '.git'
+        if folder.is_file():
+            folder = root / folder.read_text(encoding='utf-8').removeprefix('gitdir:').strip()
+            folder /= (folder / 'commondir').read_text(encoding='utf-8').strip()
+        return folder.resolve()
+    except (OSError, ValueError):
+        return None
+
+
+@cache
+def checkout(folder, repo):
+    if folder == repo or (found := shared_git(folder)) and found == shared_git(repo):
+        return folder
+    return None if folder == folder.parent else checkout(folder.parent, repo)
+
+
+def in_repo(path):
+    root = checkout(path.parent, REPO)
+    return path.relative_to(root) if root else None
+
+
 def upstream(path):
-    if not path.is_relative_to(REPO):
-        return False
-    parts = path.relative_to(REPO).parts
-    return len(parts) > 2 and parts[0] in SHELVES
+    name = in_repo(path)
+    return bool(name) and len(name.parts) > 2 and name.parts[0] in SHELVES
 
 
 def is_document(path):
     return (path.suffix.lower() == '.md' and not upstream(path)
-            and not (path.is_relative_to(REPO) and UNCHECKED.match(path.relative_to(REPO).as_posix())))
+            and not ((name := in_repo(path)) and UNCHECKED.match(name.as_posix()) and checkout(path.parent, REPO) == above(path, '.git')))
 
 
 def own_document(root, name):
@@ -462,7 +485,7 @@ def structure_files(root, head, names):
         return []
     known = {path for path, line in zip(asked, shown.split(b'\n')) if not line.endswith(b' missing')}
     return [name for name in names if name not in known
-            and (root == REPO or name.rpartition('/')[2] in ROUTING or '/' in name and f'{name.rpartition("/")[0]}/' not in known)]
+            and (checkout(root, REPO) == root or name.rpartition('/')[2] in ROUTING or '/' in name and f'{name.rpartition("/")[0]}/' not in known)]
 
 
 def work_state(root):

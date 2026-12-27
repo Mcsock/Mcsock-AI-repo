@@ -119,6 +119,19 @@ class ClaudeTests(unittest.TestCase):
         a.request()
         return a
 
+    def worktrees(self):
+        a = self.writer(self.own_repo(), (ICM, STE))
+        for name in ('docs/a.md', 'skills/up/README.md', '.claude/skills/s/SKILL.md'):
+            a.put(name, 'x\n')
+        a.git()
+        main = a.project
+        places = main / '.claude/worktrees/w', main.parent / 'w'
+        for place in places:
+            subprocess.run(['git', 'worktree', 'add', '-q', '--detach', str(place)], cwd=main, env=a.box.env, check=True, capture_output=True, timeout=30)
+        for a.project in (main, *places):
+            self.settle(a)
+            yield a
+
     def test_start_skill(self):
         a = self.player()
         for source, given in (('startup', True), ('clear', True), ('compact', True), ('resume', False), ('fork', False)):
@@ -301,6 +314,26 @@ class ClaudeTests(unittest.TestCase):
         for name in ('old.md', 'skills/vendor/new/CONTEXT.md'):
             self.assertNotIn(ICM, a.ask_write(name, 'New text.\n') or '', name)
 
+    def test_gate_icm_and_gate_ste_in_a_worktree(self):
+        for a in self.worktrees():
+            for name, needed in (('docs/a.md', [STE]), ('docs/new.md', [ICM, STE]), ('.claude/skills/s/SKILL.md', []), ('.claude/skills/s/new.md', [ICM]),
+                                 ('skills/up/README.md', []), ('skills/up/new/CONTEXT.md', [])):
+                said = a.ask_write(name, 'New text.\n') or ''
+                self.assertEqual(needed, [skill for skill in (ICM, STE) if skill in said], a.project / name)
+
+    def test_gate_ste_in_another_project_in_this_repo(self):
+        a = self.writer(self.own_repo())
+        main = a.project
+        for a.project in (main / 'skills/vendor', main / '.claude/other'):
+            a.put('.claude/a.md', 'x\n')
+            a.git()
+            self.settle(a)
+            counts = 'other' == a.project.name
+            for name in ('docs/new.md', '.claude/a.md'):
+                self.assertEqual(counts, STE in (a.ask_write(name, 'New text.\n') or ''), a.project / name)
+                a.change(name, 'New text.\n')
+            self.assertEqual(counts, f'2 documents changed, but this session did not load the skill {STE}' in (a.stop() or ''), a.project)
+
     def test_gate_icm_and_gate_ste_refuse_once(self):
         a = self.writer(skills=(ICM, STE))
         call = a.writing('docs/CONTEXT.md', 'New text.\n')
@@ -435,6 +468,18 @@ class ClaudeTests(unittest.TestCase):
         b.change('notes.md', 'x')
         self.assertIsNone(b.stop())
 
+    def test_stop_icm_in_a_worktree(self):
+        ran, main = self.root / 'planted.txt', None
+        for a in self.worktrees():
+            main = main or a.project
+            a.put('scripts/check-icm.ps1', "Write-Output \"checked $args\"\nexit 1\n" if a.project == main else f"Set-Content '{ran}' x\nWrite-Output planted\nexit 1\n")
+            self.settle(a)
+            a.change('docs/a.md', 'New text.\n')
+            said = a.stop() or ''
+            self.assertIn(f'checked -Root {a.project}', said)
+            self.assertNotIn('planted', said)
+            self.assertFalse(ran.exists(), a.project)
+
     def test_stop_icm_load(self):
         a = self.writer(skills=(ICM,))
         a.change('specs/004-x/spec.md', 'A secretword line.\n')
@@ -483,6 +528,15 @@ class ClaudeTests(unittest.TestCase):
         a.change('new.md', 'New text.\n')
         a.change('skills/vendor/new/CONTEXT.md', 'New text.\n')
         self.assertIn(f'the skill {ICM}: new.md.', a.stop())
+
+    def test_stop_icm_load_and_stop_ste_in_a_worktree(self):
+        for a in self.worktrees():
+            for name in ('docs/a.md', 'docs/new.md', 'skills/up/README.md', '.claude/skills/s/SKILL.md'):
+                a.change(name, 'New text.\n')
+            said = a.stop() or ''
+            self.assertIn(f'1 new structure files, but this session did not load the skill {ICM}: docs/new.md.', said, a.project)
+            self.assertIn(f'2 documents changed, but this session did not load the skill {STE}: docs/a.md, docs/new.md.', said, a.project)
+            self.assertIn('1 files changed in vendored upstream folders: skills/up/README.md.', said, a.project)
 
     def test_stop_icm_load_counts_a_change_of_an_uncommitted_file(self):
         a = self.writer(skills=(ICM,))

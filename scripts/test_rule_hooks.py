@@ -211,6 +211,46 @@ class RuleTests(unittest.TestCase):
             self.git('commit', '-qm', 'x')
             self.assertEqual(['new.md', '.claude/new.md', 'skills/new.md'], self.structure('old.md', 'new.md', '.claude/new.md', 'skills/new.md', 'skills/vendor/new.md'))
 
+    def test_worktrees_of_this_repo(self):
+        self.put('old.md', 'x\n')
+        self.repo()
+        self.git('commit', '-qm', 'x')
+        inside, outside, relative = self.project / '.claude/worktrees/w', self.home / 'w', self.home / 'r'
+        for place in (inside, outside, relative):
+            self.git('worktree', 'add', '-q', '--detach', str(place))
+        (relative / '.git').unlink()
+        (relative / '.git').write_text('gitdir: ../my project/.git/worktrees/r\n', encoding='utf-8')
+        clone, nested, stale = self.home / 'clone', self.project / 'skills/nested', self.home / 'stale'
+        for place in (clone, nested, inside / 'skills/nested', self.project / '.claude/other', inside / '.claude/other'):
+            self.git('clone', '-q', str(self.project), str(place))
+        stale.mkdir()
+        (stale / '.git').write_text('gitdir: C:/gone/.git/worktrees/x\n', encoding='utf-8')
+        for repo in (self.project, outside):
+            with patch.object(rules, 'REPO', repo):
+                for root in (self.project, inside, outside, relative):
+                    self.assertEqual(['new.md', 'docs/new.md'], self.structure('old.md', 'new.md', 'docs/new.md', 'skills/a/new.md', root=root), root)
+                    for name, document, vendored in (('docs/a.md', True, False), ('skills/a/b.md', False, True), ('skills/nested/b.md', False, True), ('skills/CONTEXT.md', True, False),
+                                                     ('.claude/skills/s/SKILL.md', False, False), ('CLAUDE.md', True, False)):
+                        self.assertEqual((document, vendored), (rules.is_document(root / name), rules.upstream(root / name)), root / name)
+                for root in (clone, stale, self.project / '.claude/other', inside / '.claude/other'):
+                    self.assertTrue(rules.is_document(root / '.claude/a.md'))
+                    self.assertFalse(rules.upstream(root / 'skills/a/b.md'))
+                self.assertEqual(['CONTEXT.md'], self.structure('new.md', 'CONTEXT.md', root=clone))
+
+    def test_check_of_another_folder_runs_no_script_of_that_folder(self):
+        self.repo()
+        for name in ('scripts/check-icm.ps1', '_tools/links.py', 'skills/asd-ste100/scripts/ste-lint.py'):
+            (self.project / name).parent.mkdir(parents=True)
+            self.put(name, f"Set-Content '{self.home / 'ran'}' x" if name.endswith('ps1') else f"open(r'{self.home / 'ran'}', 'w')")
+        for text, found in (('Go to [it](missing.md).\n', 'missing.md'), ('Stop; then go.\n', f'{self.project / "a.md"}:1:'), ('Stop.\n', str(self.project / 'AGENTS.md'))):
+            self.put('a.md', text)
+            done = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(HERE / 'check-icm.ps1'), '-Root', str(self.project)],
+                                  capture_output=True, text=True, errors='replace')
+            said = ''.join((done.stdout + done.stderr).split())
+            self.assertIn(''.join(found.split()), said)
+            self.assertNotEqual(0, done.returncode)
+        self.assertFalse((self.home / 'ran').exists())
+
     def test_structure_files_without_git(self):
         rules.FACTS.clear()
         self.assertEqual([], self.structure('docs/CONTEXT.md'))

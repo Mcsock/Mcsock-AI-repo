@@ -61,6 +61,15 @@ class CodexTests(base.ClaudeTests):
                 self.assertIn('upstream', a.ask_write(folder / name, 'x\n') or '', folder)
         self.assertIsNone(a.ask_write(doctor.REPO / 'tools/CONTEXT.md', 'x\n'))
 
+    def test_guard_upstream_with_its_own_git_folder(self):
+        a = self.own_repo()
+        main = a.project
+        a.project = main / 'skills/vendor'
+        a.git()
+        for a.project in (main, main / 'skills/vendor'):
+            for name in ('tool.py', 'docs/new.md'):
+                self.assertIn('upstream', a.ask_write(main / 'skills/vendor' / name, 'x\n') or '', name)
+
     def test_gate_research_by_a_subagent(self):
         a = self.player()
         plain = a.data

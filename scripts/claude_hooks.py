@@ -280,7 +280,7 @@ def test_time(data, since):
 def check_links(root, seen):
     script = rules.REPO / 'scripts/check-icm.ps1'
     try:
-        done = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script)],
+        done = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-Root', str(root)],
                               capture_output=True, text=True, errors='replace', timeout=rules.time_left(20))
     except (OSError, subprocess.TimeoutExpired) as error:
         return f'scripts/check-icm.ps1 could not run: {error}'
@@ -342,7 +342,7 @@ def open_problems(data, root, turn, state):
     left.update(not_loaded(data, rules.ICM, 'icm-load', 'new structure files', made))
     documents, seen = document_problems(data, root, turn, state)
     left.update(documents)
-    if root == rules.REPO and any(Path(name).suffix in ('.md', '.json') and name not in foreign for name in others) and (failed := check_links(root, seen)):
+    if rules.checkout(root, rules.REPO) == root and any(Path(name).suffix in ('.md', '.json') and name not in foreign for name in others) and (failed := check_links(root, seen)):
         left['links'] = failed
     return left, [*code][:6]
 

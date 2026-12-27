@@ -59,7 +59,7 @@ Items that Stop reminds about:
 - A document has new text, but the session did not load `asd-ste100`.
 - The linter of `asd-ste100` finds a hard violation in a changed line of a document.
 - A changed line of a document has Vietnamese text.
-- In this repo: `check-icm.ps1` fails after a change to an `.md` or `.json` file.
+- In this repo: `check-icm.ps1` fails after a change to an `.md` or `.json` file. In a worktree, the hook runs the script of the main folder with `-Root <worktree>`. It does not run a script of the worktree, because the owner possibly did not examine that branch.
 
 ## Use
 
@@ -85,16 +85,25 @@ python -X utf8 scripts/hook_doctor.py
 ```
 
 - For each agent, it installs the current source in a temporary home folder. Then it checks install, uninstall, incorrect input and speed. It also checks the live installation. It does not write to the real settings, state or log.
+- It plays its own cases. Each case quotes the constitution and compares the answer of the hook with that rule. The cases do not use the hook test suites. Thus they also find an error that a hook and its suite have in common.
+- A failure shows the expected result, the actual result, the rule and a command that repeats it.
 - It runs all hook test suites in parallel. [test_claude_hooks.py](../scripts/test_claude_hooks.py) has one or more tests for each code. The Codex and Antigravity suites run the same tests with their own events, commands and tool filters.
 - `LIVE-MATCH` compares the hooks on this computer with the source. `LIVE-TRUST` asks Codex (`codex app-server`) if the six hooks are trusted and on.
 - `SKIP` means that the agent is not on this computer.
-- `WAIT` is only for Codex. It means that the installation is old or that the owner did not approve a hook. Only the owner can correct this. The doctor shows the necessary action and exits with 0.
-- The full run takes one to two minutes. It takes more time on battery power.
+- `GAP` means that the constitution has the code, but no hook does it. It is not a pass. The list is `NO_HOOK` in the doctor. When a hook does the code, the doctor reports the old list as a failure.
+- `WAIT` is only for Codex. It means that the installation is old or that the owner did not approve a hook. Only the owner can correct this. The doctor shows the necessary action. `WAIT` does not change the exit code.
+- The exit code is 0 with no `FAIL` and no `GAP`. It is 1 with a `FAIL`. It is 2 with a `GAP` and no `FAIL`.
+- `No case for` names a rule of the constitution that no case checks.
+- The full run takes approximately two minutes. It takes more time on battery power.
 - `--quick` does not run the suites. It is not a test run.
-- Each code in the constitution must have a test, and each tested code must be in the constitution. If not, the doctor fails.
+- `--case <name> <agent>` plays one case and shows each event and answer. A name that is not correct shows the list of names.
+- `--prove` takes approximately one minute. It breaks a copy of the hook code, one behavior at a time. Each case that `BREAKS` names must find that break. Run it after you change a case or hook code. If a break does not fit the new code, correct `BREAKS`.
+- Each code in the constitution must have a test, and each tested code must be in the constitution. If not, the doctor fails. The codes in `NO_HOOK` give `GAP`.
+- To add a case, first read the rule in the constitution. Do not get the expected result from the hook code. Then add a break to `BREAKS`.
 - It needs Git, Python 3.12 or later and a temporary folder outside this repo. Do not use `-O`.
 - `LIVE-TRUST` starts the `app-server` of Codex. That program can write its usual log and state.
-- The events are simulated. If an agent sends different events, the doctor does not see it. Look in the log.
+- The events are simulated. `REAL-EVENTS` compares their field names with the session files of the last 14 days and with the hook log. A simulated field that no real event has is a failure. The report shows only names of fields, tools and codes.
+- `Not confirmed by a real session` names the types of events that no session on this computer has. The doctor does not find a new field in a real event.
 
 ## Log and audit
 
@@ -108,7 +117,7 @@ Do this review after you work in other projects:
 
 1. Run [hook_audit.py](../scripts/hook_audit.py) with the number of days. You can add a part of a project path.
 2. Make sure that the data is complete. Read the lines below "Edits in the session records". They compare the edits in the session files with the log. The correct result is `0 without a hook record`. Find the reason for each NOHOOK, EARLY, UNREAD and NOSTOP. The audit does not include edits from the last minute.
-3. Read the result of each rule: reminded, open, settled, or not checked again because the turn was interrupted. These numbers do not show if a reminder was correct.
+3. Read the result of each rule: reminded, open, settled, or not checked again because the turn was interrupted. These numbers do not show if a reminder was correct. The hook doctor names the codes that never refused or reminded in a real session.
 4. Before you remove a rule, read its reminders (`reason` in the log) with the transcript. Count the incorrect reminders.
 5. For each suspect, open the transcript that its log line names. Then select one result: real error, false reminder or justified.
 6. For a real error or a hook defect, write a test that fails. Then correct the hook.
@@ -147,11 +156,11 @@ Structure files:
 - A file that is on the disk but not in the commit stays a structure file. Thus an edit of it also needs the skill, also if the edit only changes a checkbox.
 - `PROGRESS.md` has no exemption. A new `PROGRESS.md` in this repo needs the skill.
 - The hook compares names in the form that Git uses. `context.md` is not `CONTEXT.md`.
-- A copy of this repo in another folder, for example a worktree, is a different project for the third condition.
+- A Git worktree of this repo is this repo, in any folder on the disk. The hook counts its paths from the folder of the worktree. A clone is a different project.
 - If Git cannot read the commit, the rule does not apply. The log shows `git: failed`.
 
 Documents:
-- A document is an `.md` file. In this repo, the hook ignores `.claude/`, `.specify/templates/` and `anti-claudex/gemini-plugin-cc/`.
+- A document is an `.md` file. In this repo, the hook ignores `.claude/`, `.specify/templates/` and `anti-claudex/gemini-plugin-cc/`. A different Git project in one of these folders is not this repo, thus its documents count. An upstream folder stays upstream, also if it has its own `.git`.
 - A hook shows that the agent loaded the skill. It does not show that the text is correct in all details.
 - The Vietnamese check looks for words with letters that are special to Vietnamese. It ignores code, quotes, link targets, words that start with a capital letter and the fixed labels, for example `Nguồn:`. It does not find other languages or Vietnamese without marks.
 - If the user asks for a document in another language, the hook still reminds one time. Then tell the user this in the reply.

@@ -1,4 +1,6 @@
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+import copy
 from datetime import datetime, timezone
 import inspect
 import json
@@ -16,6 +18,8 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import hook_audit
+
 REPO = HERE.parent
 CONSTITUTION = REPO / '.specify/memory/constitution.md'
 OURS = {'claude': '__import__("claude_hooks")', 'codex': '/codex_hooks.py" run', 'agy': '/agy_hooks.py'}
@@ -24,8 +28,32 @@ SKILLS = ('karpathy-guidelines', 'ponytail')
 PASSED, FAILED = 'Ran 3 tests in 0.1s\n\nOK', 'Ran 3 tests in 0.1s\n\nFAILED (failures=1)'
 TEST = 'python -m pytest -q'
 SLOW = 3000
-WORKERS = 6
-PLAYERS = 10
+WORKERS = 14
+ICM, STE = 'icm-architect', 'asd-ste100'
+ALL = ('claude', 'codex', 'agy')
+HOOKS = ('rule_hooks.py', 'claude_hooks.py', 'codex_hooks.py', 'agy_hooks.py')
+NO_HOOK = ('START-NAMED', 'GATE-SKILL', 'GATE-NAMED', 'STOP-NAMED')
+COVERAGE = 'test_every_code_has_a_test'
+LINK = 'https://example.com/docs/cart'
+CLOSING = f'Xong.\n\n**Nguồn:** {LINK}\n**Edge case:** giỏ rỗng, có test.'
+ENTRY = '# Guides\n\nThis folder has the guides.\n'
+EDITS_FROM_CLAUDE = '<run_permissions>\nYou can edit files in the workspace and run shell commands inside the sandbox.\n</run_permissions>\n\ndo the task'
+READ_ONLY_FROM_CLAUDE = '<run_permissions>\nThis run is read-only. You can read files in the workspace.\n</run_permissions>\n\nlook at the code'
+FILES = {
+    '.gitignore': 'ignored/\n',
+    'README.md': '# Sample\n\nThis page tells how the sample works.\n',
+    'docs/guide.md': '# Guide\n\nOpen the file.\n\nOld text; it has a semicolon.\n\nRemove this line.\n\n- [ ] T001 Write the guide\n- [x] T002 Read the guide\n',
+    'docs/CONTEXT.md': ENTRY,
+    'tài liệu/old.md': ENTRY,
+    'specs/001-demo/spec.md': '# Demo\n\nThe page shows a list.\n',
+    'a.py': 'x = 1\n',
+}
+REPO_FILES = {
+    'skills/vendor/README.md': ENTRY, 'skills/vendor/tool.py': 'x = 1\n', '.claude/notes.md': ENTRY,
+    '.specify/templates/page.md': ENTRY, 'anti-claudex/gemini-plugin-cc/page.md': ENTRY,
+    'scripts/check-icm.ps1': "Write-Output 'pass'\nexit 0\n",
+}
+SENT = {agent: defaultdict(set) for agent in ALL}
 
 
 def shapes(event, text):
@@ -94,14 +122,22 @@ class Agent:
     shape = staticmethod(shapes)
     notice = staticmethod(lambda text: {'systemMessage': text})
 
-    def __init__(self, box, case):
-        self.box, self.sid, self.turn, self.fired, self.notices = box, uuid.uuid4().hex, 0, 0, []
+    folder = ''
+    where = property(lambda self: self.project / self.folder)
+
+    def __init__(self, box, case, files=None, project=None):
+        self.box, self.sid, self.turn, self.fired, self.notices, self.trace = box, uuid.uuid4().hex, 0, 0, [], []
         self.new_call()
-        self.project = box.home / 'work' / case
-        self.project.mkdir(parents=True)
-        self.log = self.project.with_suffix('.jsonl')
+        self.project = project or box.home / 'work' / case
+        self.project.mkdir(parents=True, exist_ok=bool(project))
+        self.log = box.home / 'work' / f'{case}.jsonl'
+        self.log.parent.mkdir(parents=True, exist_ok=True)
         self.log.touch()
         self.put('README.md', 'x\n')
+        for name, text in (files or {}).items():
+            self.put(name, text)
+        if files:
+            self.git()
         self.begin()
         self.request()
 
@@ -115,7 +151,7 @@ class Agent:
         return []
 
     def request(self, text='do the task'):
-        self.turn, self.text = self.turn + 1, text
+        self.turn, self.text, self.over = self.turn + 1, text, False
 
     def put(self, name, text):
         path = self.project / name
@@ -133,7 +169,8 @@ class Agent:
             if name != event or matcher and key is not None and not re.search(matcher, key):
                 continue
             self.fired += 1
-            done = execute(item, json.dumps(data).encode(), self.box.env, self.project)
+            done = execute(item, json.dumps(data).encode(), self.box.env, self.where)
+            self.trace.append(f'{event} {key or ""} {json.dumps(data, ensure_ascii=False)}\n  -> {done.stdout.decode(errors="replace").strip() or "nothing"}')
             if done.returncode or done.stderr.strip():
                 self.box.problems.append(f'{event} {key}: exit {done.returncode}: {done.stderr.decode(errors="replace")[-300:]}')
                 continue
@@ -165,6 +202,67 @@ class Agent:
     def skill(self, name):
         return self.box.config.parent / 'skills' / name / 'SKILL.md'
 
+    def send(self, call):
+        SENT[self.box.agent]['tool', call[0]].update(call[1])
+        return self.ask(*call)
+
+    def adds(self, name, text=ENTRY):
+        return self.applies(self.writing(name, text), name, text)
+
+    def edits(self, name, old, new):
+        text = (self.project / name).read_text(encoding='utf-8')
+        assert text.count(old) == 1, f'the case is wrong: {name} does not have {old!r} one time'
+        return self.applies(self.changing(name, old, new), name, text.replace(old, new))
+
+    def applies(self, call, name, text):
+        reason = self.send(call)
+        if not reason:
+            self.put(name, text)
+            self.finish(*call, 'ok', True)
+        return reason
+
+    def shell(self, name, text, commit=False):
+        call = self.shelling(f'python make.py "{name}"' + (' && git commit -am x' if commit else ''))
+        passes(self.send(call))
+        time.sleep(0.03)
+        self.put(name, text)
+        if commit:
+            self.git()
+        self.finish(*call, 'ok', True)
+        time.sleep(0.03)
+
+    def append(self, name, line, **more):
+        self.shell(name, (self.project / name).read_text(encoding='utf-8') + f'\n{line}\n', **more)
+
+    def tested(self, output=PASSED, ok=True):
+        time.sleep(0.03)
+        self.finish(*self.shelling(TEST), output, ok)
+        time.sleep(0.03)
+
+    def end(self, said=CLOSING, **more):
+        self.over = True
+        return self.stop(said=said, **more)
+
+    def next(self):
+        if not self.over:
+            self.end()
+        self.end(again=True)
+        self.request(f'task {self.turn + 1}')
+
+    def new_session(self):
+        self.sid, self.log = uuid.uuid4().hex, self.log.with_name(f'{self.log.stem}-{self.turn}.jsonl')
+        self.log.touch()
+        self.begin()
+        self.request()
+
+    def enters(self, path, *command):
+        subprocess.run(['git', *command, str(path)], cwd=self.project, env=self.box.env, check=True, capture_output=True, timeout=30)
+        self.project = path
+        self.new_session()
+
+    def logged(self):
+        return [row for row in hook_audit.load(self.box.home / '.local/state/mcsock-agent/log')[0] if row.get('session') == self.sid]
+
 
 class Claude(Agent):
     shape = staticmethod(claude_shapes)
@@ -172,22 +270,36 @@ class Claude(Agent):
     def row(self, **row):
         stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
         with self.log.open('a', encoding='utf-8') as file:
-            file.write(json.dumps({'timestamp': stamp, 'cwd': str(self.project), **row}) + '\n')
+            file.write(json.dumps({'timestamp': stamp, 'cwd': str(self.where), **row}) + '\n')
 
     def request(self, text='do the task'):
         super().request(text)
-        self.fire('UserPromptSubmit', None, self.data('UserPromptSubmit', prompt=text))
+        self.heard = self.fire('UserPromptSubmit', None, self.data('UserPromptSubmit', prompt=text))
         self.row(type='user', origin={'kind': 'human'}, message={'content': text})
 
     def say(self, text):
         self.row(type='assistant', message={'content': [{'type': 'text', 'text': text}]})
 
     def data(self, event, **more):
-        return {'hook_event_name': event, 'session_id': self.sid, 'transcript_path': str(self.log), 'cwd': str(self.project),
+        return {'hook_event_name': event, 'session_id': self.sid, 'transcript_path': str(self.log), 'cwd': str(self.where),
                 'prompt_id': f'p{self.turn}', **more}
 
     def writing(self, name, text):
         return 'Write', {'file_path': str(self.project / name), 'content': text}
+
+    def changing(self, name, old, new):
+        return 'Edit', {'file_path': str(self.project / name), 'old_string': old, 'new_string': new, 'replace_all': False}
+
+    def opens(self, skill, ok=True):
+        SENT['claude']['tool', 'Skill'].add('skill')
+        self.finish('Skill', {'skill': skill}, f'Launching skill: {skill}' if ok else f'<tool_use_error>Unknown skill: {skill}</tool_use_error>', ok)
+
+    def types(self, skill):
+        self.fire('UserPromptSubmit', None, self.data('UserPromptSubmit', prompt=f'/{skill}'))
+        self.row(type='user', origin={'kind': 'human'}, message={'content': f'<command-message>{skill}</command-message>\n<command-name>/{skill}</command-name>'})
+
+    def joins(self, kind):
+        return self.fire('SubagentStart', kind, self.data('SubagentStart', agent_id='a1', agent_type=kind))
 
     def shelling(self, command):
         return 'Bash', {'command': command}
@@ -234,7 +346,7 @@ class Codex(Agent):
 
     def request(self, text='do the task'):
         super().request(text)
-        self.fire('UserPromptSubmit', None, self.data('UserPromptSubmit', prompt=text))
+        self.heard = self.fire('UserPromptSubmit', None, self.data('UserPromptSubmit', prompt=text))
 
     def item(self, **item):
         self.row('event_msg', type='item_completed', turn_id=f't{self.turn}', item=item)
@@ -243,7 +355,7 @@ class Codex(Agent):
         self.item(type='AgentMessage', phase='commentary', content=[{'type': 'Text', 'text': text}])
 
     def data(self, event, **more):
-        return {'hook_event_name': event, 'session_id': self.sid, 'transcript_path': str(self.log), 'cwd': str(self.project),
+        return {'hook_event_name': event, 'session_id': self.sid, 'transcript_path': str(self.log), 'cwd': str(self.where),
                 'turn_id': f't{self.turn}', **more}
 
     def writing(self, name, text):
@@ -251,7 +363,24 @@ class Codex(Agent):
         old = path.read_text(encoding='utf-8').splitlines() if path.is_file() else None
         lines = [f'*** {"Add" if old is None else "Update"} File: {path}', *(['@@'] if old else []),
                  *(f'-{line}' for line in old or []), *(f'+{line}' for line in text.splitlines())]
+        return self.patch(*lines)
+
+    def patch(self, *lines):
         return 'apply_patch', {'command': '\n'.join(['*** Begin Patch', *lines, '*** End Patch'])}
+
+    def changing(self, name, old, new):
+        return self.patch(f'*** Update File: {self.project / name}', '@@', *(f'-{line}' for line in old.splitlines()), *(f'+{line}' for line in new.splitlines()))
+
+    def opens(self, skill, ok=True):
+        text = self.skill(skill).read_text(encoding='utf-8')
+        self.finish('Bash', {'command': f"Get-Content -LiteralPath '{self.skill(skill)}'"}, text if ok else f'Exit code: 1\n{text}', ok)
+
+    def opens_part(self, skill):
+        text = self.skill(skill).read_text(encoding='utf-8')
+        self.finish('Bash', {'command': f"Get-Content -LiteralPath '{self.skill(skill)}' -TotalCount 20"}, '\n'.join(text.splitlines()[:20]), True)
+
+    def joins(self, kind):
+        return self.fire('SubagentStart', kind, self.data('SubagentStart', agent_id='a1', agent_type=kind))
 
     def shelling(self, command):
         return 'Bash', {'command': command}
@@ -271,7 +400,9 @@ class Codex(Agent):
         self.finish('Bash', {'command': f'curl -sSL {url}'}, 'x' if ok else 'curl: (6) Could not resolve host: example.com', ok)
 
     def start(self, source):
-        return self.fire('SessionStart', source, self.data('SessionStart', source=source))
+        data = self.data('SessionStart', source=source)
+        del data['turn_id']
+        return self.fire('SessionStart', source, data)
 
     def stop(self, again=False, said='', **more):
         return self.fire('Stop', None, self.data('Stop', stop_hook_active=again, last_assistant_message=said, **more))
@@ -283,12 +414,12 @@ class Agy(Agent):
     child = ''
 
     def data(self, event, **more):
-        return {'hookEventName': event, 'conversationId': self.child or self.sid, 'rootConversationId': self.sid, 'cwd': str(self.project),
+        return {'hookEventName': event, 'conversationId': self.child or self.sid, 'rootConversationId': self.sid, 'cwd': str(self.where),
                 'transcriptPath': str(self.log), 'lastUserInput': '' if self.child else self.text, **more}
 
     def request(self, text='do the task'):
         super().request(text)
-        self.invoke()
+        self.heard = self.invoke()
 
     def invoke(self, number=0):
         return self.fire('PreInvocation', None, self.data('PreInvocation', invocationNum=number, initialNumSteps=1))
@@ -303,6 +434,18 @@ class Agy(Agent):
 
     def writing(self, name, text):
         return 'write_file', {'Path': str(self.project / name), 'Content': text}
+
+    def changing(self, name, old, new):
+        return 'edit_file', {'Path': str(self.project / name), 'Target': old, 'Replacement': new}
+
+    def opens(self, skill, ok=True):
+        text = self.skill(skill).read_text(encoding='utf-8')
+        count = len(text.splitlines())
+        self.finish('read_file', {'Path': str(self.skill(skill))}, f'Showing lines 1-{count} of {count}\n{text}', ok)
+
+    def opens_part(self, skill):
+        lines = self.skill(skill).read_text(encoding='utf-8').splitlines()
+        self.finish('read_file', {'Path': str(self.skill(skill))}, f'Showing lines 1-20 of {len(lines)}\n' + '\n'.join(lines[:20]), True)
 
     def shelling(self, command):
         return 'run_command', {'CommandLine': command}
@@ -335,7 +478,7 @@ class Agy(Agent):
 
 
 def passes(reason):
-    assert not reason, f'was stopped, expected it to pass: {reason[:300]}'
+    assert not reason, f'expected the edit to pass, got a refusal: {reason[:300]}'
 
 
 def safe_input(a):
@@ -492,7 +635,7 @@ def conformance(folder):
             boxes[agent] = box
         else:
             results.append(started)
-    with ThreadPoolExecutor(PLAYERS) as pool:
+    with ThreadPoolExecutor(WORKERS) as pool:
         jobs = [pool.submit(attempt, 'live_trust', 'codex', live_trust)]
         for agent, box in boxes.items():
             jobs.append(pool.submit(attempt, 'safe_input', agent, lambda agent=agent, box=box: safe_input(AGENTS[agent](box, 'safe_input'))))
@@ -501,6 +644,1132 @@ def conformance(folder):
         results += [job.result() for job in jobs]
     for agent, box in boxes.items():
         results.append(attempt('safe_speed', agent, lambda: safe_speed(AGENTS[agent](box, 'safe_speed'))))
+    return results
+
+
+def refused(reason, *names):
+    assert reason, f'expected a refusal{" that names " + " and ".join(names) if names else ""}, got no refusal'
+    lost = [name for name in names if name not in reason]
+    assert not lost, f'expected the refusal to name {" and ".join(lost)}, got: {reason[:300]}'
+
+
+def reminded(text, *names):
+    assert text, f'expected a reminder{" that names " + " and ".join(names) if names else ""}, got no reminder'
+    lost = [name for name in names if name not in text]
+    assert not lost, f'expected the reminder to name {" and ".join(lost)}, got: {text[:300]}'
+
+
+def silent(text):
+    assert not text, f'expected no reminder, got: {text[:300]}'
+
+
+def leaves_out(text, name):
+    assert name not in (text or ''), f'expected no message about {name}, got: {text[:300]}'
+
+
+CASES = {}
+
+
+def case(*quotes, agents=ALL, home='full'):
+    def add(play):
+        CASES[play.__name__] = play, quotes, agents, home
+        return play
+    return add
+
+
+NEW_FILE = 'The hook MUST refuse a new structure file if the session did not load `icm-architect`'
+NEW_TEXT = 'The hook MUST refuse an edit of a document if the session did not load `asd-ste100`'
+ONE_LOAD = 'One load MUST be sufficient for the full session'
+FULL_READ = 'A full read of the `SKILL.md` of an installed skill counts as a load'
+BY_HAND = 'If the agent reads a `SKILL.md`, a template or a document and then does the steps by hand, this MUST NOT count'
+TYPED = 'the agent starts it with the `Skill` tool, or the owner types its `/` command. The load is valid for the full session'
+NOT_A_LOAD = 'A load is a call that completes without an error'
+ONE_REFUSAL = 'One refusal MUST name all missing steps and the skills to load'
+IGNORED = 'A file that Git ignores and an upstream file MUST NOT count'
+SPEC_KIT = 'This also applies in a Spec Kit phase'
+ABSENT = ('that code MUST let the edit pass', 'It MUST write this to the log and tell the user one time')
+BLIND = 'If the hook cannot read the transcript, the five GATE codes let the edit pass and write `blind` to the log'
+FROM_CLAUDE = 'For a read-only run, no STOP code applies'
+NEW_AT_STOP = 'If there is a new structure file and the session did not load `icm-architect`, the hook MUST remind'
+TURN_FILE = 'This code applies to a turn that changed a document'
+BY_OWNER = 'A change by the owner between two requests MUST NOT count for the agent'
+SMALL = 'An edit that only removes text or changes a checkbox MUST NOT count'
+UNCHECKED = 'In this repo, a file that `check-icm.ps1` does not check MUST NOT count'
+THIS_REPO = 'It is in this repo, in any folder'
+
+
+def worktrees(a):
+    root = a.project
+    for path in (root / '.claude/worktrees/w', root.parent / 'outside'):
+        a.enters(path, 'worktree', 'add', '-q', '--detach')
+        yield
+
+
+def other_projects(a):
+    root = a.project
+    a.enters(root.parent / 'clone', 'clone', '-q', str(root))
+    yield
+    a.enters(root / '.claude/other', 'init', '-q')
+    for name in ('docs/guide.md', '.claude/notes.md'):
+        a.put(name, ENTRY)
+    a.git()
+    a.new_session()
+    yield
+
+
+@case(NEW_FILE, 'Its name is `CONTEXT.md` or `AGENTS.md`', 'The same call sent again is also refused')
+def gate_icm_routing_file(a):
+    for name in ('CONTEXT.md', 'docs/AGENTS.md', 'docs/AGENTS.md'):
+        refused(a.adds(name), ICM)
+
+
+@case(NEW_FILE, 'It is in a subfolder that the current commit does not have. This is also true if `mkdir` made the folder before')
+def gate_icm_new_folder(a):
+    refused(a.adds('new/a.md'), ICM)
+    (a.project / 'made').mkdir()
+    refused(a.adds('made/a.md'), ICM)
+    refused(a.adds('docs/below/a.md'), ICM)
+    a.put('kept/data.txt', 'x\n')
+    refused(a.adds('kept/a.md'), ICM)
+
+
+@case(NEW_FILE, 'It is in a subfolder that the current commit does not have')
+def gate_icm_from_a_subfolder(a):
+    a.folder = 'docs'
+    refused(a.adds('new/a.md'), ICM)
+    refused(a.adds('CONTEXT.md'), ICM)
+
+
+@case(NEW_FILE, 'It is in a subfolder that the current commit does not have')
+def gate_icm_vietnamese_folder(a):
+    refused(a.adds('mục mới/a.md'), ICM)
+
+
+@case(NEW_FILE, agents=('codex',))
+def gate_icm_relative_path(a):
+    for name in ('CONTEXT.md', 'new/a.md'):
+        refused(a.send(a.patch(f'*** Add File: {name}', '+# Guides')), ICM)
+
+
+@case(NEW_FILE, agents=('codex',))
+def gate_icm_moved_file(a):
+    refused(a.send(a.patch(f'*** Update File: {a.project / "docs/guide.md"}', f'*** Move to: {a.project / "new/guide.md"}', '@@', '-Remove this line.')), ICM)
+
+
+@case('A structure file is an `.md` file that is not in the current commit of a Git project')
+def gate_icm_uncommitted_file(a):
+    a.put('new/a.md', ENTRY)
+    refused(a.edits('new/a.md', 'This folder has the guides.', 'This folder has all the guides.'), ICM)
+
+
+@case('It is in this repo, in any folder', home='repo')
+def gate_icm_this_repo(a):
+    refused(a.adds('docs/new.md'), ICM)
+    refused(a.adds('new.md'), ICM)
+
+
+@case(NEW_FILE, THIS_REPO, IGNORED, home='repo')
+def gate_icm_worktree(a):
+    for _ in worktrees(a):
+        refused(a.adds('docs/new.md'), ICM, STE)
+        refused(a.adds('.claude/new.md'), ICM)
+        leaves_out(a.adds('skills/vendor/CONTEXT.md'), ICM)
+        a.opens(ICM)
+        a.opens(STE)
+        passes(a.adds('docs/new.md'))
+
+
+@case(NEW_FILE, THIS_REPO, home='repo')
+def gate_icm_other_project(a):
+    for _ in other_projects(a):
+        leaves_out(a.adds('docs/new.md'), ICM)
+        refused(a.adds('CONTEXT.md'), ICM)
+
+
+@case(SPEC_KIT)
+def gate_icm_spec_kit(a):
+    a.put('.specify/feature.json', '{"feature_directory": "specs/002-next"}')
+    refused(a.adds('specs/002-next/spec.md'), ICM)
+
+
+@case('A structure file is an `.md` file that is not in the current commit of a Git project', home='empty')
+def gate_icm_no_commit(a):
+    subprocess.run(['git', 'init', '-q'], cwd=a.project, env=a.box.env, check=True, capture_output=True, timeout=30)
+    a.request()
+    refused(a.adds('CONTEXT.md'), ICM)
+    refused(a.adds('new/a.md'), ICM)
+
+
+@case(NOT_A_LOAD, 'That line MUST NOT open GATE-SKILL, GATE-ICM or GATE-STE')
+def gate_icm_not_a_load(a):
+    a.opens(ICM, ok=False)
+    refused(a.adds('CONTEXT.md'), ICM)
+    for skill in ('ponytail', STE):
+        a.opens(skill)
+        refused(a.adds('CONTEXT.md'), ICM)
+    a.say(f'Chưa nạp: {ICM}, không cần')
+    refused(a.adds('CONTEXT.md'), ICM)
+
+
+@case(BY_HAND, agents=('claude',))
+def gate_icm_read_by_hand(a):
+    a.read(a.skill(ICM))
+    refused(a.adds('CONTEXT.md'), ICM)
+
+
+@case(FULL_READ, agents=('codex', 'agy'))
+def gate_icm_partial_read(a):
+    a.opens_part(ICM)
+    refused(a.adds('CONTEXT.md'), ICM)
+
+
+@case(NEW_FILE)
+def gate_icm_other_session(a):
+    a.opens(STE)
+    a.opens(ICM)
+    passes(a.adds('CONTEXT.md'))
+    a.new_session()
+    refused(a.adds('docs/AGENTS.md'), ICM)
+
+
+@case(ONE_REFUSAL)
+def gate_icm_names_the_two_skills(a):
+    refused(a.adds('CONTEXT.md'), ICM, STE)
+
+
+@case(ONE_REFUSAL, agents=('codex',))
+def gate_icm_names_research_too(a):
+    reason = a.send(a.patch(f'*** Update File: {a.project / "a.py"}', '@@', '-x = 1', '+x = 2', f'*** Add File: {a.project / "CONTEXT.md"}', '+# Guides'))
+    refused(reason, ICM, STE, 'Nguồn cũ')
+
+
+@case(ONE_LOAD, TYPED)
+def gate_icm_load_lasts(a):
+    a.opens(STE)
+    a.opens(ICM)
+    passes(a.adds('CONTEXT.md'))
+    a.next()
+    passes(a.adds('new/a.md'))
+    if a.box.agent != 'agy':
+        a.start('compact')
+        passes(a.adds('other/a.md'))
+
+
+@case(TYPED, agents=('claude',))
+def gate_icm_owner_command(a):
+    a.opens(STE)
+    a.types(ICM)
+    passes(a.adds('CONTEXT.md'))
+
+
+@case('A structure file is an `.md` file that is not in the current commit of a Git project')
+def gate_icm_committed_file(a):
+    a.opens(STE)
+    passes(a.edits('docs/CONTEXT.md', 'This folder has the guides.', 'This folder has all the guides.'))
+
+
+@case('One or more of these conditions MUST also be true')
+def gate_icm_usual_file(a):
+    a.opens(STE)
+    for name in ('notes.md', 'docs/new.md', 'tài liệu/new.md', 'new/data.json'):
+        passes(a.adds(name))
+
+
+@case(IGNORED)
+def gate_icm_ignored_file(a):
+    a.opens(STE)
+    passes(a.adds('ignored/CONTEXT.md'))
+
+
+@case('A structure file is an `.md` file that is not in the current commit of a Git project', home='empty')
+def gate_icm_outside_git(a):
+    passes(a.adds('CONTEXT.md'))
+    passes(a.adds('new/a.md'))
+
+
+@case(IGNORED, home='repo')
+def gate_icm_upstream_file(a):
+    a.opens(STE)
+    leaves_out(a.adds('skills/vendor/CONTEXT.md'), ICM)
+
+
+@case(*ABSENT, home='bare')
+def gate_icm_skill_not_installed(a):
+    passes(a.adds('CONTEXT.md'))
+    a.next()
+    passes(a.adds('new/a.md'))
+    assert len(a.notices) == 1 and ICM in a.notices[0], f'expected one notice that names {ICM}, got {a.notices}'
+    assert ICM in json.dumps([{**row, 'action': '', 'transcript': ''} for row in a.logged()]), f'expected a log entry that names {ICM}, got none'
+
+
+@case(BLIND, agents=('codex', 'agy'))
+def gate_icm_blind(a):
+    a.log.unlink()
+    passes(a.adds('CONTEXT.md'))
+    assert any(row.get('blind') for row in a.logged()), 'expected `blind` in the log, got none'
+
+
+@case(NEW_TEXT, 'The same call sent again is also refused')
+def gate_ste_added_text(a):
+    for _ in range(2):
+        refused(a.edits('README.md', 'This page tells how the sample works.', 'This page tells how the full sample works.'), STE)
+    refused(a.adds('notes.md'), STE)
+
+
+@case(SMALL)
+def gate_ste_checkbox_and_text(a):
+    refused(a.edits('docs/guide.md', '- [ ] T001 Write the guide', '- [x] T001 Write the long guide'), STE)
+
+
+@case(SPEC_KIT)
+def gate_ste_spec_kit(a):
+    a.put('.specify/feature.json', '{"feature_directory": "specs/001-demo"}')
+    refused(a.edits('specs/001-demo/spec.md', 'The page shows a list.', 'The page shows a long list.'), STE)
+
+
+@case('The owner can name another language or style for a document', 'GATE-STE still applies, because a hook cannot check this exception')
+def gate_ste_other_language(a):
+    a.request('Viết tài liệu này bằng tiếng Việt')
+    refused(a.adds('notes.md', '# Ghi chú\n\nTrang này mô tả cách làm.\n'), STE)
+
+
+@case(NOT_A_LOAD, 'That line MUST NOT open GATE-SKILL, GATE-ICM or GATE-STE')
+def gate_ste_not_a_load(a):
+    a.opens(STE, ok=False)
+    refused(a.adds('notes.md'), STE)
+    for skill in ('ponytail', ICM):
+        a.opens(skill)
+        refused(a.adds('notes.md'), STE)
+    a.say(f'Chưa nạp: {STE}, không cần')
+    refused(a.adds('notes.md'), STE)
+
+
+@case(BY_HAND, agents=('claude',))
+def gate_ste_read_by_hand(a):
+    a.read(a.skill(STE))
+    refused(a.adds('notes.md'), STE)
+
+
+@case(FULL_READ, agents=('codex', 'agy'))
+def gate_ste_partial_read(a):
+    a.opens_part(STE)
+    refused(a.adds('notes.md'), STE)
+
+
+@case(NEW_TEXT)
+def gate_ste_other_session(a):
+    a.opens(STE)
+    passes(a.adds('notes.md'))
+    a.new_session()
+    refused(a.adds('more.md'), STE)
+
+
+@case(NEW_TEXT, agents=('codex',))
+def gate_ste_second_file(a):
+    refused(a.send(a.patch(f'*** Update File: {a.project / "docs/guide.md"}', '@@', '-Remove this line.', f'*** Update File: {a.project / "README.md"}', '@@',
+                           ' This page tells how the sample works.', '+It is short.')), STE)
+
+
+@case(NEW_TEXT, agents=('codex',))
+def gate_ste_relative_path(a):
+    refused(a.send(a.patch('*** Update File: README.md', '@@', ' This page tells how the sample works.', '+It is short.')), STE)
+
+
+@case(NEW_TEXT)
+def gate_ste_from_a_subfolder(a):
+    a.folder = 'docs'
+    refused(a.adds('notes.md'), STE)
+
+
+@case(ONE_LOAD, TYPED)
+def gate_ste_load_lasts(a):
+    a.opens(STE)
+    passes(a.adds('notes.md'))
+    a.next()
+    passes(a.adds('more.md'))
+    if a.box.agent != 'agy':
+        a.start('compact')
+        passes(a.adds('last.md'))
+
+
+@case(TYPED, agents=('claude',))
+def gate_ste_owner_command(a):
+    a.types(STE)
+    passes(a.adds('notes.md'))
+
+
+@case(SMALL)
+def gate_ste_small_edits(a):
+    for old, new in (('- [ ] T001 Write the guide', '- [x] T001 Write the guide'), ('- [x] T002 Read the guide', '- [ ] T002 Read the guide'),
+                     ('Open the file.', 'Open file.'), ('Remove this line.\n\n', '')):
+        passes(a.edits('docs/guide.md', old, new))
+    passes(a.adds('README.md', '# Sample\n'))
+
+
+@case(IGNORED)
+def gate_ste_ignored_file(a):
+    passes(a.adds('ignored/notes.md'))
+
+
+@case('A document is an `.md` file in a Git project', home='empty')
+def gate_ste_outside_git(a):
+    passes(a.adds('notes.md'))
+
+
+@case('A document is an `.md` file in a Git project')
+def gate_ste_other_types(a):
+    passes(a.adds('data.txt'))
+    passes(a.adds('docs/data.json', '{}\n'))
+
+
+@case(IGNORED, home='repo')
+def gate_ste_upstream_file(a):
+    leaves_out(a.edits('skills/vendor/README.md', 'This folder has the guides.', 'This folder has all the guides.'), STE)
+
+
+@case(UNCHECKED, home='repo')
+def gate_ste_unchecked_file(a):
+    for name in ('.claude/notes.md', '.specify/templates/page.md', 'anti-claudex/gemini-plugin-cc/page.md'):
+        passes(a.edits(name, 'This folder has the guides.', 'This folder has all the guides.'))
+
+
+@case(NEW_TEXT, UNCHECKED, IGNORED, home='repo')
+def gate_ste_worktree(a):
+    for _ in worktrees(a):
+        reason = a.edits('docs/guide.md', 'Open the file.', 'Open the new file.')
+        refused(reason, STE)
+        leaves_out(reason, ICM)
+        leaves_out(a.edits('skills/vendor/README.md', 'This folder has the guides.', 'This folder has all the guides.'), STE)
+        passes(a.edits('.claude/notes.md', 'This folder has the guides.', 'This folder has all the guides.'))
+
+
+@case(NEW_TEXT, UNCHECKED, home='repo')
+def gate_ste_other_project(a):
+    for number, _ in enumerate(other_projects(a)):
+        refused(a.adds('docs/new.md'), STE)
+        if number:
+            refused(a.edits('.claude/notes.md', 'This folder has the guides.', 'This folder has all the guides.'), STE)
+
+
+@case(*ABSENT, home='bare')
+def gate_ste_skill_not_installed(a):
+    passes(a.adds('notes.md'))
+    a.next()
+    passes(a.adds('more.md'))
+    assert len(a.notices) == 1 and STE in a.notices[0], f'expected one notice that names {STE}, got {a.notices}'
+    assert STE in json.dumps([{**row, 'action': '', 'transcript': ''} for row in a.logged()]), f'expected a log entry that names {STE}, got none'
+
+
+@case(BLIND, agents=('codex', 'agy'))
+def gate_ste_blind(a):
+    a.log.unlink()
+    passes(a.adds('notes.md'))
+    assert any(row.get('blind') for row in a.logged()), 'expected `blind` in the log, got none'
+
+
+@case(NEW_AT_STOP, 'a change to a file MUST count if it comes from a file edit tool, a shell command or a script')
+def stop_icm_load_new_files(a):
+    a.opens(STE)
+    for name in ('CONTEXT.md', 'new/a.md', 'mục mới/a.md'):
+        a.shell(name, ENTRY)
+        reminded(a.end(), ICM)
+        a.next()
+
+
+@case(NEW_AT_STOP, 'It is in this repo, in any folder', home='repo')
+def stop_icm_load_this_repo(a):
+    a.opens(STE)
+    a.shell('docs/new.md', ENTRY)
+    reminded(a.end(), ICM)
+
+
+@case(NEW_AT_STOP, THIS_REPO, IGNORED, home='repo')
+def stop_icm_load_worktree(a):
+    for _ in worktrees(a):
+        a.shell('docs/new.md', ENTRY)
+        reminded(a.end(), ICM, STE)
+        a.next()
+        a.shell('skills/vendor/CONTEXT.md', ENTRY)
+        leaves_out(a.end(), ICM)
+
+
+@case(NEW_AT_STOP, THIS_REPO, home='repo')
+def stop_icm_load_other_project(a):
+    for _ in other_projects(a):
+        a.shell('docs/new.md', ENTRY)
+        leaves_out(a.end(), ICM)
+
+
+@case(NEW_AT_STOP)
+def stop_icm_load_after_a_load(a):
+    a.opens(STE)
+    a.opens(ICM)
+    a.shell('CONTEXT.md', ENTRY)
+    a.shell('new/a.md', ENTRY)
+    silent(a.end())
+
+
+@case(NEW_AT_STOP, IGNORED)
+def stop_icm_load_usual_files(a):
+    a.opens(STE)
+    a.append('docs/CONTEXT.md', 'The guides are short.')
+    a.shell('notes.md', ENTRY)
+    a.shell('tài liệu/new.md', ENTRY)
+    a.shell('ignored/CONTEXT.md', ENTRY)
+    silent(a.end())
+
+
+@case(IGNORED, home='repo')
+def stop_icm_load_upstream_file(a):
+    a.opens(STE)
+    a.shell('skills/vendor/CONTEXT.md', ENTRY)
+    leaves_out(a.end(), ICM)
+
+
+@case(BY_OWNER)
+def stop_icm_load_file_of_the_owner(a):
+    a.opens(STE)
+    a.end()
+    a.put('CONTEXT.md', ENTRY)
+    a.request('the next task')
+    a.append('README.md', 'The sample is short.')
+    silent(a.end())
+
+
+@case('One reminder MUST contain all open items', 'The hook MUST remind only one time for each request', 'the hook MUST remind')
+def stop_icm_load_once(a):
+    a.shell('CONTEXT.md', ENTRY)
+    reminded(a.end(), ICM, STE)
+    silent(a.end(again=True))
+
+
+@case(NEW_AT_STOP, agents=('agy',))
+def stop_icm_load_run_from_claude(a):
+    a.request(EDITS_FROM_CLAUDE)
+    a.shell('CONTEXT.md', ENTRY)
+    reminded(a.end(), ICM)
+
+
+@case(FROM_CLAUDE, agents=('agy',))
+def stop_icm_load_read_only_run(a):
+    a.request(READ_ONLY_FROM_CLAUDE)
+    a.shell('CONTEXT.md', ENTRY)
+    silent(a.end())
+
+
+@case(TURN_FILE, 'The hook MUST remind if one or more of these conditions are true', 'The session did not load `asd-ste100`')
+def stop_ste_no_load(a):
+    a.append('README.md', 'The sample is short.')
+    reminded(a.end(), STE)
+
+
+@case('The linter `ste-lint.py` of that skill finds a hard violation in a changed line')
+def stop_ste_violation(a):
+    a.opens(STE)
+    a.append('README.md', 'Open the file; read it.')
+    reminded(a.end())
+    a.next()
+    a.shell('notes.md', '# Notes\n\nSpin up the job.\n')
+    reminded(a.end())
+
+
+@case('a change to a file MUST count if it comes from a file edit tool, a shell command or a script')
+def stop_ste_violation_from_the_edit_tool(a):
+    a.opens(STE)
+    passes(a.edits('README.md', 'This page tells how the sample works.', 'This page tells how the sample works; read it.'))
+    reminded(a.end())
+
+
+@case('The linter `ste-lint.py` of that skill finds a hard violation in a changed line')
+def stop_ste_committed_violation(a):
+    a.opens(STE)
+    a.append('README.md', 'Open the file; read it.', commit=True)
+    reminded(a.end())
+
+
+@case('A changed line has Vietnamese text that is not a quote, code or a fixed label', 'An agent MUST write each document in English that obeys ASD-STE100')
+def stop_ste_vietnamese(a):
+    a.opens(STE)
+    a.append('README.md', 'Trang này mô tả cách làm việc của mẫu.')
+    reminded(a.end())
+
+
+@case(TURN_FILE)
+def stop_ste_correct_text(a):
+    a.opens(STE)
+    a.append('README.md', 'The sample is short.')
+    a.shell('notes.md', ENTRY)
+    silent(a.end())
+
+
+@case('finds a hard violation in a changed line', 'The rule `synonym-rotation` MUST NOT count')
+def stop_ste_violation_that_does_not_count(a):
+    a.opens(STE)
+    for line in ('The guide is short.', 'Check the file. Verify the file.', 'The file was deleted by the agent.'):
+        a.append('docs/guide.md', line)
+        silent(a.end())
+        a.next()
+
+
+@case('Quotes, code and the fixed labels of this constitution, for example `Nguồn:`, can stay in another language', 'A changed line has Vietnamese text that is not a quote, code or a fixed label')
+def stop_ste_permitted_vietnamese(a):
+    a.opens(STE)
+    for line in ('The owner wrote "trang này mô tả cách làm việc".', 'Type `trang này mô tả` in the box.', '```text\ntrang này mô tả cách làm việc\n```',
+                 'Write the line `Nguồn:` or write Nguồn: and a link.', 'Nguồn cũ: a link', 'Chưa nạp: the skill, not installed'):
+        a.append('README.md', line)
+        silent(a.end())
+        a.next()
+
+
+@case(SMALL)
+def stop_ste_small_changes(a):
+    text = FILES['docs/guide.md']
+    a.shell('docs/guide.md', text.replace('Remove this line.\n\n', '').replace('Open the file.', 'Open file.').replace('- [ ] T001', '- [x] T001'))
+    silent(a.end())
+
+
+@case(IGNORED)
+def stop_ste_ignored_file(a):
+    a.shell('ignored/notes.md', '# Notes\n\nOpen the file; read it.\n')
+    silent(a.end())
+
+
+@case(UNCHECKED, IGNORED, home='repo')
+def stop_ste_unchecked_file(a):
+    for name in ('.claude/notes.md', '.specify/templates/page.md', 'anti-claudex/gemini-plugin-cc/page.md'):
+        a.append(name, 'Open the file; read it.')
+    silent(a.end())
+    a.next()
+    a.append('skills/vendor/README.md', 'Open the file; read it.')
+    leaves_out(a.end(), STE)
+
+
+@case(TURN_FILE, UNCHECKED, IGNORED, home='repo')
+def stop_ste_worktree(a):
+    for _ in worktrees(a):
+        a.append('docs/guide.md', 'The guide is short.')
+        text = a.end()
+        reminded(text, STE)
+        leaves_out(text, ICM)
+        a.next()
+        for name in ('.claude/notes.md', 'skills/vendor/README.md'):
+            a.append(name, 'Open the file; read it.')
+        leaves_out(a.end(), STE)
+
+
+@case(TURN_FILE, UNCHECKED, home='repo')
+def stop_ste_other_project(a):
+    for number, _ in enumerate(other_projects(a)):
+        a.append('.claude/notes.md' if number else 'docs/guide.md', 'The guide is short.')
+        reminded(a.end(), STE)
+
+
+@case(BY_OWNER)
+def stop_ste_change_of_the_owner(a):
+    a.opens(STE)
+    a.end()
+    a.put('README.md', FILES['README.md'] + '\nOpen the file; read it.\n')
+    a.request('the next task')
+    a.shell('data.txt', 'x\n')
+    silent(a.end())
+    a.next()
+    a.append('README.md', 'The sample is short.')
+    silent(a.end())
+
+
+@case(TURN_FILE, agents=('agy',))
+def stop_ste_run_from_claude(a):
+    a.request(EDITS_FROM_CLAUDE)
+    a.append('README.md', 'Open the file; read it.')
+    reminded(a.end(), STE)
+
+
+@case(FROM_CLAUDE, agents=('agy',))
+def stop_ste_read_only_run(a):
+    a.request(READ_ONLY_FROM_CLAUDE)
+    a.append('README.md', 'Open the file; read it.')
+    silent(a.end())
+
+
+@case('A subagent that can write code MUST get the content of `karpathy-guidelines` and `ponytail`', 'A read-only subagent MUST NOT get this content', agents=('claude',))
+def start_skill_subagent(a):
+    refused(a.joins('general-purpose'), *(f'Body of {name}' for name in SKILLS))
+    for name in SKILLS:
+        leaves_out(a.joins('Explore'), f'Body of {name}')
+
+
+@case('A subagent that can write code MUST get the content of `karpathy-guidelines` and `ponytail`', agents=('codex',))
+def start_skill_worker(a):
+    refused(a.joins('worker'), *(f'Body of {name}' for name in SKILLS))
+
+
+@case('This text MUST NOT be longer than 2,000 characters', 'It MUST NOT contain the content of a skill, a spec, the constitution or a document')
+def start_skill_main_session(a):
+    text = a.start('startup') or ''
+    held = [name for name in SKILLS if f'Body of {name}' in text]
+    assert not held, f'expected a session start without the content of a skill, got the content of {" and ".join(held)}'
+    assert len(text) <= 2000, f'expected a session start of 2,000 characters or less, got {len(text)}'
+
+
+@case('The hook MUST give one line for each item that exists', 'The hook MUST NOT name an item that does not exist, or a Spec Kit feature with no open tasks')
+def start_notes_items(a):
+    a.put('.specify/feature.json', '{}')
+    a.put('specs/001-demo/tasks.md', '- [x] T001 Write the guide\n')
+    text = a.start('startup')
+    for word in ('PROGRESS.md', 'graphify query', 'DESIGN.md', '001-demo'):
+        leaves_out(text, word)
+    for name, content in (('PROGRESS.md', 'x'), ('DESIGN.md', 'x'), ('graphify-out/graph.json', '{}'), ('specs/002-next/tasks.md', '- [ ] T001 Write the guide\n')):
+        a.put(name, content)
+    text = a.start('startup')
+    refused(text, 'PROGRESS.md', 'graphify', 'DESIGN.md', '002-next')
+    leaves_out(text, '001-demo')
+
+
+@case('The hook MUST refuse an edit of a code file if the agent did no research for this request', 'The code of the project itself is not research', 'A failed search MUST NOT count')
+def gate_research_none(a):
+    for before in (lambda: None, lambda: a.read(a.project / 'a.py'), lambda: a.fetch(LINK, False)):
+        before()
+        refused(a.edits('a.py', 'x = 1', 'x = 2'))
+
+
+@case('The hook MUST refuse an edit of a code file if the agent did no research for this request', 'A line `Nguồn cũ:` that names a source from earlier in the session MUST count as research')
+def gate_research_found(a):
+    a.fetch(LINK)
+    passes(a.edits('a.py', 'x = 1', 'x = 2'))
+    a.next()
+    refused(a.edits('a.py', 'x = 2', 'x = 3'))
+    a.say(f'Nguồn cũ: {LINK}')
+    passes(a.edits('a.py', 'x = 2', 'x = 3'))
+
+
+@case('A file edit tool MUST NOT change an upstream folder', agents=('codex', 'agy'), home='repo')
+def guard_upstream_edit(a):
+    a.fetch(LINK)
+    a.opens(STE)
+    a.opens(ICM)
+    for name in ('skills/vendor/tool.py', 'skills/vendor/new.md'):
+        refused(a.adds(name, 'x = 2\n'))
+
+
+@case('A file edit tool MUST NOT change an upstream folder', 'If an upstream file changes in another way, the hook MUST name it at the end of the turn', home='repo')
+def guard_upstream_worktree(a):
+    for _ in worktrees(a):
+        if a.box.agent != 'claude':
+            a.fetch(LINK)
+            refused(a.adds('skills/vendor/tool.py', 'x = 2\n'))
+        a.shell('skills/vendor/data.txt', 'x\n')
+        reminded(a.end(), 'skills/vendor/data.txt')
+
+
+@case('If an upstream file changes in another way, the hook MUST name it at the end of the turn', home='repo')
+def guard_upstream_shell(a):
+    a.shell('skills/vendor/data.txt', 'x\n')
+    reminded(a.end(), 'skills/vendor/data.txt')
+
+
+@case('If code changed and no test passed after the last change, the hook MUST remind')
+def stop_test_result(a):
+    a.fetch(LINK)
+    for number, (test, wanted) in enumerate(((lambda: None, True), (a.tested, False), (lambda: a.tested(FAILED, False), True))):
+        a.shell('a.py', f'x = {number + 2}\n')
+        test()
+        reminded(a.end()) if wanted else silent(a.end())
+        a.next()
+        a.fetch(LINK)
+    a.shell('a.py', 'x = 8\n')
+    a.tested()
+    a.shell('a.py', 'x = 9\n')
+    reminded(a.end())
+
+
+@case('If the changed code of this turn has a new comment or docstring, the hook MUST remind', 'It does not remind about an old comment')
+def stop_comment_new(a):
+    a.end()
+    a.put('b.py', 'y = 1  # old\n')
+    a.git()
+    for text, wanted in (('y = 1  # old\nz = 1\n', False), ('y = 1  # old\nz = 1  # new\n', True), ('y = 1  # old\n\n\ndef f():\n    """New."""\n', True)):
+        a.next()
+        a.fetch(LINK)
+        a.shell('b.py', text)
+        a.tested()
+        reminded(a.end()) if wanted else silent(a.end())
+
+
+@case('If code changed without research, the hook MUST remind', 'It MUST also remind if the last reply has no `Nguồn:` or no `Edge case:`')
+def stop_source_missing(a):
+    for number, (look, said, wanted) in enumerate(((False, CLOSING, True), (True, 'Xong.', True), (True, f'Nguồn: {LINK}', True), (True, 'Edge case: none', True), (True, CLOSING, False))):
+        a.next()
+        if look:
+            a.fetch(LINK)
+        a.shell('a.py', f'x = {number + 2}\n')
+        a.tested()
+        reminded(a.end(said)) if wanted else silent(a.end(said))
+
+
+@case('If an `.md` or `.json` file changed in this repo, the hook MUST run `check-icm.ps1`', 'It MUST report a failure', home='repo')
+def stop_icm_failure(a):
+    a.opens(STE)
+    a.append('README.md', 'The sample is short.')
+    silent(a.end())
+    (a.project / 'scripts/check-icm.ps1').write_text("Write-Output 'README.md: missing.md'\nexit 1\n", encoding='utf-8')
+    a.git()
+    a.next()
+    a.append('README.md', 'The sample is new.')
+    reminded(a.end(), 'missing.md')
+
+
+@case('If an `.md` or `.json` file changed in this repo, the hook MUST run `check-icm.ps1`', 'It MUST report a failure', home='repo')
+def stop_icm_worktree(a):
+    a.put('scripts/check-icm.ps1', "param([string]$Root = (Split-Path -Parent $PSScriptRoot))\nif (Test-Path (Join-Path $Root 'broken.txt')) { 'README.md: missing.md'; exit 1 }\n'pass'\n")
+    a.git()
+    for _ in worktrees(a):
+        a.opens(STE)
+        a.put('broken.txt', 'x\n')
+        a.append('README.md', 'The sample is short.')
+        reminded(a.end(), 'missing.md')
+
+
+@case('One reminder MUST contain all open items', 'The hook MUST remind only one time for each request')
+def stop_once_each_request(a):
+    for number in range(2):
+        a.shell('a.py', f'x = {number + 2}\n')
+        reminded(a.end('Xong.'))
+        silent(a.end('Xong.', again=True))
+        a.next()
+
+
+@case('If the turn changed nothing, the hook MUST show nothing', BY_OWNER)
+def stop_silent_no_change(a):
+    silent(a.end('Xong.'))
+    a.put('a.py', 'x = 5\n')
+    a.request('the next task')
+    silent(a.end('Xong.'))
+
+
+@case('Each run MUST have a start line and an end line in the log', 'The hook MUST hide tokens and passwords with a known format in a command', 'Quoted comments, file content and chat content MUST NOT go into the log')
+def safe_log_content(a):
+    secret = 'ghp_' + 'a1B2' * 9
+    a.request('chat words zebra')
+    a.shell('a.py', 'x = "zebra"\n')
+    a.send(a.shelling(f'curl -H "Authorization: Bearer {secret}" https://example.com'))
+    a.finish(*a.shelling(f'export GH_TOKEN={secret}'), 'zebra', True)
+    a.adds('zebra.txt', 'zebra words\n')
+    a.end('zebra words')
+    rows = a.logged()
+    assert rows and all('end' in row for row in rows), 'expected an end line for each run, got a run without it'
+    text = json.dumps(rows, ensure_ascii=False)
+    for word in (secret, 'chat words', 'zebra words', '"zebra"'):
+        assert word not in text, f'expected a log without private text, got {word[:12]!r} in it'
+
+
+@case('the hook MUST immediately give the correct name and the way to load it')
+def start_named_skill(a):
+    a.request(f'dùng skill {ICM} cho việc này')
+    refused(a.heard, ICM)
+
+
+@case('The hook MUST refuse an edit of a code file if the main session did not load `karpathy-guidelines` and `ponytail`')
+def gate_skill_missing(a):
+    a.fetch(LINK)
+    refused(a.edits('a.py', 'x = 1', 'x = 2'), *SKILLS)
+
+
+@case('If the agent loaded none of them, the hook MUST refuse a file edit in the project')
+def gate_named_missing(a):
+    a.request('dùng skill ponytail cho việc này')
+    refused(a.adds('data.txt'), 'ponytail')
+
+
+@case('If a named item is not loaded and the last reply has no `Chưa nạp:` line for it, the hook MUST remind')
+def stop_named_missing(a):
+    a.request('dùng skill ponytail cho việc này')
+    a.shell('data.txt', 'x\n')
+    reminded(a.end(), 'ponytail')
+
+
+def rules():
+    text = CONSTITUTION.read_text(encoding='utf-8')
+    owner, found = '', []
+    for line in text[text.index('### I.'):text.index('### V.')].splitlines():
+        if line.startswith('#'):
+            owner = line.strip('# ')
+            continue
+        item = re.match(r'\s*(?:-|\d+\.) (?:\*\*([A-Z0-9-]+)\*\*: )?(.+)', line)
+        if item and not line.startswith(' '):
+            owner = item[1] or re.sub(r'^[A-Z]+(?:-[A-Z]+)+$', '', owner) or owner
+        sentences = re.split(r'(?<=\.)\s+(?=[A-Z`])', item[2] if item else line)
+        found += [(owner, words) for number, words in enumerate(sentences) if 'MUST' in words or item and not number]
+    return found
+
+
+def uncovered():
+    known, held = rules(), set()
+    for name, quotes in [(name, row[1]) for name, row in CASES.items()] + list(CHECKED.items()):
+        for quote in quotes:
+            match = [rule for rule in known if any(part in rule[1] for part in re.split(r'(?<=\.)\s+(?=[A-Z`])', quote))]
+            held.update([rule for rule in match if rule[0] == code_of(name)] or match)
+    return [rule for rule in known if rule not in held]
+
+
+CHECKED = {
+    'safe_input': ('Incorrect input MUST NOT cause a refusal', 'The hook MUST write it to the log as an error'),
+    'safe_output': ('Each run MUST end with exit code 0', 'It MUST print the correct JSON for that agent, or nothing'),
+    'safe_speed': ('The check before an edit MUST take less than 3 seconds when the computer does no other work',),
+    'safe_install': ('Install and uninstall MUST NOT change other hooks and settings of the user',),
+}
+
+
+def code_of(name):
+    return max((found for found in codes() if name.upper().replace('_', '-').startswith(found)), key=len)
+
+
+def copy_hooks(target, source=HERE):
+    target.mkdir(parents=True)
+    for name in HOOKS:
+        shutil.copy(source / name, target)
+
+
+def furnish(folder, agent, home, source):
+    box = Box(agent, folder, source)
+    skills = box.config.parent / 'skills'
+    for name in SKILLS:
+        (skills / name / 'SKILL.md').write_text(f'---\nname: {name}\ndescription: hidden\n---\n\nBody of {name}\n', encoding='utf-8')
+    if home != 'bare':
+        for name in (ICM, STE):
+            shutil.copytree(REPO / 'skills' / name, skills / name)
+    box.live = box.setup('install')
+    return box
+
+
+class Homes:
+    def __init__(self, folder, source):
+        self.folder, self.source, self.made, self.lock = folder, source, {}, threading.Lock()
+
+    def get(self, agent, home):
+        with self.lock:
+            lock = self.made.setdefault((agent, home), [threading.Lock(), None])
+        with lock[0]:
+            lock[1] = lock[1] or furnish(self.folder / f'{agent}-{home}', agent, home, self.source)
+            return lock[1]
+
+
+def play(name, agent, homes, tell=None):
+    action, quotes, _, home = CASES[name]
+    status, detail, a = 'PASS', '', None
+    try:
+        lost = [quote for quote in quotes if quote not in CONSTITUTION.read_text(encoding='utf-8')]
+        assert not lost, f'this rule is not in the constitution: {lost[:1]}'
+        if home == 'repo':
+            repo = homes.folder / f'{name}-{agent}/repo'
+            copy_hooks(repo / 'scripts', homes.source)
+            a = AGENTS[agent](furnish(repo.parent / 'home', agent, home, repo / 'scripts'), name, {**FILES, **REPO_FILES}, repo)
+        else:
+            box = copy.copy(homes.get(agent, 'bare' if home == 'bare' else 'full'))
+            box.problems = []
+            a = AGENTS[agent](box, name, None if home == 'empty' else FILES)
+        a.problems = a.box.problems
+        action(a)
+        assert not a.problems, f'expected correct JSON and exit code 0, got {a.problems[0]}'
+    except AssertionError as error:
+        status, detail = 'GAP' if code_of(name) in NO_HOOK else 'FAIL', str(error)
+    except Exception as error:
+        status, detail = 'FAIL', f'{type(error).__name__}: {error}'
+    if status == 'PASS' and code_of(name) in NO_HOOK:
+        status, detail = 'FAIL', f'a hook now obeys {code_of(name)}: remove it from NO_HOOK in scripts/hook_doctor.py'
+    if tell and a:
+        tell('\n'.join(a.trace))
+    if detail:
+        detail = f'{name}: {detail}. Rule: "{quotes[0]}". Repeat: python -X utf8 scripts/hook_doctor.py --case {name} {agent}'
+    return status, code_of(name), agent, detail
+
+
+def play_all(folder, names=None, agents=ALL, source=HERE, tell=None):
+    homes = Homes(folder, source)
+    with ThreadPoolExecutor(WORKERS) as pool:
+        jobs = [pool.submit(play, name, agent, homes, tell) for name in names or CASES for agent in agents if agent in CASES[name][2]]
+        return [job.result() for job in jobs]
+
+
+RULES, CORE, CODEX, AGY = HOOKS
+ROUTED = "name.rpartition('/')[2] in ROUTING or "
+NEW_FOLDER = " or '/' in name and f'{name.rpartition(\"/\")[0]}/' not in known"
+BREAKS = [
+    (('gate_icm_routing_file', 'gate_icm_relative_path', 'gate_icm_no_commit', 'gate_icm_names_the_two_skills', 'gate_icm_names_research_too', 'stop_icm_load_new_files'), RULES, ROUTED, ''),
+    (('gate_icm_new_folder', 'gate_icm_from_a_subfolder', 'gate_icm_vietnamese_folder', 'gate_icm_spec_kit', 'gate_icm_uncommitted_file', 'gate_icm_moved_file', 'stop_icm_load_new_files'), RULES, NEW_FOLDER, ''),
+    (('gate_icm_new_folder',), RULES, 'not in known)]', 'not in known and not (root / name).parent.is_dir())]'),
+    (('gate_icm_this_repo', 'gate_icm_worktree', 'stop_icm_load_this_repo', 'stop_icm_load_worktree'), RULES, '(checkout(root, REPO) == root or ', '('),
+    (('gate_icm_worktree', 'stop_icm_load_worktree'), RULES, '(checkout(root, REPO) == root or ', '(root == REPO or '),
+    (('gate_icm_worktree', 'gate_ste_worktree', 'stop_icm_load_worktree', 'stop_ste_worktree', 'stop_icm_worktree', 'guard_upstream_worktree'), RULES, 'found == shared_git(repo)', 'False'),
+    (('gate_icm_uncommitted_file',), RULES, 'for name in names if name not in known\n', 'for name in names if name not in known and not (root / name).exists()\n'),
+    (('gate_icm_committed_file', 'stop_icm_load_usual_files'), RULES, 'for name in names if name not in known\n', 'for name in names if True\n'),
+    (('gate_icm_usual_file', 'gate_icm_other_project', 'stop_icm_load_usual_files', 'stop_icm_load_other_project'), RULES, '(checkout(root, REPO) == root or ', '(True or '),
+    (('gate_icm_usual_file', 'stop_icm_load_usual_files'), RULES, "for path in asked).encode('utf-8', 'replace')", "for path in asked).encode('ascii', 'replace')"),
+    (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CORE, ".rpartition(':')[2] == skill:", ".rpartition(':')[2]:", ('claude',)),
+    (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CORE, "in rules.finished_calls(log):\n            if name == 'Skill'", "in rules.finished_calls(log, True):\n            if name == 'Skill'", ('claude',)),
+    (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CODEX, "if any(row['skill'] == skill for row", 'if any(True for row', ('codex', 'agy')),
+    (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CODEX, "if ok and tool in ('Bash', 'Read') else ''", "if tool in ('Bash', 'Read') else ''", ('codex', 'agy')),
+    (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CORE, 'else skill_loaded(data, step)', "else skill_loaded(data, step) or json.dumps('Chưa nạp')[1:-1] in Path(data['transcript_path']).read_text(encoding='utf-8')"),
+    (('gate_icm_read_by_hand', 'gate_ste_read_by_hand'), CORE, "if name == 'Skill' and str(given.get('skill')).lstrip('/').rpartition(':')[2] == skill:", 'if skill in str(given):'),
+    (('gate_icm_partial_read', 'gate_ste_partial_read'), CODEX, 'and text in shown:', 'and text[:200] in shown:'),
+    (('gate_icm_other_session', 'gate_ste_other_session'), CORE, "passed = rules.mark(data.get('session_id'), f'loaded|{skill}')", "passed = rules.mark('all', f'loaded|{skill}')"),
+    (('gate_icm_names_the_two_skills', 'gate_icm_names_research_too'), CORE, 'for step in missing)}}', 'for step in missing[:1])}}'),
+    (('gate_icm_load_lasts', 'gate_ste_load_lasts'), CORE, 'return True\n    if (found := loaded', 'return False\n    if (found := loaded'),
+    (('gate_icm_owner_command', 'gate_ste_owner_command'), RULES, "if typed and row.get('type') == 'user':", 'if False:'),
+    (('gate_icm_ignored_file', 'gate_ste_ignored_file'), CORE, " if found and rules.git(root, 'check-ignore', '-q', str(path)) is None else []", ''),
+    (('gate_icm_upstream_file', 'gate_ste_upstream_file', 'stop_icm_load_upstream_file', 'stop_ste_unchecked_file', 'guard_upstream_edit', 'guard_upstream_shell'), RULES,
+     'return bool(name) and len(name.parts) > 2 and name.parts[0] in SHELVES', 'return False'),
+    (('gate_icm_skill_not_installed', 'gate_ste_skill_not_installed'), CORE, 'missing += [skill for skill in needed if rules.installed(skill)]', 'missing += needed'),
+    (('gate_icm_skill_not_installed', 'gate_ste_skill_not_installed'), CORE, "rules.set_mark(rules.mark(data.get('session_id'), f'absent|{skill}'))", 'pass'),
+    (('gate_icm_blind', 'gate_ste_blind'), CODEX, "in kept(data['session_id'], 'load')):\n        return 'load'\n    if not read(data)[0]:", "in kept(data['session_id'], 'load')):\n        return 'load'\n    if False:"),
+    (('gate_icm_spec_kit', 'gate_ste_spec_kit'), CORE, "or given.get('gone'):", "or given.get('gone') or (root / '.specify').is_dir():"),
+    (('gate_icm_outside_git', 'gate_ste_outside_git'), CORE, 'root = rules.git_root(path)\n', 'root = rules.git_root(path) or path.parent\n'),
+    (('gate_ste_added_text', 'gate_ste_other_language', 'gate_ste_second_file', 'gate_ste_relative_path', 'gate_ste_from_a_subfolder', 'stop_ste_no_load', 'stop_ste_vietnamese'), RULES,
+     "return (path.suffix.lower() == '.md' and not", 'return (False and not'),
+    (('gate_ste_other_types',), CORE, "if not root or path.suffix.lower() != '.md'", "if root and path.suffix.lower() != '.md':\n        return [rules.STE]\n    if not root"),
+    (('gate_ste_small_edits',), CORE, "return rules.adds(rules.words(str(old or '')), rules.words(str(new or '')))", 'return True'),
+    (('gate_ste_small_edits', 'stop_ste_small_changes'), RULES, "CHECKBOX.sub('[]', text)", 'text'),
+    (('gate_ste_checkbox_and_text',), RULES, r"re.compile(r'\[[ xX]\]')", r"re.compile(r'\[[ xX]\].*')"),
+    (('gate_ste_unchecked_file', 'stop_ste_unchecked_file'), RULES, 'UNCHECKED.match(name.as_posix())', 'False'),
+    (('gate_ste_other_project', 'stop_ste_other_project'), RULES, " and checkout(path.parent, REPO) == above(path, '.git')", ''),
+    (('gate_ste_second_file',), CORE, 'for path, given in paths for skill in skills_for', 'for path, given in paths[:1] for skill in skills_for'),
+    (('stop_icm_load_new_files', 'stop_icm_load_this_repo', 'stop_icm_load_once', 'stop_icm_load_run_from_claude'), CORE, "left.update(not_loaded(data, rules.ICM, 'icm-load', 'new structure files', made))", 'pass'),
+    (('stop_icm_load_after_a_load', 'stop_ste_correct_text'), CORE, 'or not rules.installed(skill) or skill_loaded(data, skill):', 'or not rules.installed(skill):'),
+    (('stop_icm_load_file_of_the_owner', 'stop_silent_no_change'), RULES, '            continue\n        changed[name] =', '            pass\n        changed[name] ='),
+    (('stop_icm_load_once', 'stop_once_each_request'), CORE, 'if not left or told:', 'if not left:'),
+    (('stop_icm_load_read_only_run', 'stop_ste_read_only_run'), AGY, "if kind == 'read only':\n        return lean.save", 'if False:\n        return lean.save'),
+    (('stop_icm_load_run_from_claude', 'stop_ste_run_from_claude'), AGY, "if kind == 'read only':\n        return lean.save", 'if kind:\n        return lean.save'),
+    (('stop_ste_no_load', 'stop_ste_run_from_claude'), CORE, "left = not_loaded(data, rules.STE, 'ste-load', 'documents changed', added)", 'left = {}'),
+    (('stop_ste_change_of_the_owner',), RULES, "before = base['files'][name][1] if name in base['files'] else", "before = [] if name in base['files'] else"),
+    (('stop_ste_violation', 'stop_ste_violation_from_the_edit_tool', 'stop_ste_committed_violation'), CORE, 'found = rules.lint(root, added) if rules.installed(rules.STE) else []', 'found = []'),
+    (('stop_ste_committed_violation',), RULES, "if state[0] != base['head']:", 'if False:'),
+    (('stop_ste_vietnamese',), CORE, "    if foreign:\n        left['ste-language']", "    if False:\n        left['ste-language']"),
+    (('stop_ste_violation_that_does_not_count',), RULES, " and item['line'] in added[item['file']]", ''),
+    (('stop_ste_violation_that_does_not_count',), RULES, "'--disable', 'synonym-rotation', ", ''),
+    (('stop_ste_violation_that_does_not_count',), RULES, "item['level'] == 'advisory-free' and ", ''),
+    (('stop_ste_permitted_vietnamese',), RULES, "NOT_PROSE.sub(lambda match: re.sub(r'\\S', ' ', match[0]), unicodedata.normalize('NFC', text))", "unicodedata.normalize('NFC', text)"),
+    (('stop_ste_permitted_vietnamese',), RULES, r"|\b(?:Nguồn(?: cũ)?|Chưa nạp)(?=\W{0,4}:)", ''),
+    (('stop_ste_small_changes',), RULES, 'if adds(*([word for line in lines for word in line] for lines in (before, after))):', 'if True:'),
+    (('stop_ste_ignored_file', 'stop_icm_load_usual_files'), RULES, "'--no-renames', '-uall')", "'--no-renames', '-uall', '--ignored').replace(b'! ', b'? ')"),
+    (('gate_research_none', 'gate_research_found'), CORE, "missing.append('research')", 'pass'),
+    (('stop_test_result',), CORE, 'if not tested:', 'if False:'),
+    (('stop_comment_new',), CORE, 'if found := rules.added_comments(session, root, turn, code):', 'if found := []:'),
+    (('stop_source_missing',), CORE, "if not researched(data, turn['since']):", 'if False:'),
+    (('stop_source_missing',), CORE, 'if said is not None and not pattern.search(said)]', 'if False]'),
+    (('stop_icm_failure',), CORE, "left['links'] = failed", 'pass'),
+    (('stop_icm_worktree',), CORE, ", '-Root', str(root)]", ']'),
+    (('stop_icm_worktree',), CORE, 'if rules.checkout(root, rules.REPO) == root and any(', 'if root == rules.REPO and any('),
+    (('safe_log_content',), RULES, 'def hide(text):\n', 'def hide(text):\n    return text\n', ('codex', 'agy')),
+]
+
+
+def apply(found, target):
+    _, file, old, new = found[:4]
+    path = target / file
+    text = path.read_text(encoding='utf-8')
+    assert text.count(old) == 1, f'does not fit: {file} has the text {old[:60]!r} {text.count(old)} times. Correct BREAKS in scripts/hook_doctor.py'
+    path.write_text(text.replace(old, new), encoding='utf-8')
+
+
+def prove(folder):
+    def one(number, found):
+        names, file, old, new = found[:4]
+        label, wanted = f'"{" ".join(old.split())[:60]}" -> "{" ".join(new.split())[:60]}" in {file}', found[4] if len(found) > 4 else ALL
+        source = folder / f'{number}/hooks'
+        try:
+            copy_hooks(source)
+            apply(found, source)
+        except AssertionError as error:
+            return [('FAIL', code_of(names[0]), ', '.join(wanted), str(error))]
+        rows, homes = [], Homes(source.parent / 'play', source)
+        for name in names:
+            for agent in [agent for agent in wanted if agent in CASES[name][2]]:
+                status, code, _, _ = play(name, agent, homes)
+                rows.append(('PASS', code, agent, '') if status == 'FAIL' else ('FAIL', code, agent, f'{name} does not find this break: {label}'))
+        errors = {row['error'] for log in homes.folder.rglob('mcsock-agent/log') for row in hook_audit.load(log)[0] if row.get('error')}
+        return [('FAIL', code_of(names[0]), ', '.join(wanted), f'this break stops the hook with {min(errors)}: {label}')] if errors else rows
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        return [row for rows in pool.map(one, range(len(BREAKS)), BREAKS) for row in rows]
+
+
+KINDS = {'GATE-RESEARCH': {'research'}, 'GATE-ICM': {ICM}, 'GATE-STE': {STE}, 'GUARD-UPSTREAM': {'upstream'}, 'STOP-TEST': {'tests'}, 'STOP-COMMENT': {'comments'},
+         'STOP-SOURCE': {'research', 'source'}, 'STOP-ICM': {'links'}, 'STOP-ICM-LOAD': {'icm-load'}, 'STOP-STE': {'ste-load', 'ste-lint', 'ste-language'}}
+
+
+def unseen(rows, agent):
+    gate, stop = set(), set()
+    for row in rows:
+        if row.get('agent') == agent and row.get('decision') == 'refused':
+            gate.update(row.get('missing') or [], [row.get('rule')])
+        elif row.get('agent') == agent and row.get('decision') == 'reminded':
+            stop.update(row.get('left') or [])
+    return [name for name, marks in KINDS.items() if not marks & (stop if name.startswith('STOP') else gate | stop & {'upstream'})]
+
+
+def record_fields(agent, row):
+    parts = row.get('message' if agent == 'claude' else 'payload')
+    parts = parts if isinstance(parts, dict) else {}
+    if agent == 'claude':
+        content = parts.get('content')
+        human = isinstance(row.get('origin'), dict) and row['origin'].get('kind') == 'human'
+        if isinstance(content, str) and human:
+            yield ('record', 'request'), {*row, *(f'message.{key}' for key in parts)}
+        for block in content if isinstance(content, list) else []:
+            kind = block.get('type') if isinstance(block, dict) else None
+            if kind in ('tool_use', 'tool_result', 'text') and row.get('type') in ('user', 'assistant'):
+                yield ('record', f'{row["type"]} {kind}'), {*row, *(f'message.{key}' for key in parts), *(f'block.{key}' for key in block)}
+            if kind == 'tool_use' and isinstance(block.get('input'), dict):
+                yield ('tool', block.get('name')), {*block['input']}
+    elif agent == 'codex':
+        item = parts.get('item') if isinstance(parts.get('item'), dict) else {}
+        inside = [part for part in item.get('content') or [] if isinstance(part, dict)]
+        kind = ' '.join(str(word) for word in (row.get('type'), parts.get('type'), item.get('type'), item.get('phase')) if word)
+        yield ('record', kind), {*row, *(f'payload.{key}' for key in parts), *(f'item.{key}' for key in item), *(f'content.{key}' for part in inside for key in part)}
+    else:
+        yield ('record', row.get('type')), {*row}
+        for call in row.get('tool_calls') or []:
+            yield ('tool', call.get('name')), {*(call.get('args') or {})}
+
+
+def fields_of(agent, files, rows):
+    found = defaultdict(set)
+    for row in rows:
+        if row.get('agent') == agent:
+            found['event', row['event']].update(key for key in ('session', 'cwd', 'turn', 'call', 'transcript') if row.get(key))
+            if row.get('tool'):
+                found['hook tool', row['tool']].add('tool')
+    for file in files:
+        for row, _ in hook_audit.records(file, b'{'):
+            for kind, names in record_fields(agent, row):
+                found[kind].update(names)
+    return found
+
+
+def differences(agent, sent, real):
+    if not real:
+        return 'SKIP', f'no session of {agent} is on this computer', []
+    wrong = [f'{" ".join(map(str, kind))}: {", ".join(sorted(sent[kind] - real[kind]))}' for kind in sent if kind in real and sent[kind] - real[kind]]
+    absent = sorted(' '.join(map(str, kind)) for kind in sent if kind not in real)
+    return ('FAIL', f'simulated fields that no real event has: {"; ".join(wrong)}', absent) if wrong else ('PASS', '', absent)
+
+
+def session_files(agent, days=14):
+    folder, pattern = {'claude': ('.claude/projects', '*/*.jsonl'), 'codex': ('.codex/sessions', '**/*.jsonl'),
+                       'agy': ('.gemini/antigravity-cli/brain', '*/.system_generated/logs/transcript.jsonl')}[agent]
+    return [file for file in (Path.home() / folder).glob(pattern) if time.time() - file.stat().st_mtime < days * 86_400]
+
+
+def compare_events(folder):
+    results, rows = [], hook_audit.load()[0]
+    for agent in ALL:
+        home = folder / f'{agent}-full/home'
+        sent = fields_of(agent, (home / 'work').glob('*.jsonl'), hook_audit.load(home / '.local/state/mcsock-agent/log')[0])
+        for kind, names in SENT[agent].items():
+            sent[kind].update(names)
+        status, detail, absent = differences(agent, sent, fields_of(agent, session_files(agent), rows))
+        results.append((status, 'REAL-EVENTS', agent, detail))
+        print(f'Not confirmed by a real session [{agent}]: {", ".join(absent) or "nothing"}')
+        print(f'No refusal or reminder in a real session [{agent}]: {", ".join(unseen(rows, agent)) or "nothing"}')
     return results
 
 
@@ -514,6 +1783,17 @@ def run_tests(script, names):
     assert int(ran[1]) == len(names), f'{ran[1]} of {len(names)} tests ran'
 
 
+def coverage(script):
+    done = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(HERE / script), '-k', COVERAGE], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
+    first = re.search(r"Items in the first set but not the second:\n((?:'\w+'\n)+)", done.stderr)
+    named = {code(name) for name in re.findall(r"'(\w+)'", first[1])} if first else set()
+    if not done.returncode:
+        return 'PASS', 'TESTS', script, ''
+    if named == set(NO_HOOK) and 'Items in the second set' not in done.stderr:
+        return 'GAP', 'TESTS', script, f'no test for the codes without a hook: {", ".join(NO_HOOK)}'
+    return 'FAIL', 'TESTS', script, f'{COVERAGE} fails for {", ".join(sorted(named)) or "a different reason"}: run python -X utf8 scripts/{script} -k {COVERAGE}'
+
+
 def tests_in(script):
     timed, others = [], []
     for group in unittest.defaultTestLoader.loadTestsFromName(Path(script).stem):
@@ -524,36 +1804,49 @@ def tests_in(script):
 
 
 def suites():
-    alone, together = [], []
-    for script, shares in (('test_rule_hooks.py', 1), ('test_hook_doctor.py', 1), ('test_claude_hooks.py', 5), ('test_codex_hooks.py', 5), ('test_agy_hooks.py', 5)):
+    alone, together, known = [], [], []
+    for script, shares in (('test_rule_hooks.py', 1), ('test_hook_doctor.py', 1), ('test_claude_hooks.py', 8), ('test_codex_hooks.py', 8), ('test_agy_hooks.py', 8)):
         timed, others = tests_in(script)
+        if any(name.endswith(COVERAGE) for name in others):
+            known, others = [*known, script], [name for name in others if not name.endswith(COVERAGE)]
         alone += [(script, timed)] if timed else []
         together += [(script, others[start::shares]) for start in range(shares)]
     results = [attempt('tests', script, lambda: run_tests(script, names)) for script, names in alone]
     with ThreadPoolExecutor(WORKERS) as pool:
-        return results + list(pool.map(lambda part: attempt('tests', part[0], lambda: run_tests(*part)), together))
+        return results + list(pool.map(lambda part: attempt('tests', part[0], lambda: run_tests(*part)), together)) + list(pool.map(coverage, known))
 
 
-def main(quick):
+def main(args):
     if not __debug__ or Path(tempfile.gettempdir()).resolve().is_relative_to(REPO):
         sys.exit('Run without -O, and with a temporary folder outside this repository')
-    begun = time.perf_counter()
+    begun, quick, one = time.perf_counter(), args == ['--quick'], args[1:] if args[:1] == ['--case'] else None
+    if args and not quick and args != ['--prove'] and not (one and len(one) == 2 and one[0] in CASES and one[1] in CASES[one[0]][2]):
+        sys.exit('Expected no option, --quick, --prove or --case <name> <agent>. Cases:\n' + '\n'.join(f'  {name}: {", ".join(row[2])}' for name, row in CASES.items()))
     with tempfile.TemporaryDirectory(prefix='hook-doctor-', ignore_cleanup_errors=True) as folder:
-        results = conformance(Path(folder).resolve())
-    if not quick:
+        folder = Path(folder).resolve()
+        if one:
+            results = play_all(folder, one[:1], one[1:], tell=print)
+            print(f'{results[0][0]} {results[0][1]} [{one[1]}]')
+        elif args == ['--prove']:
+            results = prove(folder)
+        else:
+            results = conformance(folder / 'install')
+            results += play_all(folder / 'cases')
+            results += compare_events(folder / 'cases')
+    if not args or quick:
+        for owner, text in uncovered():
+            print(f'No case for {owner}: {text}')
+    if not args:
         results += suites()
-        for name in dict.fromkeys(row[1] for row in results):
-            print(f'{name:16}' + '  '.join(f'{agent} {status}' for status, found, agent, _ in results if found == name))
-        print()
     if quick:
-        print('Not run: the test suites, where the rules are played.')
-    for status, name, agent, detail in results:
-        if status != 'PASS':
+        print('Not run: the test suites.')
+    for status in ('SKIP', 'WAIT', 'GAP', 'FAIL'):
+        for _, name, agent, detail in [row for row in results if row[0] == status]:
             print(f'{status} {name} [{agent}]: {detail}')
-    count = [sum(row[0] == status for row in results) for status in ('PASS', 'FAIL', 'WAIT', 'SKIP')]
-    print(f'hook doctor: {count[0]} passed, {count[1]} failed, {count[2]} waiting, {count[3]} skipped in {time.perf_counter() - begun:.0f} s')
-    return 1 if count[1] else 0
+    count = {status: sum(row[0] == status for row in results) for status in ('PASS', 'FAIL', 'GAP', 'WAIT', 'SKIP')}
+    print(f'hook doctor: {count["PASS"]} passed, {count["FAIL"]} failed, {count["GAP"]} known gaps, {count["WAIT"]} waiting, {count["SKIP"]} skipped in {time.perf_counter() - begun:.0f} s')
+    return 1 if count['FAIL'] else 2 if count['GAP'] else 0
 
 
 if __name__ == '__main__':
-    sys.exit(main('--quick' in sys.argv[1:]))
+    sys.exit(main(sys.argv[1:]))

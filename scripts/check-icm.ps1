@@ -1,7 +1,10 @@
+param([string]$Root = (Split-Path -Parent $PSScriptRoot))
+
 $ErrorActionPreference = 'Stop'
 
-$repo = Split-Path -Parent $PSScriptRoot
-$linksScript = Join-Path $repo '_tools\links.py'
+$source = Split-Path -Parent $PSScriptRoot
+$repo = $Root
+$linksScript = Join-Path $source '_tools\links.py'
 if (-not (Test-Path -LiteralPath $linksScript)) {
     throw "Missing links checker at $linksScript"
 }
@@ -36,7 +39,7 @@ $docs = @(git -C $repo ls-files -co --exclude-standard -- '*.md' | Where-Object 
 if ($docs.Count -eq 0) {
     throw 'Git lists no documents to check.'
 }
-$steFindings = & $pythonExe -I (Join-Path $repo 'skills\asd-ste100\scripts\ste-lint.py') --disable passive-voice,present-perfect,synonym-rotation @($docs | ForEach-Object { Join-Path $repo $_ })
+$steFindings = & $pythonExe -I (Join-Path $source 'skills\asd-ste100\scripts\ste-lint.py') --disable passive-voice,present-perfect,synonym-rotation @($docs | ForEach-Object { Join-Path $repo $_ })
 if ($LASTEXITCODE -ne 0) {
     $steFindings
     exit 1

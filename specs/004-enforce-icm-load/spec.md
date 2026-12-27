@@ -142,7 +142,7 @@ The agent edits a file that is not a structure file. The hook does not ask for `
 - `PROGRESS.md` gets no exemption. The owner did not answer FR-012 of spec 002, thus the constitution applies as written. A new `PROGRESS.md` in this repo needs the skill. The current `PROGRESS.md` is in the commit, thus an edit of it does not need the skill.
 - An edit of an uncommitted structure file also needs the skill, also if it only changes a checkbox. The constitution permits such small edits only for a document.
 - If the skill is not installed, `STOP-ICM-LOAD` does not remind, because a load is not possible. `STOP-STE` does the same.
-- "This repo" is the folder that contains the hook source. A copy of the repo in another folder is a different project.
+- "This repo" is the Git repository that contains the hook source. This includes each of its worktrees, in any folder on the disk. A clone is a different project.
 - The file names `CONTEXT.md` and `AGENTS.md` count only in upper case, as the constitution writes them.
 - The two codes do not need `/speckit-clarify`. The constitution and the points above answer each question about the scope.
 
