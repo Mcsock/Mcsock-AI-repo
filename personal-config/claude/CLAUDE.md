@@ -30,11 +30,13 @@ Reference budgets per step: question 500–1,500 tokens, small edit 2,000–4,00
 - Read `~/.claude/skills/<skill>/SKILL.md` only when the task needs it. Not installed: find its path in `<MCSOCK_REPO>/personal-config/skills.json`. Design assets: `<MCSOCK_REPO>/design/`.
 - Prefer `~/.local/bin` CLIs when present (`rea`, `adb`, `apktool`, `rizin`, `objdump`, `graphify`, `um`, `specify`, `skillspector`, `agent-reach`, `cli-hub`) before heavy optional MCPs.
 
-### Delegating from Claude Code to Codex
-- Light work (small edits, lookups, quick checks): `--model gpt-6.2-sol --effort high`. Normal work: no model flags (default Astra 6.3 medium). Heavier work, such as both agents coding on one task: consider `--model gpt-6.3-astra --effort high`. These count as my explicit model choice; a model I name in a request wins.
-- Fast mode stays on (`service_tier` in `~/.codex/config.toml`). It has no surcharge through 2026-12-31, then costs 2x: from 2027-01-01, ask me once whether to keep it.
-- You lead; Codex reviews or takes delegated work in the same folder through OpenAI's plugin. Use `/codex:rescue` when stuck or for a second pass. `/codex:review` is mine to start: suggest it before a commit. Check each Codex finding before fixing it, never let both agents edit the same file at once, and leave the review gate off.
-- Setup, commands and limits: `<MCSOCK_REPO>/anti-claudex/codex.md`. If `codex` or the plugin is missing, say so and point there.
+### Delegating from Claude Code to Codex and Gemini
+- You lead. Codex and Gemini only cross-audit your work or take subagent-style tasks; they never delegate back. Small change: check it yourself. Before committing a significant change: suggest `/codex:review` or `/gemini:review`. Risky work (auth, data, money, large design): suggest `adversarial-review` from both. Stuck or a separable task: `/codex:rescue` or `/gemini:rescue`.
+- Gemini: no model flags unless I name one. It runs commands without network, so install packages yourself. Only the official `agy` with my own sign-in: never read its tokens, proxy it, switch accounts or skip permissions.
+- Codex light work (small edits, lookups, quick checks): `--model gpt-6.2-sol --effort high`. Normal work: no model flags (default Astra 6.3 medium). Heavier work, such as both agents coding on one task: consider `--model gpt-6.3-astra --effort high`. These count as my explicit model choice; a model I name in a request wins.
+- Codex fast mode stays on (`service_tier` in `~/.codex/config.toml`). It has no surcharge through 2026-12-31, then costs 2x: from 2027-01-01, ask me once whether to keep it.
+- Review commands are mine to start. Check each finding before fixing it, never let two agents edit the same file at once, and leave both review gates off.
+- Setup, commands and limits: `<MCSOCK_REPO>/anti-claudex/CONTEXT.md`. If `codex`, `agy` or a plugin is missing, say so and point there.
 
 ## 4. No Comments in Code
 - Write no comments or docstrings in source code. Keep only directives the runtime or compiler requires (shebang, requested pragma).
