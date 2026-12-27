@@ -1,14 +1,11 @@
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
 import re
 import sys
-import tempfile
 import textwrap
 import time
-import tokenize
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -30,26 +27,23 @@ REPL = re.compile(r'^mcp__(?:node|cua)_repl__js$')
 VIEWER = re.compile(r'^mcp__.*(?:__take_screenshot|__desktop_screenshot|canva_+(?:read_design|get_design_pages)|_get_slide_thumbnail)$')
 IMAGE_TYPE, IMAGE_DATA = r'"type\\*":\s*\\*"(?:input_)?image\\*"', r'"(?:data|image_url)\\*":\s*\\*"[^"\\]'
 IMAGE = re.compile(f'{IMAGE_TYPE}[^{{}}]*{IMAGE_DATA}|{IMAGE_DATA}[^{{}}]*{IMAGE_TYPE}')
-WATCH = '|'.join((r'^(Bash|apply_patch|view_image|read_file|Skill|mcp__.*' + rules.DESIGN_TOOL.pattern.rstrip('$') + ')$',
+WATCH = '|'.join((r'^(Bash|apply_patch|mcp__.*' + rules.DESIGN_TOOL.pattern.rstrip('$') + ')$',
                   *(tool.pattern for tool in (CANVA, DRIVE, IMAGE_GEN, REPL))))
 RESEARCH_TOOL = re.compile(r'^mcp__.*(?:web_run|web_?search\w*|(?:query|search)[-_]docs|get[-_]doc|github_+(?:fetch_file|search\w*)'
                            r'|search_(?:code|repositories|issues|pull_requests))$')
 BROWSE_TOOL = re.compile(r'^mcp__.*(?:new_page|navigate(?:_page)?|tab_new)$')
-WATCH_POST = '|'.join((WATCH, VIEWER.pattern, RESEARCH_TOOL.pattern, BROWSE_TOOL.pattern))
-WEB_FETCH = re.compile(r'(?i)(?:^|[;&|(\n])\s*(?:\$\w+\s*=\s*)?(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b[^\n;|]*https?://(?!localhost|127\.)')
+WATCH_POST = '|'.join((WATCH, r'^(view_image|read_file|Skill)$', VIEWER.pattern, RESEARCH_TOOL.pattern, BROWSE_TOOL.pattern))
+WEB_FETCH = re.compile(r'(?i)(?:^|[;&|(\n])[ \t]*(?:\$\w+\s*=\s*)?(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b[^\n;|]*https?://(?!localhost|127\.)')
 SEARCH_FAILED = re.compile(r"(?im)^curl: \(\d+\)|^error connecting to|^gh: |^HTTP(?:/[\d.]+)? [45]\d\d\b|: command not found\s*$"
                            r"|^(?:\x1b\[[\d;]*m)*(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm) ?: "
                            r"|\bThe term '[^'\n]+' is not recognized as|^'[^'\n]+' is not recognized as an internal")
 WEB_RECORD = re.compile(r'(?i)web.?search')
 HEADER = re.compile(r'^\*\*\* (Add|Update|Delete) File: (.+)$', re.M)
-READ = re.compile(r'(?i)(?:^|[;&|(\n])\s*(?:Get-Content|cat|type|gc|more|head|tail|sed|bat|rg|Select-String)\s+([^\n;|]+)')
-QUERY = re.compile(r'(?i)(?:^|[;&|(\n])\s*(?:&\s+)?(?:["\x27]?[^\n;|]*[\\/])?graphify(?:\.cmd|\.exe)?["\x27]?\s+query\s+\S')
+RG_VALUE = re.compile(r'''(?<!\S)(?:-[gtTABCm]|--(?:i?glob|type|type-not|max-count|context))\s+(?:"[^"]*"|'[^']*'|\S+)''')
+QUERY = re.compile(r'(?i)(?:^|[;&|(\n])[ \t]*(?=\S)(?:&\s+)?(?:["\x27]?[^\n;|]*[\\/])?graphify(?:\.cmd|\.exe)?["\x27]?\s+query\s+\S')
 STATUS = re.compile(r'(?im)^(?:Process exited with code |Exit code:\s*)(-?\d+)\b')
-TEST_FAILED = re.compile(r'(?im)\b[1-9]\d* (?:failed|failures?|errors?)\b|(?<!expected )\b(?:failures|errors)=[1-9]|^\s*(?:--- )?FAIL(?:ED)?\b'
-                         r'|\bresult: FAILED\b|^npm (?:ERR!|error)|^Traceback |command not found|is not recognized'
-                         r'|^(?:[^a-z\s]\s*)?fail [1-9]|\bno tests ran\b')
-NOT_READ = re.compile(r'(?is)cannot find path .{1,400}?because it does not exist|[^\n]*no such file or directory')
-PS_PATH = re.compile(r'''(?i)(?:^|[;|\n])\s*(?:Set-Content|Add-Content|Out-File|Remove-Item|Clear-Content)\s+(?:-(?:LiteralPath|Path|FilePath)\s+)?("[^"\n]+"|'[^'\n]+'|[^\s;|]+)''')
+NOT_READ = re.compile(r'(?ims)cannot find path .{1,400}?because it does not exist|^[^\n]*?no such file or directory')
+PS_PATH = re.compile(r'''(?i)(?:^|[;|\n])[ \t]*(?:Set-Content|Add-Content|Out-File|Remove-Item|Clear-Content)\s+(?:-(?:LiteralPath|Path|FilePath)\s+)?("[^"\n]+"|'[^'\n]+'|[^\s;|]+)''')
 
 
 RESEARCH = ('research a reference first (built-in web search, Context7, gh search, official docs, or for an offline task the '
@@ -83,17 +77,15 @@ def patches(command, cwd):
         yield path, old, new, match[1] == 'Add'
 
 
+def search_files(text):
+    words = re.findall(r'''"[^"]*"|'[^']*'|[^\s'"]+''', RG_VALUE.sub(' ', text))
+    if '--files' in words:
+        return ''
+    return ' '.join([word for word in words if word[0] != '-'][1:])
+
+
 def comment_tokens(text, ext):
-    text = textwrap.dedent(text)
-    found = rules.comments(text, ext)
-    if ext == 'py' and not found and '#' in text:
-        try:
-            for token in tokenize.generate_tokens(io.StringIO(text).readline):
-                if token.type == tokenize.COMMENT and not rules.KEEP_HASH.match(token.string):
-                    found[token.string] += 1
-        except (SyntaxError, tokenize.TokenError):
-            pass
-    return found
+    return rules.comments(textwrap.dedent(text), ext)
 
 
 def look(tool, given, cwd, session):
@@ -181,7 +173,7 @@ def scan_searches(log, turn):
     known, session, odd = False, False, False
     with open(log, 'rb') as file:
         for line in file:
-            if b'"session_meta"' not in line and not re.search(rb'(?i)web.?search', line):
+            if b'"session_meta"' not in line and not (b'web' in (low := line.lower()) and re.search(rb'web.?search', low)):
                 continue
             try:
                 row = json.loads(line)
@@ -236,10 +228,7 @@ class Session:
             self.flag(name).unlink(missing_ok=True)
 
     def start(self):
-        if rules.STATE.is_dir():
-            for path in rules.STATE.iterdir():
-                if path.is_file() and path.stat().st_mtime < time.time() - 2592000:
-                    path.unlink(missing_ok=True)
+        rules.clean_state()
         source = self.data.get('source')
         if source in ('compact', 'clear', 'fork', 'startup'):
             self.clear(*rules.CODE_SKILLS, 'design', 'ui-ux-pro-max', 'icm-architect')
@@ -276,9 +265,11 @@ class Session:
     def before(self):
         paths, looks, comments = changes(self.data)
         missing = []
+        direct, guessed = rules.writes(self.data['tool_name'], self.data.get('tool_input') or {}, self.cwd)
+        named = set(guessed) - set(direct)
         for path in paths:
             parts = path.relative_to(rules.REPO).parts if path.is_relative_to(rules.REPO) else ()
-            if len(parts) >= 2 and parts[0].lower() in rules.SHELVES and (len(parts) > 2 or path.is_dir()):
+            if path not in named and len(parts) >= 2 and parts[0].lower() in rules.SHELVES and (len(parts) > 2 or path.is_dir()):
                 return 'Vendored upstream files are read-only. Use the upstream sync workflow.'
             if path.name == 'CONTEXT.md' and not path.exists() and not self.seen('icm-architect'):
                 missing.append('read icm-architect/SKILL.md')
@@ -291,8 +282,8 @@ class Session:
             if feature := rules.spec(code):
                 if (feature / 'spec.md').is_file() and not self.seen(f'spec:{feature}'):
                     missing.append(f'read {(feature / "spec.md").as_posix()}')
-            if not self.seen(f'graph:{self.root}') and rules.graphify_cli():
-                if graph := rules.large(code, self.sid):
+            if not self.seen(f'graph:{self.root}'):
+                if (graph := rules.large(code, self.sid)) and rules.graphify_cli():
                     missing.append(graph)
         if gap == 'none':
             missing.append(RESEARCH)
@@ -313,39 +304,51 @@ class Session:
             return f'No research was seen for this task. If there was none, {RESEARCH}. If you already searched, retry unchanged.'
         if code and comments:
             key = 'comment:' + self.data['tool_input']['command']
-            if not self.seen(key):
+            if self.seen(key):
+                for line in comments:
+                    self.save(f'comment ok|{line}')
+            else:
                 self.save(key)
                 return 'Remove new comments or docstrings. Retry unchanged only for explicit user requests, required directives or false positives.'
 
-    def record_reads(self, text):
+    def record_reads(self, text, whole=True):
         text = text.replace('\\', '/').lower()
         words = text.split()
         if '--files' not in words and any(rules.LIBRARY.search('/' + word) for word in words if word[0] not in '!-'):
             self.researched()
         for name in (*rules.CODE_SKILLS, 'icm-architect', *rules.DESIGN_SKILLS):
-            if re.search(rf'(?<![\w-]){re.escape(name)}/skill\.md\b', text):
+            if whole and re.search(rf'(?<![\w-]){re.escape(name)}/skill\.md\b', text):
                 self.save(name)
                 if name in rules.DESIGN_SKILLS:
                     self.save('design')
         if rules.DESIGN_GUIDE.search(text) or STYLE_GUIDE.search(text) or rules.CRAFT in text:
             self.save('design')
         if 'spec.md' in text and (feature := rules.spec(self.cwd)):
-            if f'{feature.name.lower()}/spec.md' in text or feature == self.cwd:
+            root = rules.above(feature, '.specify') or feature.parent
+            if rules.names_file(text, root.as_posix(), (feature / 'spec.md').relative_to(root).as_posix()) or feature == self.cwd:
                 self.save(f'spec:{feature}')
         if 'design.md' in text or 'master.md' in text:
             doc = rules.design_doc(self.cwd)
-            if doc and doc.lower() in text:
+            if doc and rules.names_file(text, self.root.as_posix(), doc):
                 self.save(f'doc:{self.root / doc}')
 
     def after(self):
-        if not success(self.data.get('tool_response')):
-            return
         tool = self.data['tool_name']
         given = self.data.get('tool_input') or {}
+        output = output_text(self.data.get('tool_response'))
+        ok = success(self.data.get('tool_response'))
+        tested = rules.test_result(given.get('command', ''), output, ok) if tool == 'Bash' else None
+        if tested is False:
+            self.clear('tested')
+        if not ok:
+            return
         paths, looks, _ = changes(self.data)
         if any(rules.is_code(path) for path in paths):
             self.save('edited')
             self.save('coded')
+            root = rules.git_root(self.cwd)
+            if root and any(rules.is_code(path) and not path.is_relative_to(root) for path in paths):
+                self.save('outside')
             self.clear('tested', 'diff')
             if feature := rules.spec(self.cwd):
                 self.save(f'edited|{feature}')
@@ -356,21 +359,24 @@ class Session:
             self.clear('visual')
         if tool == 'Bash':
             command = given.get('command', '')
-            output = output_text(self.data.get('tool_response'))
-            absent = re.sub(r'\s*\n[\s|]*', '', '\0'.join(NOT_READ.findall(output))).replace('\\', '/').lower()
-            for hit in READ.finditer(command):
-                words = re.findall(r'''[^\s'",]+''', hit[1].replace('\\', '/').lower())
-                self.record_reads(' '.join(word for word in words if '/'.join(word.split('/')[-2:]) not in absent))
-            if QUERY.search(command):
+            hits = list(rules.READ.finditer(command))
+            absent = hits and re.sub(r'\s*\n[\s|]*', '', '\0'.join(NOT_READ.findall(output))).replace('\\', '/').lower()
+            for hit in hits:
+                given_words = search_files(hit[1]) if re.match(r'\W*rg\s', hit[0], re.I) else hit[1]
+                words = re.findall(r'''[^\s'",]+''', given_words.replace('\\', '/').lower())
+                rest = command[hit.start(1):].split('\n')[0].split(';')[0].split('&&')[0]
+                self.record_reads(' '.join(word for word in words if '/'.join(word.split('/')[-2:]) not in absent),
+                                  not rules.FEW_LINES.search(hit[0] + rest))
+            if QUERY.search(command) and not SEARCH_FAILED.search(output):
                 self.save(f'graph:{self.root}')
-            if not paths:
-                if rules.TEST_RUN.search(command) and not TEST_FAILED.search(output):
-                    self.save('tested')
-                if rules.DIFF_VIEW.search(command):
-                    self.save('diff')
-            if not SEARCH_FAILED.search(output) and (WEB_FETCH.search(command) or rules.does('Bash', given, 'research')):
+            for name in rules.diff_files(command, output):
+                self.save('diff')
+                self.save(f'viewed|{name}')
+            if tested:
+                self.save('tested')
+            if (WEB_FETCH.search(command) or rules.does('Bash', given, 'research')) and not SEARCH_FAILED.search(output):
                 self.researched()
-        elif RESEARCH_TOOL.search(tool) or BROWSE_TOOL.search(tool) and rules.OUTSIDE.search(json.dumps(given)):
+        elif RESEARCH_TOOL.search(tool) or BROWSE_TOOL.search(tool) and rules.outside(given):
             self.researched()
         elif tool == 'read_file':
             self.record_reads(str(given.get('path') or given.get('file_path') or ''))
@@ -378,19 +384,35 @@ class Session:
             self.record_reads(str(given.get('skill', '')).split(':')[-1] + '/SKILL.md')
 
     def stop(self):
+        root = rules.git_root(self.cwd)
+        state = rules.work_state(root) if root and rules.base_file(self.sid, root).exists() else None
+        problems = []
+        if state:
+            problems = rules.check_code(self.sid, root, state, self.when('tested'), lambda name: self.when(f'viewed|{name}'),
+                                        self.skipped, self.when('outside'))
+            self.clear('edited', 'outside')
         if self.data.get('stop_hook_active'):
-            return
-        problems = rules.stale_tasks(self.data)
+            return self.block(problems)
+        problems += rules.stale_tasks(self.data)
         if self.seen('edited'):
             if not self.seen('tested'):
-                problems.append('Run targeted tests.')
-            if not self.seen('diff'):
-                problems.append('Review the final diff with git diff.')
+                problems.append('Run targeted tests and show that they pass.')
             self.clear('edited')
         if self.seen('visual'):
             problems.append('View an image of the rendered design (view_image or a screenshot).')
             self.clear('visual')
-        problems.extend(rules.repo_problems(self.data))
+        problems.extend(rules.repo_problems(self.data, state if root == rules.REPO else None))
+        return self.block(problems)
+
+    def when(self, name):
+        found = rules.stamp(self.flag(name))
+        return found[0] if found else 0
+
+    def skipped(self):
+        left = [f'read {skill}/SKILL.md' for skill in rules.CODE_SKILLS if not self.seen(skill) and installed_skill(skill)]
+        return left + ([] if self.seen('research') or self.research_gap() != 'none' else ['research a reference'])
+
+    def block(self, problems):
         if problems:
             return {'decision': 'block', 'reason': ' '.join(problems) + ' Explain any check that does not apply or cannot run.'}
 
@@ -400,6 +422,9 @@ class Session:
             reason = self.before()
             if reason:
                 return {'hookSpecificOutput': {'hookEventName': event, 'permissionDecision': 'deny', 'permissionDecisionReason': reason}}
+            tool, command = self.data['tool_name'], (self.data.get('tool_input') or {}).get('command', '')
+            if tool == 'apply_patch' or tool == 'Bash' and not rules.harmless(command):
+                rules.keep_base(self.sid, self.cwd)
         elif event == 'PostToolUse':
             self.after()
         elif event == 'SessionStart':
@@ -415,6 +440,7 @@ def configure(install):
     hooks = config.setdefault('hooks', {})
     group_command = ''
     if install:
+        import py_compile
         files = {name: (HERE / name).read_bytes() for name in ('codex_hooks.py', 'rule_hooks.py')}
         files['repo.txt'] = str(REPO).encode()
         version = hashlib.sha256(b'\0'.join(files.values())).hexdigest()[:16]
@@ -427,6 +453,7 @@ def configure(install):
                     raise ValueError(f'Unexpected file at {path}')
             else:
                 path.write_bytes(content)
+        py_compile.compile(str(folder / 'rule_hooks.py'))
         python = Path(sys.executable).as_posix()
         executable = f'"{python}"' if ' ' in python else python
         group_command = f'{executable} -I -B -X utf8 "{(folder / "codex_hooks.py").as_posix()}" run'
@@ -455,19 +482,11 @@ def configure(install):
     if content == original or not install and json.loads(original) == config:
         print('No changes')
         return
-    with tempfile.NamedTemporaryFile(dir=HOME, delete=False) as f:
-        f.write(content)
-        temp = Path(f.name)
-    try:
-        if (target.read_bytes() if target.exists() else None) != original:
-            raise ValueError('hooks.json changed during installation')
-        if original is not None:
-            backup = HOME / f'hooks.json.{time.time_ns()}.bak'
-            backup.write_bytes(original)
-            print('Backup:', backup)
-        temp.replace(target)
-    finally:
-        temp.unlink(missing_ok=True)
+    if original is not None:
+        backup = HOME / f'hooks.json.{time.time_ns()}.bak'
+        backup.write_bytes(original)
+        print('Backup:', backup)
+    rules.replace_file(target, original, content)
     print('Updated:', target)
     if install:
         print('Review SessionStart, PreToolUse, PostToolUse and Stop with /hooks in Codex.')

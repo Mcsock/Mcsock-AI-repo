@@ -40,3 +40,17 @@
 - Codex analysed the gaps and reviewed the fix, both read-only. Four of its seven findings were fixed with tests. Skipped: malformed connector input, text-only `view_image` success, a rare Sheets field mask. Verified: 29 Codex and 47 Claude tests, ICM check, replay of real past calls.
 - Approved by the owner. Two real `codex exec` sessions: a CSS edit was refused, passed after the guide was read, and Stop held until a Chrome DevTools screenshot was viewed; a Canva `edit_design` call with a fake transaction was refused, then passed the hook (exec mode cancelled it, no design touched).
 - Open: no successful Canva edit, Google or image generation call seen live; `merge_designs` and live Office control are not covered. The research gate missed `github__fetch_file` and `github__search_commits` (real names use a double underscore); fixed with tests, reinstalled and approved again by the owner.
+
+## 2026-12-27 Hook audit with Codex
+- Claude and Codex (Astra 6.3 high through the plugin, now tried) audited `rule_hooks.py` and `codex_hooks.py`; Codex then reviewed the fixes. Main faults fixed: a quadratic regex that stalled `PostToolUse` for over 30 s on a 110 KB line, script writes into upstream folders that passed, install or uninstall removing other hooks of the same group, refused edits recorded as made, a failed `git` marking a project small, and `$TEMP` paths taken for project code.
+- Speed per call: Claude 200 to 85 ms, Codex 125-139 to 97 ms. Counting this repo's code files: 3.3 to 0.17 s.
+- Verified: 57 Claude hook tests, 36 Codex hook tests, 33 Doctor tests, ICM check. Not verified: the new `args` form in a real Claude session.
+- Both installed on 2026-12-27; the installed commands pass simulated events. Known and left: a later `cd` shifts an earlier relative script path; two same-size edits of `rule_hooks.py` within one second can run the older bytecode.
+
+## 2026-12-27 Stricter Stop check
+- Request: fewer cases slip through, with Codex (Astra 6.3 high). The Stop check now compares code files with a Git snapshot, so edits by formatters, scripts and subagents are seen. It needs a passing test and a full diff per file after the last change, and reports new comments and skipped steps. Shared by both hooks.
+- Codex listed the gaps first, then reviewed the change: 10 findings. Fixed with tests, except that new and deleted files still need no diff view, and an earlier test can count for a deletion.
+- Cost: about 0.45 s once per editing request in this repo; other calls stay at 88 ms (Claude) and 101 ms (Codex).
+- Verified: 74 Claude and 39 Codex hook tests, ICM check; the new check fired correctly in the live Claude session.
+- Approved by the owner. One real `codex exec` session, told only to run a script that edits code: the Git comparison found the edited file, the test run and full diff it made were credited, and Stop held once for the missing research step.
+- Known: library source printed by `python -c` with `inspect.getsource` is not recognised as research, so Stop can remind once without need.

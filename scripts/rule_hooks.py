@@ -1,17 +1,11 @@
-import ast
 from collections import Counter
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
 import re
-import shutil
-import subprocess
 import sys
-import tempfile
 import time
-import tokenize
 
 REPO = Path(__file__).resolve().parent.parent
 SKILLS = Path.home() / '.claude/skills'
@@ -33,18 +27,19 @@ CODE = SLASH | HASH | BATCH | {'py', 'ipynb', 'css', 'scss', 'html', 'vue', 'sve
 
 EXT = '(?:' + '|'.join(sorted(CODE - BARE, key=len, reverse=True)) + r')(?![\w.])'
 BARE_NAME = r'(?:Dockerfile|Makefile)(?![\w.])'
-TARGET = (rf'''("[^"\n]*\.{EXT}"|'[^'\n]*\.{EXT}'|[^\s'"|;&<>()]+\.{EXT}'''
-          rf'''|(?:[^\s'"|;&<>()]*[\\/])?(?<![\w.-]){BARE_NAME})''')
+WORD = r'''(?<![^\s'"|;&<>()])'''
+TARGET = (rf'''("[^"\n]*\.{EXT}"|'[^'\n]*\.{EXT}'|{WORD}[^\s'"|;&<>()]+\.{EXT}'''
+          rf'''|(?:{WORD}[^\s'"|;&<>()]*[\\/])?(?<![\w.-]){BARE_NAME})''')
 SHELL_WRITES = [re.compile(pattern + TARGET, re.I) for pattern in (
     r'(?<![\d&=-])>>?\s*', r'\btee\s+(?:-a\s+)?', r'\bsed\s[^|;&\n]*?-i[^|;&\n]*?\s',
     r'\b(?:Set-Content|Add-Content|Out-File)\b[^|;\n]*?\s', r'\bNew-Item\b(?=[^|;\n]*-Value)[^|;\n]*?\s')]
-SHELL_WRITES.append(re.compile(r'(?:^|[;&|(\n])\s*(?:cp|mv|copy|move|Copy-Item|Move-Item)\s[^|;&\n]*?(?<=\s)' + TARGET
+SHELL_WRITES.append(re.compile(r'(?:^|[;&|(\n])[ \t]*(?:cp|mv|copy|move|Copy-Item|Move-Item)\s[^|;&\n]*?(?<=\s)' + TARGET
                                + r'(?=\s*(?:$|[;&|\n)]))', re.I))
-PATCH = re.compile(r'(?:^|[;&|(\n])\s*(?:git\s+apply|patch)\b(?![^|;&\n]*--(?:check|stat|numstat|dry-run))([^|;&\n]*)')
+PATCH = re.compile(r'(?:^|[;&|(\n])[ \t]*(?:git\s+apply|patch)\b(?![^|;&\n]*--(?:check|stat|numstat|dry-run))([^|;&\n]*)')
 SCRIPT_WRITE = re.compile(r'''\.write_(?:text|bytes)\(|\bopen\([^)\n]*,\s*['"][wa]|WriteAllText\(|writeFileSync\(''')
-LITERAL_WRITE = re.compile(r'''(?:\bopen\(\s*(?=['"][^'"\n]*['"]\s*,\s*['"][wa])|\bPath\((?=[^)\n]*\)\.write_)'''
+LITERAL_WRITE = re.compile(r'''(?:\bopen\(\s*r?(?=['"][^'"\n]*['"]\s*,\s*['"][wa])|\bPath\(\s*r?(?=[^)\n]*\)\.write_)'''
                            r'''|WriteAllText\(\s*|writeFileSync\(\s*)['"]([^'"\n]+)['"]''')
-PATH_NAME = re.compile(r'''\b(\w+)\s*=\s*(?:pathlib\.)?Path\(\s*['"]([^'"\n]+)['"]\s*\)''')
+PATH_NAME = re.compile(r'''\b(\w+)\s*=\s*(?:pathlib\.)?Path\(\s*r?['"]([^'"\n]+)['"]\s*\)''')
 VARIABLE_WRITE = re.compile(r'''\bopen\(\s*(\w+)\s*,\s*['"][wa]|(?:WriteAllText|writeFileSync)\(\s*\$?(\w+)\s*,''')
 VARIABLE_VALUE = re.compile(r'''\b(\w+)\s*(?:\+=|=(?!=)[ \t]*(?:Join-Path\s+(?:\([^)\n]*\)|\S+)\s+)?'''
                             r'''(?:(['"])([^'"\n]+)\2[ \t]*(?=$|[;\r\n)]))?)''', re.M)
@@ -61,20 +56,41 @@ SYNTAX = {kind: re.compile(f'{quoted}|(?P<comment>{found})', re.S | re.M | re.I)
     ('hash', PLAIN, r'<\#.*?\#>|(?<![^\s;])\#[^\n]*'), ('sql', PLAIN, r'--[^\n]*|/\*.*?\*/'),
     ('lua', PLAIN, r'--\[\[.*?\]\]|--[^\n]*'), ('batch', r'(?!)', r'^[ \t]*(?:@?rem\b|::)[^\n]*'),
     ('html', r'(?!)', r'<!--.*?-->'))}
-TEST_RUN = re.compile(r'(?:^|[;&|(\n])\s*(?:\w+=\S+\s+)*(?:(?:npx|bunx)\s+|[^|;&\n]{1,200}?\s(?:run|exec|-m)\s+(?:\S+\s+){0,6}?)?'
+TEST_RUN = re.compile(r'(?:^|[;&|(\n])[ \t]*(?:\w+=\S+\s+)*(?:(?:npx|bunx)\s+|[^|;&\n]{1,200}?\s(?:run|exec|-m)\s+(?:\S+\s+){0,6}?)?'
                       r'''["']?(?:[^\s"']*[\\/])?(?:pytest|unittest|vitest|jest|ctest|rspec|phpunit)\b'''
                       r'|\b(?:npm|pnpm|yarn|bun|go|cargo|dotnet|mix|flutter|deno|make|mvn|gradle|gradlew)\b[^|;&\n]*\btest\b'
-                      r'''|\b(?:python[\d.]*|py|node)(?:\.exe)?["']?\s+(?:-\S+\s+)*\S*test\S*\.(?:py|m?js|ts)\b'''
+                      r'''|\b(?:python[\d.]*|py|node)(?:\.exe)?["']?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\S+\s+)*\S*test\S*\.(?:py|m?js|ts)\b'''
                       r'|\bnode\s+--test\b|-File\s+\S*(?:test|check)\S*\.ps1\b', re.I)
-DIFF_VIEW = re.compile(r'\bgit\b[^|;&\n]*\s(?:diff|show)\b|\bgh\s+pr\s+diff\b')
+TEST_LIST = re.compile(r'\s--(?:collect-only|co|version|help|list(?:Tests)?)(?![\w-])|\s-h(?![\w-])')
+NOT_A_RUN = re.compile(r'[ \t]*(?:git|printf|pip\d?|write-output|write-host)\b', re.I)
+DIFF_VIEW = re.compile(r'\bgit\b[^|;&\n]*\s(?:diff\b(?![^|;&\n]*\s--quiet)|show\b(?!(?:(?!\s--\s)[^|;&\n])*\s["\x27]?[^\s:"\x27-][^\s:"\x27]+:))|\bgh\s+pr\s+diff\b')
+TEST_FAILED = re.compile(r'(?im)\b[1-9]\d* (?:failed|failures?|errors?)\b|(?<!expected )\b(?:failures|errors)=[1-9]|^[ \t]*(?:--- )?FAIL(?:ED)?\b'
+                         r'|\bresult: FAILED\b|^npm (?:ERR!|error)|^Ran 0 tests\b|\bcollected 0 items\b|^No tests? (?:found|files)'
+                         r'|^(?:[^a-z\s]\s*)?fail [1-9]|\bno tests ran\b')
+NOT_STARTED = re.compile(r'(?m)^Traceback |command not found|is not recognized')
+TEST_PASSED = re.compile(r'(?im)\b[1-9]\d* (?:tests? )?(?:passed|passing|pass|ok)\b|^[ \t]*OK\b|^ok\s|\btest result: ok\b|^[ \t]*PASS\b|\bpass [1-9]'
+                         r'|\bBUILD SUCCESS|\bPassed!|\bbad 0\b')
+DIFF_FILE = re.compile(r'(?m)^diff --(?:git "?[a-z]/.* "?[a-z]/|cc |combined )(.+?)"?\r?$')
+CUT_OUTPUT = re.compile(r'(?im)^(?![-+ @])[^\n]*(?:output (?:too large|omitted)|truncated output)|\u2026 ?\d+ (?:tokens|chars|lines) truncated')
+PIPE = re.compile(r'(?<!\|)\|(?!\|)(?!\s*(?:cat|tee|less|more)\b)\s*(?:head\s+-(?:n\s*)?(\d+))?')
+SAVED = re.compile(r'Full output saved to: (\S[^\n]*?\.txt)')
+BACKGROUND = re.compile(r'background (?:with ID: |\(ID: )(\w+)\)?.*?Output is being written to: (.+?\.output)', re.S)
+READ = re.compile(r'(?i)(?:^|[;&|(\n])[ \t]*(?:Get-Content|cat|type|gc|more|head|tail|sed|bat|rg|Select-String)\s+([^\n;|]+)')
+FEW_LINES = re.compile(r'(?i)\b(?:head|tail)\s+-(?:n\s*)?[1-4]?\d\b|-(?:TotalCount|Tail|First|Last)\s+[1-4]?\d\b')
+HARMLESS = re.compile(r"""(?i)[ \t\r]*(?:$|(?:cd|ls|dir|pwd|cat|head|tail|rg|grep|wc|which|where|type|echo|sort|uniq(?=(?:\s+-\w+)*\s*$)|cut|jq|stat|date|true|sleep|test
+    |Get-(?:Content|ChildItem|Item|Location|Command|Date)|Select-(?:String|Object)|Test-Path|Set-Location|Format-\w+|Measure-Object|sed\s+-n
+    |gh\s+(?:search|repo\s+view|(?:pr|run|issue)\s+(?:view|list|diff|checks|status))|graphify\s+query
+    |git\s+(?:-C\s+\S+\s+|--no-pager\s+)*(?:status|log|diff|show|blame|branch|rev-parse|ls-files|grep|remote|describe))(?:\s|$))""".replace('\n    ', ''))
+NO_FILE = re.compile(r'\d?>\s*(?:/dev/null|&\d|\$null)')
 HEREDOC = re.compile(r"""<<-?\s*(['"]?)(\w+)\1([^\n]*)\n(.*?)^\s*\2[ \t]*$""", re.S | re.M)
 ASSIGN = re.compile(r"""(?:^|[;&\s])(?:export\s+|\$)?(\w+)\s*=\s*("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
-MOVE = re.compile(r"""(?:^|[;&(\n])\s*(?:cd|Set-Location)\s+("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
-CALL = r'(?:^|[;&|(\n])\s*(?:\S*/)?'
+MOVE = re.compile(r"""(?:^|[;&(\n])[ \t]*(?:cd|Set-Location)\s+("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
+CALL = r'(?:^|[;&|(\n])[ \t]*(?:\S*/)?'
 SEARCH = re.compile(CALL + r'''(?:gh\s+search|gh\s+api\s+\S*(?:search|repos)|yt-dlp|opencli|mcporter|(?:npx\s+)?ctx7
     |agent-reach(?:\.exe)?\s+(?!doctor|install|-)|curl\s[^\n;|]*https?://(?!localhost|127\.))'''.replace('\n    ', ''))
 GRAPH = re.compile(CALL + r'graphify(?:\.exe)?\s+(?!update|extract|install|hook|-)\w')
 OUTSIDE = re.compile(r'https?://(?!localhost|127\.|\[::1\])')
+BARE_ADDRESS = re.compile(r'(?!localhost|127\.)[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)')
 LIBRARY = re.compile(r'[\\/](?:site-packages|node_modules|c?python[\w.-]*[\\/]lib|lib[\\/]python[\d.]+)[\\/]', re.I)
 DESIGN_TOOL = re.compile(r'__(edit-design[\w-]*|create-design(?:-from-brand-template)?|generate-image|use_figma|html_to_figma'
                          r'|generate_(?:figma_design|diagram|image|vector_illustration)|update_(?:presentation|doc|spreadsheet))$')
@@ -100,8 +116,10 @@ THEME = re.compile(r'(?:theme|tokens)[\w.-]*\.json$', re.I)
 STYLE = re.compile(r'\b(?:fg|bg|text|hover|border|button)_color\s*=|\.(?:grid|pack|place|geometry|setStyleSheet)\('
                    r'|\b(?:className|class|style|corner_radius|font|pad[xy]|sticky|background|foreground)\s*='
                    r'|\bstyle\.(?:configure|map)\(')
-GUI = re.compile(r'^\s*(?:import|from)\s+(?:customtkinter|tkinter|PyQt\d|PySide\d|kivy|wx|flet|nicegui|streamlit|dearpygui)\b', re.M)
+GUI = re.compile(r'^[ \t]*(?:import|from)\s+(?:customtkinter|tkinter|PyQt\d|PySide\d|kivy|wx|flet|nicegui|streamlit|dearpygui)\b', re.M)
 MARKUP = re.compile(r'<[A-Za-z][\w.]*[\s/>]')
+BOOT = ('import os, sys; path, mode = sys.argv[1:]; found = os.path.isfile(path); sys.path.insert(0, os.path.dirname(path)); '
+        'found and __import__("rule_hooks").main(mode)')
 INLINE_SCRIPT = re.compile(r'(?ms)^# /// \w+$.*?^# ///$')
 
 
@@ -115,28 +133,100 @@ def set_mark(path):
     path.touch()
 
 
-def finished_calls(log):
-    watch, waiting = [b'"tool_use"', b'<command-name>', b'"compact_boundary"', b'"human"'], {}
+def clean_state():
+    for old in STATE.glob('*'):
+        try:
+            if old.is_file() and time.time() - old.stat().st_mtime > 30 * 86400:
+                old.unlink()
+        except OSError:
+            continue
+
+
+def moment(line):
+    found = re.search(rb'"timestamp":\s*"([\d-]+T[\d:.]+)Z"', line)
+    if not found:
+        return 0
+    from datetime import datetime, timezone
+    return int(datetime.fromisoformat(found[1].decode()).replace(tzinfo=timezone.utc).timestamp() * 1000) * 1_000_000
+
+
+def tail_of(path):
+    try:
+        with open(path, 'rb') as file:
+            file.seek(max(0, os.path.getsize(path) - 400_000))
+            return file.read().decode('utf-8', 'replace')
+    except OSError:
+        return ''
+
+
+def harmless(command):
+    plain = NO_FILE.sub('', command)
+    return not re.search(r'[>`]|\$\(|<\(|\s--output\b|\bsed\b.*\s-\w*i|\bsort\b.*\s-\w*o', plain) and all(HARMLESS.match(part) for part in re.split(r'[;&|\n]+', plain))
+
+
+def test_result(command, text, ok=True):
+    command = HEREDOC.sub('', command)
+    if not ran_tests(command):
+        return None
+    shown = bool(TEST_PASSED.search(text))
+    if TEST_FAILED.search(text) or not shown and NOT_STARTED.search(text):
+        return False
+    if not ok:
+        return None if shown else False
+    return True if shown or not re.search(r'(?<!\|)\|(?!\|)|>', NO_FILE.sub('', command)) else None
+
+
+def diff_files(command, text):
+    command = HEREDOC.sub('', command)
+    cuts = [PIPE.search(re.split(r'[;\n]|&&', command[view.end():])[0]) for view in DIFF_VIEW.finditer(command)]
+    if not cuts or CUT_OUTPUT.search(text) or any(cut and not (cut[1] and text.count('\n') < int(cut[1])) for cut in cuts):
+        return []
+    return [unquote(name) for name in DIFF_FILE.findall(text)]
+
+
+def unquote(name):
+    if '\\' not in name:
+        return name
+    try:
+        return name.encode('latin-1').decode('unicode_escape').encode('latin-1').decode('utf-8')
+    except UnicodeError:
+        return name
+
+
+def ran_tests(command):
+    return any(TEST_RUN.search(part) and not (TEST_LIST.search(part) or NOT_A_RUN.match(part) or HARMLESS.match(part))
+               for part in re.split(r'[;&|\n]', command))
+
+
+def finished_calls(log, failed=False):
+    when, running, watch, waiting = 0, {}, [b'"tool_use"', b'<command-name>', b'"compact_boundary"', b'"human"'], {}
     with log.open('rb') as file:
         for line in file:
             if not any(word in line for word in watch):
                 continue
+            for task in [task for task in running if b'<task-id>' + task in line and b'exit code' in line]:
+                call, output, begun = running.pop(task)
+                watch.remove(task)
+                ok = b'exit code 0' in line
+                if ok or failed:
+                    yield *call, False, ('' if ok else 'Exit code\n') + tail_of(output), begun, ok
             try:
                 row = json.loads(line)
             except ValueError:
                 continue
             if not isinstance(row, dict):
                 continue
+            when = moment(line) or when
             if row.get('subtype') == 'compact_boundary':
-                yield 'compacted', {}, None, False
+                yield 'compacted', {}, None, False, '', when, True
             if isinstance(row.get('origin'), dict) and row['origin'].get('kind') == 'human':
-                yield 'request', {}, None, False
+                yield 'request', {}, None, False, '', when, True
             message = row.get('message')
             content = message.get('content') if isinstance(message, dict) else None
             if isinstance(content, str):
                 typed = re.match(r'\s*<command-name>/?([\w:.-]+)', content)
                 if typed and row.get('type') == 'user':
-                    yield 'Skill', {'skill': typed[1]}, row.get('cwd'), False
+                    yield 'Skill', {'skill': typed[1]}, row.get('cwd'), False, '', when, True
             for block in content if isinstance(content, list) else []:
                 kind = block.get('type') if isinstance(block, dict) else None
                 if kind == 'tool_use':
@@ -145,9 +235,30 @@ def finished_calls(log):
                 elif kind == 'tool_result' and block.get('tool_use_id') in waiting:
                     call = waiting.pop(block['tool_use_id'])
                     watch.remove(block['tool_use_id'].encode())
-                    if not block.get('is_error'):
-                        parts = block.get('content') if isinstance(block.get('content'), list) else []
-                        yield *call, any(isinstance(part, dict) and part.get('type') == 'image' for part in parts)
+                    parts, ok = block.get('content'), not block.get('is_error')
+                    parts = [part for part in parts if isinstance(part, dict)] if isinstance(parts, list) else [{'text': str(parts or '')}]
+                    text = '\n'.join(str(part.get('text', '')) for part in parts)
+                    if ok and call[0] in ('Bash', 'PowerShell') and (task := BACKGROUND.search(text[:2000])):
+                        running[task[1].encode()] = call, task[2], when
+                        watch.append(task[1].encode())
+                    elif ok or failed:
+                        yield *call, any(part.get('type') == 'image' for part in parts), text, when, ok
+
+
+def outside(given):
+    return bool(OUTSIDE.search(json.dumps(given)) or BARE_ADDRESS.match(str(given.get('url'))))
+
+
+def reads(name, given):
+    if name == 'Read':
+        return str(given.get('file_path', ''))
+    return '\n'.join(hit[1] for hit in READ.finditer(given.get('command', ''))) if name in ('Bash', 'PowerShell') else ''
+
+
+def names_file(text, root, file, ending=''):
+    text = re.sub(r'(?<![\w.:~])/([a-z])/', r'\1:/', text.replace('\\', '/').lower()).replace('/./', '/')
+    root, file = re.escape(root.lower().rstrip('/')), re.escape(file.lower()) + ending
+    return bool(re.search(rf'(?:{root}/{file}|(?<![\w/:~$}}.-])(?:\.{{1,2}}/)*{file})(?![\w.-])', text))
 
 
 def does(name, given, need):
@@ -158,16 +269,17 @@ def does(name, given, need):
         return bool(re.search(r'^Web(Search|Fetch)$|__(query-docs|search_docs|get_doc)$', name) or SEARCH.search(command)
                     or name == 'Agent' and given.get('subagent_type') == 'web-fetch'
                     or name in ('Read', 'Grep') and LIBRARY.search(str(given.get('file_path') or given.get('path')))
-                    or re.search('browser|chrome', name, re.I) and OUTSIDE.search(text))
+                    or re.search('browser|chrome', name, re.I) and outside(given))
     if need == 'graphify':
         return skill == need or bool(GRAPH.search(command))
     if need == 'design':
         return skill in DESIGN_SKILLS or name in ('Read', 'Bash', 'PowerShell') and bool(DESIGN_GUIDE.search(text))
-    if need.startswith('design:'):
-        return name in ('Read', 'Bash', 'PowerShell') and need[7:] in text
-    if need.startswith('spec:'):
-        return skill.startswith('speckit') or bool(re.search(re.escape(need[5:]) + r'/(spec|plan|tasks)\.md', text))
-    return skill == need or name == 'Read' and f'/{need}/SKILL.md' in text
+    if '|' in need:
+        kind, root, file = need.split('|')
+        if kind == 'spec' and skill.startswith('speckit'):
+            return True
+        return names_file(reads(name, given), root, file, r'/(?:spec|plan|tasks)\.md' if kind == 'spec' else '')
+    return skill == need or name == 'Read' and f'/{need}/SKILL.md' in text and (given.get('limit') or 999) >= 50
 
 
 def compaction(session):
@@ -208,10 +320,11 @@ def missing(data, needs):
             break
         shared = [need for need in left if source == log or need not in CODE_SKILLS and not need.startswith('design')]
         found = set()
-        for name, given, *_ in finished_calls(source):
+        for name, given, _, _, _, when, _ in finished_calls(source):
             if name == 'compacted':
                 found -= set(CODE_SKILLS)
-            found |= {need for need in shared if need not in found and does(name, given, need)}
+            stale = 0 < when < compaction(session)
+            found |= {need for need in shared if need not in found and not (stale and need in CODE_SKILLS) and does(name, given, need)}
         for need in found:
             set_mark(seen[need])
             left.remove(need)
@@ -223,6 +336,7 @@ def installed(skill):
 
 
 def graphify_cli():
+    import shutil
     return shutil.which('graphify') or any((Path.home() / '.local/bin' / name).is_file()
                                            for name in ('graphify', 'graphify.cmd', 'graphify.exe'))
 
@@ -237,16 +351,24 @@ def project_root(path):
 
 
 def code_files(root):
+    import subprocess
     command = ['git', 'ls-files', '-z']
     if not above(root, '.git'):
         empty = STATE / 'empty.git'
-        if not empty.exists():
-            subprocess.run(['git', 'init', '-q', '--bare', str(empty)], capture_output=True)
         command = ['git', f'--git-dir={empty}', '--work-tree=.', 'ls-files', '-z', '-o', '--exclude-standard',
                    '-x', '.*', '-x', 'node_modules', '-x', 'venv']
-    listing = subprocess.run(command, cwd=root, capture_output=True, text=True, encoding='utf-8')
-    return [root / name for name in listing.stdout.split('\0')
-            if language(Path(name)) in CODE - CONFIG and not upstream(root / name)]
+    try:
+        if command[1] != 'ls-files' and not empty.exists():
+            subprocess.run(['git', 'init', '-q', '--bare', str(empty)], capture_output=True)
+        listing = subprocess.run(command, cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    except OSError:
+        return None
+    if listing.returncode:
+        return None
+    names, watched = listing.stdout.split('\0'), CODE - CONFIG
+    if root == REPO:
+        names = [name for name in names if name.count('/') < 2 or name.split('/', 1)[0] not in SHELVES]
+    return [root / name for name in names if language(Path(name)) in watched]
 
 
 def many_lines(files):
@@ -268,14 +390,18 @@ def large(path, session):
     ask = 'run `graphify query "<question>"` before broad searches'
     if (root / 'graphify-out/graph.json').is_file():
         return f'this project has a graphify graph: {ask}'
-    small = mark(session, f'small|{root}')
+    small, big = mark(session, f'small|{root}'), mark(session, f'large|{root}')
     if small.exists():
         return None
-    files = code_files(root)
-    if len(files) < LARGE and not many_lines(files):
-        set_mark(small)
-        return None
-    return f'large project ({len(files)} code files): build the graph with `graphify update .` (no LLM), then {ask}'
+    if not big.exists():
+        files = code_files(root)
+        if files is None:
+            return None
+        if len(files) < LARGE and not many_lines(files):
+            set_mark(small)
+            return None
+        set_mark(big)
+    return f'large project: build the graph with `graphify update .` (no LLM), then {ask}'
 
 
 def spec(path):
@@ -304,16 +430,19 @@ def spec_note(feature):
 
 def resolve(raw, cwd):
     raw = re.sub(r'^/([a-zA-Z])(?=/|$)', r'\1:', raw.strip('\'"'))
-    raw = re.sub(r'^/tmp(?=/|$)', lambda _: tempfile.gettempdir(), raw)
+    if re.match(r'/tmp(?:/|$)', raw):
+        import tempfile
+        raw = tempfile.gettempdir() + raw[4:]
     return (Path(cwd or '.') / Path(raw).expanduser()).resolve()
 
 
 def expand(text, known):
-    return re.sub(r'\$\{?(\w+)\}?', lambda match: known.get(match[1], match[0]), text)
+    return re.sub(r'\$\{?(env:)?(\w+)\}?', lambda match: known.get(match[2].upper() if match[1] else match[2], match[0]), text, flags=re.I)
 
 
 def shell_writes(command, cwd):
-    shell, known = HEREDOC.sub(lambda match: match[3], command), {}
+    shell = HEREDOC.sub(lambda match: match[3], command)
+    known = {name: os.environ[name] for name in ('TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE') if name in os.environ}
     for match in ASSIGN.finditer(shell):
         known[match[1]] = expand(match[2].strip('\'"'), known)
     shell = expand(shell, known)
@@ -334,27 +463,32 @@ def shell_writes(command, cwd):
             if not word.startswith('-') and patch.is_file():
                 found = re.findall(r'(?m)^\+\+\+ (?:b/)?([^\t\n]+)', patch.read_text(encoding='utf-8', errors='replace'))
                 direct += [located(name.strip(), match.start()) for name in found if name != '/dev/null']
-    return direct, [located(raw, len(shell)) for raw in script_targets(command) if not re.search(r'[$*`]|://', raw)]
+    scripted, named = ([located(raw, len(shell)) for raw in found if not re.search(r'[$*`]|://', raw)] for found in script_targets(command))
+    return direct + scripted, named
 
 
 def script_targets(command):
     total = len(SCRIPT_WRITE.findall(command))
     if not total:
-        return []
-    literal = LITERAL_WRITE.findall(command)
+        return [], []
+    sure, guessed, values, paths = LITERAL_WRITE.findall(command), [], {}, {}
+    resolved = len(sure)
     for name, path in PATH_NAME.findall(command):
-        literal += [path] * len(re.findall(rf'\b{name}\.write_(?:text|bytes)\(', command))
-    resolved, values = len(literal), {}
+        paths.setdefault(name, set()).add(path)
+    for name, found in paths.items():
+        resolved += len(re.findall(rf'\b{name}\.write_(?:text|bytes)\(', command))
+        if re.search(rf'\b{name}\.write_(?:text|bytes)\(', command):
+            (guessed if len(found) > 1 else sure).extend(found)
     for name, _, value in VARIABLE_VALUE.findall(command):
         values.setdefault(name.lower(), []).append(value if '$' not in value or re.search(r'\.\w+$', value) else '')
     for names in VARIABLE_WRITE.findall(command):
         found = values.get((names[0] or names[1]).lower(), [])
         if found and all(found):
-            literal += found
+            (guessed if len(found) > 1 else sure).extend(found)
             resolved += 1
-    if resolved >= total:
-        return [path for path in literal if language(Path(path)) in CODE]
-    return NAMED_CODE.findall(command)
+    if resolved < total:
+        guessed = NAMED_CODE.findall(command)
+    return tuple([path for path in found if language(Path(path.strip('\'"'))) in CODE] for found in (sure, guessed))
 
 
 def writes(tool, given, cwd):
@@ -366,6 +500,7 @@ def writes(tool, given, cwd):
 
 
 def scratch(path):
+    import tempfile
     folders = (Path(tempfile.gettempdir()).resolve(), SETTINGS.parent / 'projects')
     return any(path.is_relative_to(folder) for folder in folders)
 
@@ -435,16 +570,16 @@ def design_needs(path, other):
     needs = {'design': f'read {(REPO / CRAFT).as_posix()}' if other else 'load the ui-ux-pro-max skill'}
     doc = design_doc(path)
     if doc:
-        needs[f'design:{doc}'] = f'read {doc}, the design rules of this project, and keep to them'
+        needs[f'design|{(project_root(path) or path).as_posix()}|{doc}'] = f'read {doc}, the design rules of this project, and keep to them'
     return needs
 
 
-def unseen_design(data):
-    session, log = data.get('session_id'), Path(data.get('transcript_path') or '')
-    if not mark(session, 'design edited').exists() or not log.is_file():
+def unseen_design(data, calls):
+    session = data.get('session_id')
+    if not mark(session, 'design edited').exists() or not calls:
         return []
     edits, seen = 0, True
-    for name, given, cwd, image in finished_calls(log):
+    for name, given, cwd, image, *_ in (call for call in calls if call[-1]):
         if visual(name, given, cwd):
             edits, seen = edits + 1, False
         seen = seen or image
@@ -456,24 +591,46 @@ def unseen_design(data):
             'page or state (screenshot, thumbnail, export), fix what is wrong, or tell the user it was not checked by eye.']
 
 
-def unchecked_code(data):
-    session, log = data.get('session_id'), Path(data.get('transcript_path') or '')
-    if not mark(session, 'code edited').exists() or not log.is_file():
+def unchecked_code(data, calls, root, state):
+    session, main = data.get('session_id'), Path(data.get('transcript_path') or '')
+    if not calls or not state and not mark(session, 'code edited').exists():
         return []
-    edits, tested, viewed = 0, True, True
-    for name, given, cwd, _ in finished_calls(log):
-        if any(is_code(path) for path in sum(writes(name, given, cwd), [])):
-            edits, tested, viewed = edits + 1, False, False
-        command = HEREDOC.sub('', given.get('command', '')) if name in ('Bash', 'PowerShell') else ''
-        tested = tested or bool(TEST_RUN.search(command))
-        viewed = viewed or bool(DIFF_VIEW.search(command))
-    told = mark(session, f'unchecked|{edits}')
-    if tested and viewed or told.exists():
+    since = json.loads(base_file(session, root).read_text(encoding='utf-8'))['time'] if state else 0
+    if state:
+        for log in (main.with_suffix('') / 'subagents').glob('*.jsonl'):
+            if log.stat().st_mtime_ns >= since:
+                calls = calls + list(finished_calls(log, True))
+        calls = sorted(calls, key=lambda call: call[5])
+    extra = tested = last = 0
+    viewed, saved = {}, {}
+    for name, given, cwd, _, text, when, ok in calls:
+        last = when = when or last + 1
+        if when < since:
+            continue
+        direct, named = writes(name, given, cwd) if ok else ([], [])
+        if any(is_code(path) and not (state and path.is_relative_to(root)) for path in (direct if state else direct + named)):
+            extra = when
+        command = given.get('command', '') if name in ('Bash', 'PowerShell') else ''
+        result = test_result(command, text, ok) if ok or text.startswith('Exit code') else None
+        if result is not None:
+            tested = when if result else 0
+        if ok:
+            viewed.update(dict.fromkeys(diff_files(command, text), when))
+            for path, names in saved.items():
+                if path in command or path == given.get('file_path'):
+                    viewed.update(dict.fromkeys(names, when))
+            if command and (kept := SAVED.search(text[:2000])):
+                saved[kept[1]] = diff_files(command, tail_of(kept[1]))
+    if state:
+        mark(session, 'code edited').unlink(missing_ok=True)
+        needs = [need for need in CODE_SKILLS if installed(need)] + ['research']
+        return check_code(session, root, state, tested, lambda name: viewed.get(name, 0), lambda: missing(data, needs), extra)
+    told = mark(session, f'unchecked|{extra}')
+    if tested >= extra or told.exists():
         return []
     set_mark(told)
-    left = [text for done, text in ((tested, 'no tests passed: run the targeted tests'),
-                                    (viewed, 'no diff was viewed: review it with `git diff`')) if not done]
-    return [f'Code changed, and after the last edit {" and ".join(left)}. Do it now, or tell the user why it does not apply.']
+    return ['Code changed, and after the last edit no test run is seen to pass: run the targeted tests and show their result, '
+            'or tell the user why it does not apply.']
 
 
 def upstream(path):
@@ -483,16 +640,163 @@ def upstream(path):
     return len(parts) > 2 and parts[0] in SHELVES
 
 
+def git_root(path):
+    root = above(path, '.git')
+    return None if root and Path.home().is_relative_to(root) else root
+
+
+def git(root, *args, given=None):
+    import subprocess
+    try:
+        result = subprocess.run(['git', '--no-optional-locks', *args], cwd=root, input=given, capture_output=True, timeout=12)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return None if result.returncode else result.stdout
+
+
+def work_state(root):
+    listing = git(root, 'status', '--porcelain=v2', '--branch', '--no-ahead-behind', '-z', '--no-renames', '-uall')
+    if listing is None:
+        return None
+    head, files = '', {}
+    for entry in listing.decode('utf-8', 'replace').split('\0'):
+        if entry.startswith('# branch.oid '):
+            head = entry[13:]
+        elif entry[:1] in ('1', 'u', '?'):
+            files[entry.split(' ', {'1': 8, 'u': 10, '?': 1}[entry[0]])[-1]] = entry[0] == '?' or entry[2] == 'A'
+    return head, files
+
+
+def stamp(path):
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    return [info.st_mtime_ns, info.st_size]
+
+
+def digest(text):
+    return hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()[:16]
+
+
+def file_comments(path):
+    try:
+        text = path.read_text(encoding='utf-8', errors='replace') if path.stat().st_size < 400_000 else ''
+    except OSError:
+        text = ''
+    return comments(text, language(path))
+
+
+def watched(root, name):
+    path = root / name
+    return language(path) in CODE and not scratch(path) and not upstream(path)
+
+
+def base_file(session, root):
+    return mark(session, f'base|{root}')
+
+
+def keep_base(session, cwd):
+    root, now = git_root(Path(cwd or '.').resolve()), time.time_ns()
+    if not root or base_file(session, root).exists():
+        return
+    state = work_state(root)
+    if not state:
+        return
+    dirty = [name for name in state[1] if watched(root, name)]
+    files = {name: [stamp(root / name), [digest(line) for line in file_comments(root / name).elements()] if number < 40 else None]
+             for number, name in enumerate(dirty)}
+    STATE.mkdir(parents=True, exist_ok=True)
+    try:
+        with base_file(session, root).open('x', encoding='utf-8') as file:
+            json.dump({'head': state[0], 'time': now - 20_000_000, 'files': files, 'told': 0}, file)
+    except FileExistsError:
+        pass
+
+
+def changed_code(root, base, state):
+    names, changed = dict(state[1]), {}
+    if state[0] != base['head']:
+        log = git(root, 'log', '--no-merges', '--no-renames', '--format=', '--name-status', '-z', f'--since=@{base["time"] // 10**9}',
+                  'HEAD' if base['head'] == '(initial)' else f'{base["head"]}..HEAD')
+        if log is None:
+            changed['commits that git could not list'] = base['time'], True
+        parts = (log or b'').decode('utf-8', 'replace').strip('\0').split('\0')
+        for kind, name in zip(parts[::2], parts[1::2]):
+            names[name] = names.get(name, False) or kind.strip() == 'A'
+    for name, new in names.items():
+        if not watched(root, name):
+            continue
+        now, old = stamp(root / name), base['files'].get(name)
+        if old and old[0] == now or now and now[0] < base['time'] and not (new and name in state[1] and not old):
+            continue
+        changed[name] = max(now[0] if now else 0, base['time']), new or not now
+    return changed
+
+
+def added_comments(session, root, base, changed):
+    names = [name for name in changed if (base['files'].get(name) or [0, 0])[1] is not None][:60]
+    clean = [name for name in names if name not in base['files']]
+    before, after = Counter(), Counter()
+    blobs = git(root, 'cat-file', '--batch', given=''.join(f'{base["head"]}:{name}\n' for name in clean).encode()) if clean else b''
+    if blobs is None:
+        names = [name for name in names if name not in clean]
+    for name in clean:
+        head, _, blobs = (blobs or b'').partition(b'\n')
+        size = head.rsplit(b' ', 1)[-1]
+        if b' blob ' in head and size.isdigit():
+            text, blobs = blobs[:int(size)].decode('utf-8', 'replace').replace('\r\n', '\n'), blobs[int(size) + 1:]
+            before.update(digest(line) for line in comments(text, language(Path(name))).elements())
+    for name in names:
+        before.update((base['files'].get(name) or [0, []])[1])
+        after.update(file_comments(root / name))
+    return [line for line, count in after.items() if count > before[digest(line)] and not mark(session, f'comment ok|{line}').exists()]
+
+
+def check_code(session, root, state, tested, viewed, lacking, extra=0):
+    store = base_file(session, root)
+    base = json.loads(store.read_text(encoding='utf-8'))
+    changed = changed_code(root, base, state)
+    last = max([extra, *(when for when, _ in changed.values())])
+    told = mark(session, f'told|{sorted(changed.items())}|{extra}')
+    if not last or told.exists() or base['told'] > 2:
+        store.unlink(missing_ok=True)
+        return []
+    left = [] if tested >= last else ['no test run is seen to pass: run the targeted tests and show their result']
+    unseen = [name for name, (when, new) in changed.items() if not new and viewed(name) < when]
+    if unseen:
+        left.append(f'no full diff was viewed of {", ".join(unseen[:6])}: read `git diff` without --stat or a filter, file by file if the output is cut')
+    if found := added_comments(session, root, base, changed):
+        left.append(f'{len(found)} new comments or docstrings: {"; ".join(line[:60] for line in found[:3])}. Remove them unless the user asked for them or the runtime needs them')
+    if changed and (steps := lacking()):
+        left.append(f'the code was written without these steps: {", ".join(steps)}. Do them and correct the code')
+    if not left:
+        store.unlink(missing_ok=True)
+        return []
+    set_mark(told)
+    store.write_text(json.dumps({**base, 'told': base['told'] + 1}), encoding='utf-8')
+    names = ', '.join([*changed][:6]) or 'files outside this project'
+    return [f'Code changed ({names}). After the last change:\n' + '\n'.join(f'- {text}' for text in left)
+            + '\nDo it now, or tell the user why it does not apply, for example when the user or another session changed these files.']
+
+
 def comments(text, ext):
     if ext == 'py':
-        text = INLINE_SCRIPT.sub('', text)
+        import ast
+        import io
+        import tokenize
+        text, found, nodes = INLINE_SCRIPT.sub('', text.removeprefix('\ufeff')), [], []
         try:
-            found = [token.string for token in tokenize.generate_tokens(io.StringIO(text).readline)
-                     if token.type == tokenize.COMMENT]
+            for token in tokenize.generate_tokens(io.StringIO(text).readline):
+                if token.type == tokenize.COMMENT:
+                    found.append(token.string)
+        except (SyntaxError, tokenize.TokenError):
+            pass
+        try:
             nodes = [node for node in ast.walk(ast.parse(text))
                      if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))]
-        except (SyntaxError, tokenize.TokenError):
-            return Counter()
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            pass
         found += [f'"""{doc}"""' for doc in map(ast.get_docstring, nodes) if doc]
         return Counter(line for line in found if not KEEP_HASH.match(line))
     kinds = {'hash': HASH, 'slash': SLASH, 'batch': BATCH, 'html': {'html', 'vue', 'svelte'}}
@@ -547,11 +851,12 @@ def refusal(data):
         needs = {skill: f'load the {skill} skill' for skill in CODE_SKILLS if installed(skill)}
         needs['research'] = ('research a reference for this task on GitHub, Stack Overflow, YouTube or official docs '
                              '(WebSearch, Context7, gh search, agent-reach); if the task must stay offline, read the installed library source instead')
-        graph = large(code[0], session) if graphify_cli() else None
-        if graph:
+        graph = large(code[0], session)
+        if graph and graphify_cli():
             needs['graphify'] = graph
     if feature:
-        needs[f'spec:{feature.name}'] = spec_note(feature)
+        root = above(feature, '.specify') or feature.parent
+        needs[f'spec|{root.as_posix()}|{feature.relative_to(root).as_posix()}'] = spec_note(feature)
     if look:
         folder, other = Path(data.get('cwd') or '.').resolve(), look == 'other'
         needs |= design_needs(folder if other else (paths + named)[0], other)
@@ -566,28 +871,34 @@ def refusal(data):
     again = new_request(data) if code else None
     if again:
         return again
-    if feature:
-        set_mark(mark(session, f'edited|{feature}'))
-    if look:
-        set_mark(mark(session, 'design edited'))
     if code:
-        set_mark(mark(session, 'code edited'))
         if tool in ('Bash', 'PowerShell'):
             found = heredoc_comments(given.get('command', ''))
         else:
             found = new_comments(tool, given, code[0])
         seen = mark(data.get('session_id'), json.dumps(given, sort_keys=True))
-        if found and not seen.exists():
+        if found and seen.exists():
+            for line in found:
+                set_mark(mark(session, f'comment ok|{line}'))
+        elif found:
             set_mark(seen)
             shown = '; '.join(line[:80] for line in found[:3])
             return (f'Rule: no comments or docstrings in code. This call adds {len(found)}: {shown}. Remove them. '
                     'If the user asked for them in this task, the runtime needs them, or they are not comments, '
                     'resend the same call unchanged and it will pass.')
+        set_mark(mark(session, 'code edited'))
+    if feature:
+        set_mark(mark(session, f'edited|{feature}'))
+    if look:
+        set_mark(mark(session, 'design edited'))
     return None
 
 
 def pre(data):
-    reason = refusal(data)
+    reason, given = refusal(data), data.get('tool_input') or {}
+    if not reason and (data.get('tool_name') in ('Edit', 'Write', 'NotebookEdit')
+                       or data.get('tool_name') in ('Bash', 'PowerShell') and not harmless(given.get('command', ''))):
+        keep_base(data.get('session_id'), data.get('cwd'))
     if reason:
         return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                                        'permissionDecisionReason': reason}}
@@ -599,10 +910,7 @@ def design_link(folder):
 
 
 def start(data):
-    if STATE.is_dir():
-        for old in STATE.iterdir():
-            if old.is_file() and time.time() - old.stat().st_mtime > 30 * 86400:
-                old.unlink(missing_ok=True)
+    clean_state()
     cwd, notes = Path(data.get('cwd') or '.').resolve(), []
     skills = ' and '.join(skill for skill in CODE_SKILLS if installed(skill))
     notes.append(f'Before the first code edit in a session: {f"load {skills}, and " if skills else ""}research a reference '
@@ -641,19 +949,24 @@ def stale_tasks(data):
 
 
 def stop(data):
-    if data.get('stop_hook_active'):
-        return None
-    problems = stale_tasks(data) + unchecked_code(data) + unseen_design(data) + repo_problems(data)
+    session, log = data.get('session_id'), Path(data.get('transcript_path') or '')
+    root = git_root(Path(data.get('cwd') or '.').resolve())
+    state = work_state(root) if root and base_file(session, root).exists() else None
+    calls = list(finished_calls(log, True)) if log.is_file() and (state or any(
+        mark(session, name).exists() for name in ('code edited', 'design edited'))) else []
+    problems = unchecked_code(data, calls, root, state)
+    if not data.get('stop_hook_active'):
+        problems += stale_tasks(data) + unseen_design(data, calls) + repo_problems(data, state if root == REPO else None)
     if problems:
         return {'decision': 'block', 'reason': '\n'.join(problems)}
 
 
-def repo_problems(data):
+def repo_problems(data, state=None):
     if not Path(data.get('cwd') or '.').resolve().is_relative_to(REPO):
         return []
-    listing = subprocess.run(['git', '-c', 'core.quotepath=off', 'status', '--porcelain', '-z', '--no-renames'],
-                             cwd=REPO, capture_output=True, text=True, encoding='utf-8').stdout
-    changed = [REPO / entry[3:] for entry in listing.split('\0') if entry]
+    import subprocess
+    state = state or work_state(REPO)
+    changed = [REPO / name for name in state[1]] if state else []
     foreign = [path for path in changed if upstream(path)]
     docs = [path for path in changed if not upstream(path) and path.suffix in ('.md', '.json')]
     if not foreign and not docs:
@@ -669,19 +982,44 @@ def repo_problems(data):
         problems.append(f'{len(foreign)} changed files in vendored upstream folders: {names}. If you changed them '
                         'by mistake, undo only your own change. If the user or an upstream sync did, leave them.')
     if docs:
-        check = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                                str(REPO / 'scripts/check-icm.ps1')], capture_output=True, text=True, errors='replace')
+        try:
+            check = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(REPO / 'scripts/check-icm.ps1')],
+                                   capture_output=True, text=True, errors='replace', timeout=45)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return problems + [f'scripts/check-icm.ps1 could not run: {error}']
         if check.returncode:
             lines = [line for line in (check.stdout + check.stderr).splitlines() if line and '[PASS]' not in line]
             problems.append('scripts/check-icm.ps1 failed:\n' + '\n'.join(lines[-8:])[:1200])
     return problems
 
 
+def replace_file(target, original, content):
+    temp = target.with_name(f'{target.name}.{os.getpid()}.tmp')
+    try:
+        temp.write_bytes(content)
+        if (target.read_bytes() if target.exists() else None) != original:
+            raise ValueError(f'{target.name} changed during installation, run the command again')
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def ours(item):
+    return (re.match(r'\[ ! -f "[^"]*/rule_hooks\.py" \] \|\| ', str(item.get('command')))
+            or any('__import__("rule_hooks")' in str(value) for value in item.get('args') or []))
+
+
 def configure(add):
-    settings = json.loads(SETTINGS.read_text(encoding='utf-8-sig')) if SETTINGS.exists() else {}
+    target = SETTINGS.resolve()
+    original = target.read_bytes() if target.exists() else None
+    settings = json.loads(original.decode('utf-8-sig')) if original is not None else {}
     hooks = settings.get('hooks', {})
     for event in list(hooks):
-        hooks[event] = [group for group in hooks[event] if 'rule_hooks.py' not in json.dumps(group)]
+        for group in list(hooks[event]):
+            kept = [item for item in group['hooks'] if not ours(item)]
+            if not kept:
+                hooks[event].remove(group)
+            group['hooks'] = kept
         if not hooks[event]:
             del hooks[event]
     if add:
@@ -690,18 +1028,17 @@ def configure(add):
         for event, mode, matcher, seconds in (('PreToolUse', 'pre', watched, 20),
                                               ('SessionStart', 'start', 'startup|clear|compact|resume|fork', 20),
                                               ('Stop', 'stop', None, 60)):
-            command = f'[ ! -f "{script}" ] || "{python}" "{script}" {mode}'
-            group = {'hooks': [{'type': 'command', 'shell': 'bash', 'command': command, 'timeout': seconds}]}
+            group = {'hooks': [{'type': 'command', 'command': python, 'args': ['-I', '-S', '-c', BOOT, script, mode], 'timeout': seconds}]}
             hooks.setdefault(event, []).append({'matcher': matcher, **group} if matcher else group)
     settings.pop('hooks', None)
     if hooks:
         settings['hooks'] = hooks
-    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-    if SETTINGS.exists():
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if original is not None:
         backup = SETTINGS.with_name(f'settings.json.{time.time_ns()}.bak')
-        backup.write_bytes(SETTINGS.read_bytes())
+        backup.write_bytes(original)
         print(f'backup: {backup}')
-    SETTINGS.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+    replace_file(target, original, (json.dumps(settings, indent=2, ensure_ascii=False) + '\n').encode())
     print(f'{"installed in" if add else "removed from"} {SETTINGS}')
 
 
@@ -710,7 +1047,7 @@ def report():
     needs = (*CODE_SKILLS, 'research', 'design')
     for log in sorted((SETTINGS.parent / 'projects').glob('*/*.jsonl')):
         done, first, edits, designed = set(), None, 0, False
-        for name, given, cwd, _ in finished_calls(log):
+        for name, given, cwd, *_ in finished_calls(log):
             done |= {need for need in needs if need not in done and does(name, given, need)}
             if any(is_code(path) for path in sum(writes(name, given, cwd), [])):
                 edits += 1

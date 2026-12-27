@@ -6,6 +6,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -419,6 +420,106 @@ class CodexTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             hooks.configure(True)
         self.assertEqual('{', path.read_text())
+
+
+    def test_long_output_does_not_stall(self):
+        begin = time.perf_counter()
+        self.post('Get-Content bundle.js', response='a' * 110_000)
+        self.post('pytest', response='\n' * 110_000)
+        self.assertLess(time.perf_counter() - begin, 3)
+
+    def test_failed_query_is_not_credit(self):
+        self.ready()
+        self.large.return_value = 'run graphify query'
+        self.post('graphify query "x"', response="graphify : The term 'graphify' is not recognized as the name of a cmdlet")
+        self.assertIn('graphify query', self.deny(self.edit))
+        self.post('graphify query "x"', response='node a')
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch'))
+
+    def test_library_name_in_a_search_pattern_is_not_research(self):
+        self.skills()
+        log = self.transcript()
+        for command in ('rg -n "node_modules/pkg/index.js" README.md', "rg -g '*.md' 'node_modules/pkg/index.js' README.md", "rg ','"):
+            self.post(command, response='1:x')
+        self.assertIn('research', self.deny(self.edit, transcript_path=log))
+        self.post('rg -n main node_modules/pkg/index.js', response='1:x')
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch', transcript_path=log))
+
+    def test_address_without_a_scheme_is_research(self):
+        self.skills()
+        self.given('PostToolUse', 'mcp__chrome_devtools__navigate_page', {'url': 'docs.python.org/3'})
+        self.assertIsNone(self.call('PreToolUse', self.edit, 'apply_patch', transcript_path=self.transcript()))
+
+    def test_script_that_only_names_upstream_passes(self):
+        self.ready()
+        folder = hooks.rules.REPO / 'tools/up'
+        folder.mkdir(parents=True)
+        (folder / 'a.py').touch()
+        source = (folder / 'a.py').as_posix()
+        self.assertIsNone(self.call('PreToolUse', f"python -c \"t = open('{source}').read(); open(out, 'w').write(t)\""))
+        for code in (f"open('{source}', 'w').write('x')", f"open('{source}', 'w'); open(out, 'w')", f"Path(r'{source}').write_text('x')"):
+            self.assertIn('upstream', self.deny(f'python -c "{code}"', 'Bash'), code)
+
+    def test_cleanup_survives_a_file_removed_by_another_session(self):
+        self.skills()
+        with patch.object(Path, 'stat', side_effect=FileNotFoundError), patch.object(Path, 'is_file', return_value=True):
+            hooks.rules.clean_state()
+
+    def test_settings_changed_during_backup_are_kept(self):
+        file = self.home / 'hooks.json'
+        file.write_text('{}')
+        write = Path.write_bytes
+
+        def racing(path, content):
+            if path.suffix == '.bak':
+                file.write_text('{"new": 1}')
+            return write(path, content)
+
+        with patch.object(Path, 'write_bytes', racing), self.assertRaises(ValueError):
+            hooks.configure(True)
+        self.assertEqual('{"new": 1}', file.read_text())
+
+
+    def test_stop_sees_what_git_sees(self):
+        for args in (['init', '-q'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x']):
+            subprocess.run(['git', *args], cwd=self.cwd, check=True, capture_output=True)
+        (self.cwd / 'a.py').write_text('x = 1\n')
+        subprocess.run(['git', 'add', 'a.py'], cwd=self.cwd, check=True)
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'y'], cwd=self.cwd, check=True)
+        full = 'diff --git a/a.py b/a.py\n+x = 2\n'
+        self.ready()
+        self.call('PreToolUse', 'python scripts/fix.py')
+        (self.cwd / 'a.py').write_text('x = 2 # c\n')
+        time.sleep(0.03)
+        self.post('git diff --stat', response=' a.py | 2 +-')
+        reason = self.call('Stop')['reason']
+        for text in ('no test run', 'no full diff was viewed of a.py', '# c'):
+            self.assertIn(text, reason)
+        self.assertIsNone(self.call('Stop', stop_hook_active=True))
+        self.call('PreToolUse', 'python scripts/fix.py')
+        (self.cwd / 'a.py').write_text('x = 3\n')
+        time.sleep(0.03)
+        self.post('pytest', response='3 passed')
+        self.post('git diff', response=full)
+        self.post('pytest tests/b', response='1 failed')
+        self.assertIn('no test run', self.call('Stop')['reason'])
+        self.post('pytest', response='3 passed')
+        self.assertIsNone(self.call('Stop'))
+
+    def test_short_read_of_a_skill_does_not_count(self):
+        self.post('gh search code "x"', response='openai/codex: x')
+        self.post('head -5 x/karpathy-guidelines/SKILL.md; cat x/ponytail/SKILL.md | head -n 3; rg --files x/ponytail/SKILL.md')
+        for name in ('karpathy', 'ponytail'):
+            self.assertIn(name, self.deny(self.edit))
+
+
+    def test_edit_outside_the_repository_needs_a_test(self):
+        subprocess.run(['git', 'init', '-q'], cwd=self.cwd, check=True)
+        edit = self.edit.replace('src/a.py', '../other/app.py')
+        self.ready()
+        self.call('PreToolUse', edit, 'apply_patch')
+        self.post(edit, 'apply_patch')
+        self.assertIn('no test run', self.call('Stop')['reason'])
 
 
 if __name__ == '__main__':
