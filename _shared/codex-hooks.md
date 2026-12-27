@@ -48,6 +48,12 @@ Web search dựng sẵn không đi qua hook công cụ, nên hook đọc transcr
 python -X utf8 scripts/hook_doctor.py
 ```
 
-Ngày 27/12/2026, Codex 0.180.0: 15 luật chạy qua bản cài thử với sự kiện giả lập, và phần đọc transcript khớp 12 log Codex thật. **Chưa chạy phiên thật với bộ gọn**, vì sáu hook đang chờ chủ repo duyệt.
+Ngày 27/12/2026, Codex 0.180.0, chủ repo đã duyệt cả sáu hook. Năm lượt `codex exec` thật trong hai phiên:
 
-Khi đã duyệt, thử trong một project Git nhỏ ngoài thư mục temp: sửa một file code khi chưa tra gì (bị từ chối), search rồi sửa lại (được qua), kết thúc khi chưa chạy test (bị nhắc một lần). Xem [log](rule-hooks.md#log-and-audit).
+- Yêu cầu mới: Codex đọc mã nguồn thư viện chuẩn trước, sửa được ngay, test đạt được ghi nhận.
+- Cố tình sửa khi chưa tra: bị từ chối, dùng web search dựng sẵn rồi sửa lại thì được qua.
+- Làm tiếp trong phiên cũ: qua nhờ dòng `Nguồn cũ:`.
+- Bị cấm chạy test: được nhắc đúng một lần, nêu lý do rồi kết thúc.
+- `hook_audit.py` không báo nghi vấn nào ở bốn lượt đầu.
+
+Chưa thấy trong phiên thật: subagent, nén phiên và app Codex Desktop.

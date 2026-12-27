@@ -78,6 +78,7 @@ The log stays on this computer for 60 days. It holds no file content, heredoc te
 - Code written by a shell command or script is not refused beforehand. Stop finds it through Git. In a project without Git, only the check before an edit works.
 - Stop looks at the repository of the folder where the request started. Changes in another repository are not seen.
 - A request sent while Claude is still working belongs to the same turn. After an interruption the snapshot stays, so earlier changes are still checked, unless they were already named in a reminder.
+- An edit that puts a file back to exactly its last commit is not seen as a change.
 - The Stop check cannot tell who made a change: edits by the user or another session during the turn count too. Say so when it asks.
 - Test runs are found by command name (`pytest`, `npm test`, `go test`, `python test_x.py`), so a custom wrapper is not seen. A failed run cancels an earlier pass. Suites run in parallel count only when as many passes are shown as suites were started. While a test runs in the background, Stop stays silent and checks at the next stop.
 - Comments in files that a setup tool generated, and old comments with a changed word, can be named once as new.
