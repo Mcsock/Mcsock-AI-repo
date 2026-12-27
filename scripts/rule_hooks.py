@@ -88,6 +88,7 @@ MOVE = re.compile(r"""(?:^|[;&(\n])[ \t]*(?:cd|Set-Location)\s+("[^"\n]*"|'[^'\n
 CALL = r'(?:^|[;&|(\n])[ \t]*(?:\S*/)?'
 SEARCH = re.compile(CALL + r'''(?:gh\s+search|gh\s+api\s+\S*(?:search|repos)|yt-dlp|opencli|mcporter|(?:npx\s+)?ctx7
     |agent-reach(?:\.exe)?\s+(?!doctor|install|-)|curl\s[^\n;|]*https?://(?!localhost|127\.))'''.replace('\n    ', ''))
+SOURCE = re.compile(CALL + r'(?:python[\d.]*|py)(?:\.exe)?\s+(?:-\w+\s+)*-c\s[^\n]{0,400}?\binspect\.getsource(?:lines)?\(')
 GRAPH = re.compile(CALL + r'graphify(?:\.exe)?\s+(?!update|extract|install|hook|-)\w')
 OUTSIDE = re.compile(r'https?://(?!localhost|127\.|\[::1\])')
 BARE_ADDRESS = re.compile(r'(?!localhost|127\.)[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)')
@@ -266,7 +267,7 @@ def does(name, given, need):
     skill = str(given.get('skill', '')).split(':')[-1] if name == 'Skill' else ''
     command = HEREDOC.sub('', given.get('command', '')) if name in ('Bash', 'PowerShell') else ''
     if need == 'research':
-        return bool(re.search(r'^Web(Search|Fetch)$|__(query-docs|search_docs|get_doc)$', name) or SEARCH.search(command)
+        return bool(re.search(r'^Web(Search|Fetch)$|__(query-docs|search_docs|get_doc)$', name) or SEARCH.search(command) or SOURCE.search(command)
                     or name == 'Agent' and given.get('subagent_type') == 'web-fetch'
                     or name in ('Read', 'Grep') and LIBRARY.search(str(given.get('file_path') or given.get('path')))
                     or re.search('browser|chrome', name, re.I) and outside(given))
@@ -679,12 +680,15 @@ def digest(text):
     return hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()[:16]
 
 
-def file_comments(path):
+def file_text(path):
     try:
-        text = path.read_text(encoding='utf-8', errors='replace') if path.stat().st_size < 400_000 else ''
+        return path.read_text(encoding='utf-8', errors='replace') if path.stat().st_size < 400_000 else ''
     except OSError:
-        text = ''
-    return comments(text, language(path))
+        return ''
+
+
+def file_comments(path):
+    return comments(file_text(path), language(path))
 
 
 def watched(root, name):
@@ -704,7 +708,8 @@ def keep_base(session, cwd):
     if not state:
         return
     dirty = [name for name in state[1] if watched(root, name)]
-    files = {name: [stamp(root / name), [digest(line) for line in file_comments(root / name).elements()] if number < 40 else None]
+    files = {name: [stamp(root / name), [digest(line) for line in file_comments(root / name).elements()] if number < 40 else None,
+                    digest(file_text(root / name))]
              for number, name in enumerate(dirty)}
     STATE.mkdir(parents=True, exist_ok=True)
     try:
@@ -724,11 +729,15 @@ def changed_code(root, base, state):
         parts = (log or b'').decode('utf-8', 'replace').strip('\0').split('\0')
         for kind, name in zip(parts[::2], parts[1::2]):
             names[name] = names.get(name, False) or kind.strip() == 'A'
+        moved = git(root, 'diff', '--name-only', '--no-renames', '-z', base['head']) if base['head'] != '(initial)' else None
+        if moved is not None:
+            moved = moved.decode('utf-8', 'replace').split('\0')
+            names = {name: new for name, new in names.items() if name in base['files'] or name in moved or new and name in state[1]}
     for name, new in names.items():
         if not watched(root, name):
             continue
         now, old = stamp(root / name), base['files'].get(name)
-        if old and old[0] == now or now and now[0] < base['time'] and not (new and name in state[1] and not old):
+        if old and (old[0] == now or (text := file_text(root / name)) and old[-1] == digest(text)) or now and now[0] < base['time'] and not (new and name in state[1] and not old):
             continue
         changed[name] = max(now[0] if now else 0, base['time']), new or not now
     return changed

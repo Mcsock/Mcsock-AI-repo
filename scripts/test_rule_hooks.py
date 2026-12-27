@@ -946,6 +946,38 @@ class HookTests(unittest.TestCase):
         base = {'head': '0' * 40, 'time': 5, 'files': {}}
         self.assertTrue(rule_hooks.changed_code(self.project, base, rule_hooks.work_state(self.project)))
 
+    def test_same_content_after_a_merge_is_not_a_change(self):
+        self.repo(a_py='x = 1\n', b_py='y = 1\n')
+        run = lambda *args: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=self.project, check=True, capture_output=True)
+        run('branch', 'trunk')
+        self.events(*READY)
+        for committed_first in (True, False):
+            for name in 'ab':
+                (self.project / f'{name}.py').write_text(f'{name} = {5 + committed_first}\n', encoding='utf-8')
+            if committed_first:
+                run('commit', '-qam', 'y')
+            self.assertIsNone(self.pre('Bash', command='git switch trunk'))
+            if not committed_first:
+                run('commit', '-qam', 'z')
+            work = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=self.project, capture_output=True, text=True).stdout.strip()
+            time.sleep(0.05)
+            run(*(('checkout', '-q', 'trunk') if committed_first else ('reset', '-q', '--hard', 'HEAD~1')))
+            run('cherry-pick', work)
+            self.assertEqual('', self.stopped(), committed_first)
+        self.assertIsNone(self.pre('Bash', command='git switch trunk'))
+        time.sleep(0.05)
+        (self.project / 'a.py').write_text('a = 9\n', encoding='utf-8')
+        run('commit', '-qam', 'w')
+        self.assertIn('Code changed (a.py)', self.stopped())
+
+    def test_printed_library_source_is_research(self):
+        import rule_hooks
+        for command, counts in (("python -c 'import inspect; from pathlib import Path; print(inspect.getsource(Path.read_text))'", True),
+                                ('cd a; py -I -c "import inspect, json; print(inspect.getsourcelines(json))"', True),
+                                ("grep -rn 'inspect.getsource(' .", False), ("python - <<'E'\nt = 'inspect.getsource(x)'\nE", False),
+                                ("python -c 'import inspect, json; print(inspect.getsourcefile(json))'", False)):
+            self.assertEqual(counts, rule_hooks.does('Bash', {'command': command}, 'research'), command)
+
 
 if __name__ == '__main__':
     unittest.main()

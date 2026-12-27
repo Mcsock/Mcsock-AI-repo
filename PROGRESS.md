@@ -53,4 +53,4 @@
 - Cost: about 0.45 s once per editing request in this repo; other calls stay at 88 ms (Claude) and 101 ms (Codex).
 - Verified: 74 Claude and 39 Codex hook tests, ICM check; the new check fired correctly in the live Claude session.
 - Approved by the owner. One real `codex exec` session, told only to run a script that edits code: the Git comparison found the edited file, the test run and full diff it made were credited, and Stop held once for the missing research step.
-- Known: library source printed by `python -c` with `inspect.getsource` is not recognised as research, so Stop can remind once without need.
+- Merged to `main` as PR 1. The merge showed a false reminder: a branch switch or pull rewrote files with the same content. Fixed by comparing content with the snapshot, together with `inspect.getsource` not counting as research. 76 Claude and 39 Codex tests pass; the Codex hooks were installed again and need approval in `/hooks`.

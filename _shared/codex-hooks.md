@@ -41,7 +41,7 @@ Gỡ bằng `python -I -B -X utf8 scripts/codex_hooks.py uninstall` rồi mở p
 
 WebSearch dựng sẵn của Codex không đi qua hook công cụ, nên hook ghi nhận research từ hai nguồn.
 
-- **`PostToolUse`:** công cụ MCP tra tài liệu, tìm web, tìm trên GitHub (`web_run`, `query_docs`, `github_search`), trình duyệt mở trang ngoài, lệnh `gh search`, `gh api`, `curl`, `Invoke-WebRequest`, `ctx7`, `agent-reach`, `yt-dlp`, và lệnh đọc mã nguồn thư viện đã cài. Kết quả báo lỗi không được tính.
+- **`PostToolUse`:** công cụ MCP tra tài liệu, tìm web, tìm trên GitHub (`web_run`, `query_docs`, `github_search`), trình duyệt mở trang ngoài, lệnh `gh search`, `gh api`, `curl`, `Invoke-WebRequest`, `ctx7`, `agent-reach`, `yt-dlp`, và lệnh đọc mã nguồn thư viện đã cài, kể cả in bằng `inspect.getsource`. Kết quả báo lỗi không được tính.
 - **Transcript của phiên:** chỉ quét khi lượt hiện tại chưa có research. Tìm bản ghi `item_completed` có `type` là `Extension`, `kind` là `web.search` và có kết quả. Không lưu nội dung chat. File 94 MB mất khoảng 0,6 giây.
 
 | Tình huống | Kết quả |

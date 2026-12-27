@@ -46,7 +46,7 @@ python scripts/rule_hooks.py report
 
 - A hook proves that a skill was loaded or a search was made, not that the skill was followed or the source was good.
 - The full list of missing steps is sent once; the next refusals name them in one line.
-- For an offline task, reading the source of an installed library (Python `Lib`, `site-packages`, `node_modules`) counts as research.
+- For an offline task, reading the source of an installed library (Python `Lib`, `site-packages`, `node_modules`) counts as research, and so does printing it with `python -c` and `inspect.getsource`. The hook does not check that the printed source is from a library.
 - Only calls that succeeded count: a denied or failed search is not research.
 - Apart from the two rows above (after compaction, new request), each need is checked once per session, not per task. Everything missing is listed in one refusal.
 - The new-request check needs the `prompt_id` hook field and does not apply to subagents. Task notifications do not count as a new request.
@@ -62,6 +62,7 @@ python scripts/rule_hooks.py report
 - The first code check of a session counts the project's files. In this repo that takes about 0.2 seconds. The result is kept for the session; if `git` fails, the count is tried again at the next edit.
 - Comments written by a Python script, `echo` or a PowerShell here-string are not refused, but the Stop check reports them.
 - The snapshot takes about 0.45 seconds in this repo, once per request that may change files. It stores hashes, sizes and times, no source text.
+- A file that Git writes again with the same content, by a branch switch or a pull, is not a change.
 - The Stop check cannot tell who made a change: edits by the user or another session count too. Say so when it asks.
 - New and deleted files need a test run but no diff view. The time of a deletion is unknown, so an earlier test run can count for it. A command that runs tests and then edits code counts as tested.
 - A diff cut by the tool counts once its saved file is read, in part or whole. A diff piped to `grep`, `cut` or a short `head`, and `--stat`, do not count.
