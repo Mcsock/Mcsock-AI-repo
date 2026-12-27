@@ -24,7 +24,7 @@ Installs rules, core skills, the Codex vault, the five Antigravity packs (`~/.ge
 ## Optional
 - The same rules in Codex: `python -I -B scripts/codex_hooks.py install`, then approve all four entries in `/hooks`. Codex skips hooks that are not approved, so approve again after every reinstall. See [Codex hooks](codex-hooks.md) for verification and removal.
 - Enforce the coding and design rules in Claude Code: `python scripts/rule_hooks.py install`, then start a new chat. Run it again after an update that changes which tools or session events are watched. See [rule-hooks.md](rule-hooks.md). Agent Doctor does not install or check it.
-- Delegate to Codex from Claude Code: install the Codex CLI and OpenAI's plugin, see [codex-collab.md](codex-collab.md). Agent Doctor does not install either.
+- Delegate to Codex or Gemini from Claude Code: install the CLIs and plugins, see [anti-claudex](../anti-claudex/CONTEXT.md). Agent Doctor does not install them.
 - Large projects: `uv tool install graphifyy`. Without it the hook only says it is missing. Upgrade it the way it was installed: `uv tool upgrade graphifyy`, or `py -m pip install --user --upgrade graphifyy` for a pip install.
 - Slim existing Antigravity, Codex and `~/.agents` installs: `scripts/optimize-agent-budget.ps1 -DryRun`, then without `-DryRun`.
 - Config templates: `scripts/sync-personal-config.ps1 -Mode Apply -IncludeTemplates -DryRun`. Apply replaces rule files.

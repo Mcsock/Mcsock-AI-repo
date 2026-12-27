@@ -1,0 +1,14 @@
+{
+  "name": "local-gemini",
+  "owner": {
+    "name": "Local"
+  },
+  "plugins": [
+    {
+      "name": "gemini",
+      "description": "Use Gemini from Claude Code, through the official Antigravity CLI, to review code or delegate tasks.",
+      "version": "0.1.0",
+      "source": "./plugins/gemini"
+    }
+  ]
+}

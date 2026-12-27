@@ -62,3 +62,9 @@
 - Approved by the owner. One real `codex exec` session (Sol 6.2 high, small test project): all 21 hook events were logged and matched Codex's own record, a made-up token was masked, one edit was refused until research was done, and the audit named the file a script changed. Nothing is committed.
 - Open: commands from an agent that reach no hook at all are visible in the audit for Claude only.
 - Next: after some work in other projects, run `python -X utf8 scripts/hook_audit.py 14`, check each suspect in its transcript, and turn real slips into failing tests before tightening a rule.
+
+## 2026-12-27 anti-claudex
+- Request: one folder for Antigravity, Claude Code and Codex working together. `_shared/codex-collab.md` moved to `anti-claudex/codex.md`; `gemini.md` and the `gemini-plugin-cc` plugin (a port of OpenAI's Codex plugin 1.0.6 that runs the official `agy`) are new.
+- Verified live with agy 1.6.4: setup, review, write task, resume, background, status and cancel. Read-only runs deny edits and commands; the sandbox blocked a shell write outside the workspace.
+- Not verified live: `/gemini:rescue` through its subagent, adversarial review and the review gate (tested with a fake `agy`, except the subagent step); macOS and Linux.
+- Open: Codex and Gemini do not call each other or Claude.

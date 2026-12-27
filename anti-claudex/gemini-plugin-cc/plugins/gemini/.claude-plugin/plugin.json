@@ -1,0 +1,9 @@
+{
+  "name": "gemini",
+  "version": "0.1.0",
+  "description": "Use Gemini from Claude Code, through the official Antigravity CLI, to review code or delegate tasks.",
+  "author": {
+    "name": "Local port of openai/codex-plugin-cc"
+  },
+  "license": "Apache-2.0"
+}
