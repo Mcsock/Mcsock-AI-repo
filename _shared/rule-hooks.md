@@ -25,7 +25,7 @@ One script, [rule_hooks.py](../scripts/rule_hooks.py). It adds about 80 tokens a
 | SessionStart | Large project, Spec Kit | One line each, only when they apply |
 | SessionStart | Design | One line in a project with a design document, or with a Canva, Figma, Google Slides, Docs or Sheets link in `PROGRESS.md`, `README.md` or `CLAUDE.md` |
 | Stop | Spec Kit tasks | If code changed after the last `tasks.md` update and tasks are open, reminds once |
-| Stop | Tests and diff | If code changed and no test run succeeded or no `git diff` was viewed after the last edit, reminds once to do it, or to say why it does not apply |
+| Stop | Tests, diff, comments, steps | In a Git project, compares the code files with a snapshot taken before the first call that may change files. For each change it asks for a test run that passed after it, a full `git diff` of every changed file, removal of new comments, and any skipped skill or research step. Without Git it asks for the test run only. It reminds again only after a new change, three times at most |
 | Stop | Look at the design | If the look changed and no image was viewed since, reminds once to render and view it, or to say it was not checked by eye |
 | Stop | Verify after edits | In this repo, runs `check-icm.ps1` when `.md` or `.json` files changed, and reports changed upstream files. Each state is reported once per session |
 
@@ -40,6 +40,7 @@ python scripts/rule_hooks.py report
 - `install` merges into `~/.claude/settings.json`, keeps other settings and hooks, and saves a `.bak` copy beside it. It applies to every project.
 - `report` reads local session logs and counts sessions that loaded each skill and searched a source before the first code edit.
 - Run `install` again after moving this repo or Python. If the script is missing, the hooks do nothing.
+- The hooks start Python directly, without Git Bash (about 85 ms per call instead of 200). This needs Claude Code 2.1.139 or later; an older install keeps working until `install` runs again.
 
 ## Limits
 
@@ -52,15 +53,19 @@ python scripts/rule_hooks.py report
 - A project root is the nearest folder with `.git`, else `graphify-out/`, `.specify/` or `README.md`. Without any of them the project is never counted as large.
 - `graphify update .` writes a `graphify-out/` folder in the project.
 - Code includes backend config: Dockerfile, Makefile, YAML, TOML, Terraform, Prisma, Protobuf, GraphQL, notebooks. YAML and TOML do not count towards a large project.
-- Shell edits are found by pattern (`>`, `tee`, `sed -i`, `cp`, `mv`, `git apply` with a patch file, `Set-Content`, `New-Item -Value`, `open(..., 'w')`). Formatters such as `prettier --write` and a path in an unknown variable are not seen. A script file that edits other files is not seen; for upstream folders the Stop check catches the result.
+- Shell edits are found by pattern (`>`, `tee`, `sed -i`, `cp`, `mv`, `git apply` with a patch file, `Set-Content`, `New-Item -Value`, `open(..., 'w')`). `TEMP`, `TMP`, `TMPDIR`, `HOME` and `USERPROFILE` are known. An edit by a formatter, a script file or a path in an unknown variable is not refused beforehand; in a Git project the Stop check finds it.
 - The design rule covers any task that needs design; the hook sees only the tools and libraries listed above. Work by mouse in a desktop app (Figma, Word, PowerPoint), Claude Docs and inline widgets are not seen. The rest relies on the rule files.
 - Styling is found by pattern (`className=`, `fg_color=`, `padx=`, `.grid(`, `add_slide(`, `Inches(`). Every `use_figma`, `create-design` and image generation call counts as design, a read-only `use_figma` script too.
 - An image viewed by a subagent does not count for the main session, and design edits by a subagent are not checked at Stop.
 - Run `install` again after an update that changes which tools or session events are watched.
-- A shell script that names a code file and writes any file can count as a code edit, even from the temp folder. The Stop reminder then does not apply; say so.
-- The first code check of a session counts the project's files. In this repo that takes about 5 seconds.
-- Comments written by a Python script, `echo` or a PowerShell here-string are not checked.
-- Test runs are found by command name (`pytest`, `npm test`, `go test`, `python test_x.py`). Code edited by a subagent is not checked at Stop.
+- A shell script that names a code file and writes any file can count as a code edit, even from the temp folder, and is then held to the skill rules. With Git, the Stop check ignores such guesses.
+- The first code check of a session counts the project's files. In this repo that takes about 0.2 seconds. The result is kept for the session; if `git` fails, the count is tried again at the next edit.
+- Comments written by a Python script, `echo` or a PowerShell here-string are not refused, but the Stop check reports them.
+- The snapshot takes about 0.45 seconds in this repo, once per request that may change files. It stores hashes, sizes and times, no source text.
+- The Stop check cannot tell who made a change: edits by the user or another session count too. Say so when it asks.
+- New and deleted files need a test run but no diff view. The time of a deletion is unknown, so an earlier test run can count for it. A command that runs tests and then edits code counts as tested.
+- A diff cut by the tool counts once its saved file is read, in part or whole. A diff piped to `grep`, `cut` or a short `head`, and `--stat`, do not count.
+- Test runs are found by command name (`pytest`, `npm test`, `go test`, `python test_x.py`), so a custom wrapper is not seen. A failed run cancels an earlier pass. Output hidden by a pipe or a file counts only when it shows a pass. A background run counts from its start, once it ends with exit code 0.
 - Files in the temp folder are exempt from the skill and comment rules.
 - Token budgets and "fewest skills" cannot be checked by a hook.
 - This installer targets Claude Code. [Codex hooks](codex-hooks.md) use a separate installer and share this script's checks; research is recorded in another way there. Antigravity relies on its rules.

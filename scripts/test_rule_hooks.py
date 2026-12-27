@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -6,10 +7,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import unittest.mock
 
 SCRIPT = Path(__file__).with_name('rule_hooks.py')
 REPO = SCRIPT.parent.parent
+sys.path.insert(0, str(SCRIPT.parent))
 
 
 def row(name, **given):
@@ -25,6 +29,10 @@ def lines(items, error=False):
             result = {'type': 'tool_result', 'tool_use_id': f'toolu_{number}', 'content': 'x', 'is_error': error}
             out.append({'type': 'user', 'message': {'content': [result]}})
     return ''.join(json.dumps(item) + '\n' for item in out)
+
+
+def event(name, output='x', error=False, **given):
+    return {**row(name, **given), 'output': output, 'error': error}
 
 
 READY = (row('Skill', skill='karpathy-guidelines'), row('Skill', skill='ponytail'), row('WebSearch', query='x'))
@@ -48,6 +56,28 @@ class HookTests(unittest.TestCase):
                                     if not shutil.which('graphify', path=folder))
         self.log = self.home / 'session.jsonl'
         self.write_log()
+
+    def repo(self, **files):
+        for name, text in files.items():
+            (self.project / name.replace('_', '.')).write_text(text, encoding='utf-8')
+        for args in (['init', '-q'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x']):
+            subprocess.run(['git', *args], cwd=self.project, check=True, capture_output=True)
+
+    def events(self, *items):
+        out = []
+        for number, item in enumerate(items):
+            item, output, error = {**item}, item.get('output', 'x'), item.get('error', False)
+            item['message']['content'][0]['id'] = f'toolu_{number}'
+            stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+            out += [{'type': 'assistant', 'message': item['message'], 'timestamp': stamp},
+                    {'type': 'user', 'timestamp': stamp, 'message': {'content': [
+                        {'type': 'tool_result', 'tool_use_id': f'toolu_{number}', 'content': output, 'is_error': error}]}}]
+        self.log.write_text(''.join(json.dumps(item) + '\n' for item in out), encoding='utf-8')
+
+    def stopped(self, *items, **data):
+        time.sleep(0.03)
+        self.events(*READY, *items)
+        return (self.hook('stop', **data) or {}).get('reason', '')
 
     def write_log(self, *rows, error=False):
         self.log.write_text(lines(rows, error), encoding='utf-8')
@@ -331,7 +361,7 @@ class HookTests(unittest.TestCase):
                 ("$f=\"$PWD/a.md\"; [IO.File]::WriteAllText($f,'see x.py')", False),
                 ("$file='note.md'; $File='x.py'; [IO.File]::WriteAllText($file,'x')", True),
                 ("open(sys.argv[1], 'w').write('x.py')", True)):
-            self.assertEqual(expected, bool(rule_hooks.script_targets(command)), command)
+            self.assertEqual(expected, any(rule_hooks.script_targets(command)), command)
 
     def test_start_points_to_checkpoint(self):
         (self.project / 'PROGRESS.md').write_text('x', encoding='utf-8')
@@ -403,21 +433,18 @@ class HookTests(unittest.TestCase):
         self.assertNotEqual(0, self.run_script('install').returncode)
         self.assertEqual('{broken', path.read_text(encoding='utf-8'))
 
-    @unittest.skipUnless(shutil.which('bash'), 'needs bash')
     def test_installed_command_is_harmless_when_repo_moves(self):
         self.run_script('install')
         settings = json.loads((self.home / '.claude/settings.json').read_text(encoding='utf-8'))
-        command = settings['hooks']['PreToolUse'][0]['hooks'][0]['command']
-        found = [folder / 'bin/bash.exe' for folder in Path(shutil.which('git')).parents]
-        shell = next((str(path) for path in found if path.exists()), 'bash')
+        hook = settings['hooks']['PreToolUse'][0]['hooks'][0]
         data = {'session_id': 's', 'transcript_path': str(self.log), 'cwd': str(self.project), 'tool_name': 'Write',
                 'tool_input': {'file_path': 'a.py', 'content': 'x = 1'}}
         env = {**os.environ, 'USERPROFILE': str(self.home), 'HOME': str(self.home)}
-        live = subprocess.run([shell, '-c', command], input=json.dumps(data), text=True, capture_output=True, env=env)
+        live = subprocess.run([hook['command'], *hook['args']], input=json.dumps(data), text=True, capture_output=True, env=env)
         self.assertIn('deny', live.stdout)
-        moved = command.replace('rule_hooks.py', 'gone.py')
-        gone = subprocess.run([shell, '-c', moved], input=json.dumps(data), text=True, capture_output=True, env=env)
-        self.assertEqual((0, ''), (gone.returncode, gone.stdout))
+        moved = [value.replace('/rule_hooks.py', '/gone.py') for value in hook['args']]
+        gone = subprocess.run([hook['command'], *moved], input=json.dumps(data), text=True, capture_output=True, env=env)
+        self.assertEqual((0, '', ''), (gone.returncode, gone.stdout, gone.stderr))
 
     def test_report(self):
         folder = self.home / '.claude/projects/p'
@@ -593,13 +620,12 @@ class HookTests(unittest.TestCase):
         fake = row('Bash', command='pip install pytest; grep -rn unittest .; cat tests/test_a.py')
         self.write_log(*READY)
         self.assertIsNone(self.pre('Write', file_path=str(self.project / 'api.py'), content='x = 1\n'))
-        for number, (rows, wanted) in enumerate((((edit,), ('tests', 'diff')), ((edit, tests), ('diff',)),
-                                                 ((edit, diff, fake), ('tests',)),
-                                                 ((tests, diff, edit), ('tests', 'diff')))):
+        for number, (rows, wanted) in enumerate((((edit,), True), ((edit, tests), False), ((edit, diff, fake), True),
+                                                 ((tests, diff, edit), True))):
             self.write_log(*READY, *rows)
             reason = (self.hook('stop') or {}).get('reason', '')
-            for word in ('tests', 'diff'):
-                self.assertEqual(word in wanted, f'no {word}' in reason, (number, word, reason))
+            self.assertEqual(wanted, 'no test run' in reason, (number, reason))
+            self.assertNotIn('git diff', reason)
             for told in (self.home / '.local/state/mcsock-agent/hooks').iterdir():
                 told.unlink()
             self.pre('Write', file_path=str(self.project / 'api.py'), content='x = 1\n')
@@ -619,6 +645,306 @@ class HookTests(unittest.TestCase):
         last['message']['content'][0]['content'] = [{'type': 'image', 'source': {}}]
         self.log.write_text('\n'.join([*shown[:-1], json.dumps(last)]), encoding='utf-8')
         self.assertIsNone(self.hook('stop'))
+
+
+    def test_uninstall_keeps_other_hooks_in_the_same_group(self):
+        path = self.home / '.claude/settings.json'
+        self.run_script('install')
+        settings = json.loads(path.read_text(encoding='utf-8'))
+        mine = [{'type': 'command', 'command': 'echo keep'}, {'type': 'command', 'command': 'python D:/other/rule_hooks.py audit'}]
+        old = {'type': 'command', 'command': '[ ! -f "C:/r/rule_hooks.py" ] || "C:/python.exe" "C:/r/rule_hooks.py" stop'}
+        settings['hooks']['Stop'][0]['hooks'] += [*mine, old]
+        path.write_text(json.dumps(settings), encoding='utf-8')
+        self.run_script('uninstall')
+        self.assertEqual({'Stop': [{'hooks': mine}]}, json.loads(path.read_text(encoding='utf-8'))['hooks'])
+
+    def test_script_that_writes_upstream_is_refused(self):
+        for code in ("Path('tools/vendor/a.py').write_text('x')", "Path( r'tools/vendor/a.py' ).write_text('x')",
+                     "open('tools/vendor/a.py', 'w'); open(out, 'w')", "p = 'tools/vendor/a.py'\nopen(p, 'w')"):
+            command = f"python - <<'E'\nfrom pathlib import Path\n{code}\nE"
+            self.assertIn('vendored upstream', self.pre('Bash', cwd=REPO, command=command) or '', code)
+        copy = "p = Path('tools/vendor/a.py'); t = p.read_text(); p = Path('out.py'); p.write_text(t)"
+        self.assertNotIn('vendored upstream', self.pre('Bash', cwd=REPO, command=f'python -c "{copy}"') or '')
+
+    def test_refused_edit_is_not_recorded(self):
+        self.load_skill()
+        self.write_log(*READY)
+        feature = self.project / 'specs/001-login'
+        feature.mkdir(parents=True)
+        (self.project / '.specify').mkdir()
+        (feature / 'tasks.md').write_text('- [ ] T1\n', encoding='utf-8')
+        self.write_log(*READY, row('Read', file_path=str(feature / 'tasks.md')))
+        self.assertIn('no comments', self.pre('Write', file_path=str(self.project / 'a.py'), content='x = 1 # c\n'))
+        self.assertIsNone(self.hook('stop'))
+
+    def test_bom_and_broken_python_comments(self):
+        self.write_log(*READY)
+        path = self.project / 'a.py'
+        path.write_text('\ufeffx = 1\n', encoding='utf-8')
+        self.assertIn('no comments', self.pre('Edit', file_path=str(path), old_string='x = 1', new_string='x = 2 # c') or '')
+
+    def test_temp_folder_in_a_variable(self):
+        outside = self.home / 'elsewhere'
+        env = {'TEMP': str(outside), 'TMP': str(outside), 'TMPDIR': str(outside)}
+        outside.mkdir()
+        with unittest.mock.patch.dict(os.environ, env):
+            for command in ('cd "$TEMP/a"; cat > b.py', 'echo x > "$TEMP/b.py"', 'Set-Content "$env:TEMP/b.py" x'):
+                self.assertIsNone(self.pre('Bash', command=command), command)
+        self.assertIn('karpathy', self.pre('Bash', command='echo x > b.py'))
+
+    def test_what_counts_as_a_test_or_a_diff(self):
+        import rule_hooks
+        for command, tested in (('python -I -B -X utf8 scripts/test_a.py', True), ('pytest -q', True), ('pytest --collect-only', False),
+                                ('pytest --version', False), ('pytest --co; pytest -q', True), ('npx jest --listTests', False)):
+            self.assertEqual(tested, rule_hooks.ran_tests(command), command)
+        for command, viewed in (('git diff', True), ('git diff -- C:/x/a.py', True), ('git diff --stat', True), ('git show HEAD', True),
+                                ('git show HEAD:README.md', False), ('git show HEAD -- "C:/x/a.py"', True), ('git show "HEAD:a.md"', False), ('git diff --quiet', False)):
+            self.assertEqual(viewed, bool(rule_hooks.DIFF_VIEW.search(command)), command)
+
+    def test_project_size_is_counted_once_and_failure_is_not_small(self):
+        import rule_hooks
+        files = [self.project / f'{number}.py' for number in range(50)]
+        (self.project / 'README.md').touch()
+        with (unittest.mock.patch.multiple(rule_hooks, STATE=self.home / 'state', SKILLS=self.home / '.claude/skills'),
+              unittest.mock.patch.object(rule_hooks, 'code_files', side_effect=[None, files]) as count):
+            self.assertIsNone(rule_hooks.large(self.project, 's'))
+            for _ in range(2):
+                self.assertIn('graphify update .', rule_hooks.large(self.project, 's'))
+            self.assertEqual(2, count.call_count)
+        with unittest.mock.patch('subprocess.run', side_effect=FileNotFoundError):
+            self.assertIsNone(rule_hooks.code_files(REPO))
+
+    def test_long_words_do_not_stall(self):
+        import rule_hooks
+        begin = time.perf_counter()
+        for text in ('a' * 40_000, 'a/' * 20_000):
+            rule_hooks.shell_writes(f"open(p, 'w').write('{text}')", '.')
+        self.assertLess(time.perf_counter() - begin, 2)
+
+    def test_address_without_a_scheme_is_research(self):
+        import rule_hooks
+        for url, counts in (('docs.python.org/3', True), ('localhost:3000', False), ('127.0.0.1:80', False), ('back', False)):
+            self.assertEqual(counts, rule_hooks.does('mcp__Claude_Browser__navigate', {'url': url}, 'research'), url)
+
+    def test_check_that_cannot_run_is_reported(self):
+        import rule_hooks
+        status = subprocess.CompletedProcess([], 0, stdout=b'1 .M N... 100644 100644 100644 a b README.md\0', stderr=b'')
+        with (unittest.mock.patch.object(rule_hooks, 'STATE', self.home / 'state'),
+              unittest.mock.patch('subprocess.run', side_effect=[status, FileNotFoundError('powershell')])):
+            self.assertIn('could not run', rule_hooks.repo_problems({'cwd': str(REPO), 'session_id': 's'})[0])
+
+
+    def test_stop_sees_what_git_sees(self):
+        self.repo(a_py='x = 1\n', b_py='y = 1\n')
+        self.events(*READY)
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        (self.project / 'a.py').write_text('x = 2\n', encoding='utf-8')
+        (self.project / 'b.py').write_text('y = 2  # why\n', encoding='utf-8')
+        both = ''.join(f'diff --git a/{name} b/{name}\n+x\n' for name in ('a.py', 'b.py'))
+        tests, diff = event('Bash', '5 passed', command='pytest -q'), event('Bash', both, command='git diff')
+        reason = self.stopped()
+        for text in ('no test run', 'a.py, b.py', '1 new comments', '# why'):
+            self.assertIn(text, reason)
+        self.assertEqual('', self.stopped(stop_hook_active=True))
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        (self.project / 'b.py').write_text('y = 3\n', encoding='utf-8')
+        one = event('Bash', both.split('diff --git a/b.py')[0], command='git diff -- a.py')
+        self.assertIn('no full diff was viewed of b.py', self.stopped(tests, one))
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        (self.project / 'b.py').write_text('y = 4\n', encoding='utf-8')
+        self.assertEqual('', self.stopped(tests, diff))
+
+    def test_reading_or_reverting_is_not_a_change(self):
+        self.repo(a_py='x = 1\n')
+        self.events(*READY)
+        self.assertIsNone(self.pre('Bash', command='git status && rg x 2>/dev/null | head -5'))
+        self.assertFalse(any((self.home / '.local/state/mcsock-agent/hooks').glob('*')))
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        self.assertEqual('', self.stopped())
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        (self.project / 'a.py').write_text('x = 2\n', encoding='utf-8')
+        subprocess.run(['git', 'checkout', '-q', 'a.py'], cwd=self.project, check=True)
+        self.assertEqual('', self.stopped())
+
+    def test_earlier_changes_and_commits(self):
+        self.repo(a_py='x = 1\n', b_py='y = 1\n')
+        self.events(*READY)
+        (self.project / 'a.py').write_text('x = 2  # old\n', encoding='utf-8')
+        self.assertIsNone(self.pre('Bash', command='git commit -am x'))
+        commit = ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'x']
+        subprocess.run(commit, cwd=self.project, check=True)
+        self.assertEqual('', self.stopped())
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        time.sleep(0.05)
+        (self.project / 'b.py').write_text('y = 2\n', encoding='utf-8')
+        subprocess.run(commit, cwd=self.project, check=True)
+        reason = self.stopped()
+        self.assertIn('b.py', reason)
+        self.assertNotIn('a.py', reason)
+
+    def test_reminders_end(self):
+        self.repo(a_py='x = 1\n')
+        self.events(*READY)
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        for number in range(3):
+            (self.project / 'a.py').write_text(f'x = {number + 2}\n', encoding='utf-8')
+            self.assertIn('no test run', self.stopped(stop_hook_active=bool(number)))
+        (self.project / 'a.py').write_text('x = 9\n', encoding='utf-8')
+        self.assertEqual('', self.stopped(stop_hook_active=True))
+        self.assertEqual('', self.stopped())
+
+    def test_code_written_without_the_steps(self):
+        self.repo(a_py='x = 1\n')
+        self.events(event('WebSearch', query='x'))
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        (self.project / 'a.py').write_text('x = 2\n', encoding='utf-8')
+        self.log.write_text('', encoding='utf-8')
+        self.events(event('WebSearch', query='x'))
+        reason = self.hook('stop')['reason']
+        self.assertIn('karpathy-guidelines', reason)
+        self.assertNotIn('research', reason)
+
+    def test_accepted_comment_is_not_reported_again(self):
+        self.repo(a_py='x = 1\n')
+        self.events(*READY)
+        given = {'file_path': str(self.project / 'a.py'), 'content': 'x = 1  # keep\n'}
+        self.assertIn('no comments', self.pre('Write', **given))
+        self.assertIsNone(self.pre('Write', **given))
+        (self.project / 'a.py').write_text(given['content'], encoding='utf-8')
+        self.assertNotIn('new comments', self.stopped())
+
+    def test_child_agent_work_is_seen(self):
+        self.repo(a_py='x = 1\n')
+        self.events(*READY)
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        (self.project / 'a.py').write_text('x = 2\n', encoding='utf-8')
+        time.sleep(0.03)
+        self.events(event('Bash', '3 passed', command='pytest'), event('Bash', 'diff --git a/a.py b/a.py\n', command='git diff'))
+        folder = self.log.with_suffix('') / 'subagents'
+        folder.mkdir(parents=True)
+        shutil.move(self.log, folder / 'agent-1.jsonl')
+        self.assertEqual('', self.stopped())
+
+    def test_results_that_do_not_count(self):
+        import rule_hooks
+        for command, text, ok, wanted in (
+                ('pytest -q', '3 passed', True, True), ('pytest -q', '', True, True), ('pytest | tail -1', 'done', True, None),
+                ('pytest | tail -1', '3 passed', True, True), ('pytest > log.txt', '', True, None), ('pytest 2>&1', '', True, True),
+                ('pytest | tail', '1 failed, 3 passed', True, False), ('pytest', 'INTERNALERROR', False, False),
+                ('pytest; grep x y', '3 passed', False, None), ('git grep "npm test"', 'x', True, None), ('echo npm test', 'x', True, None),
+                ('python -m pytest -h', 'x', True, None), ('python -m unittest', 'Ran 0 tests in 0.0s\n\nOK', True, False), ('cd a && npm test', '', True, True),
+                ('bash -c "npm test"', '', True, True), ('pytest; claude', '3 passed\nclaude: command not found', True, True),
+                ('pytest', 'pytest: command not found', True, False), ('ls', 'x', True, None)):
+            self.assertIs(wanted, rule_hooks.test_result(command, text, ok), (command, text))
+        full = 'diff --git a/x/a.py b/x/a.py\n-a\n+b\n'
+        for command, text, wanted in (('git diff', full, ['x/a.py']), ('git diff | cat', full, ['x/a.py']), ('git diff | head -50', full, ['x/a.py']),
+                                      ('git diff | head -2', full, []), ('git diff | grep a', full, []), ('git diff --stat', ' x/a.py | 2 +-', []), ('git diff --stat && git diff | head -1', full, []),
+                                      ('git diff', full + 'Warning: truncated output (original 9)', []), ('git diff', full + '+ output too large', ['x/a.py']),
+                                      ('git show HEAD', full, ['x/a.py']), ('git diff', 'diff --git "a/t\\303\\251.py" "b/t\\303\\251.py"', ['t\u00e9.py'])):
+            self.assertEqual(wanted, rule_hooks.diff_files(command, text), command)
+
+    def test_background_run_counts_when_it_ends_well(self):
+        import rule_hooks
+        output = self.home / 'job.output'
+        output.write_text('4 passed\n', encoding='utf-8')
+        started = f'Command running in background with ID: b12. Output is being written to: {output}. You will be notified'
+        for code, wanted in ((None, []), (0, [True]), (1, [False])):
+            self.events(event('Bash', started, command='pytest'))
+            if code is not None:
+                note = f'<task-notification>\n<task-id>b12</task-id>\n<status>completed</status>\n<summary>done (exit code {code})</summary>'
+                with self.log.open('a', encoding='utf-8') as file:
+                    file.write(json.dumps({'type': 'user', 'message': {'content': note}}) + '\n')
+            calls = list(rule_hooks.finished_calls(self.log, True))
+            self.assertEqual(wanted, [call[-1] for call in calls])
+
+    def test_documents_of_another_project_do_not_count(self):
+        import rule_hooks
+        need = 'design|C:/p/app|DESIGN.md'
+        for name, given, counts in (('Read', {'file_path': 'C:\\p\\app\\DESIGN.md'}, True), ('Read', {'file_path': 'c:/p/app/design.md'}, True),
+                                    ('Read', {'file_path': 'C:/q/DESIGN.md'}, False), ('Bash', {'command': 'cat DESIGN.md'}, True),
+                                    ('Bash', {'command': 'cat ../DESIGN.md'}, True), ('Bash', {'command': 'cat /c/p/app/DESIGN.md'}, True),
+                                    ('Bash', {'command': 'cat ../q/DESIGN.md'}, False), ('Bash', {'command': 'ls DESIGN.md'}, False),
+                                    ('Read', {'file_path': 'C:/p/app/DESIGN.md.old'}, False), ('Read', {'file_path': 'C:/p/app/./DESIGN.md'}, True)):
+            self.assertEqual(counts, rule_hooks.does(name, given, need), given)
+        spec = 'spec|C:/p/app|specs/001-login'
+        self.assertTrue(rule_hooks.does('Read', {'file_path': 'C:/p/app/specs/001-login/plan.md'}, spec))
+        self.assertFalse(rule_hooks.does('Read', {'file_path': 'C:/q/specs/001-login/plan.md'}, spec))
+        self.assertFalse(rule_hooks.does('Read', {'file_path': 'C:/x/ponytail/SKILL.md', 'limit': 5}, 'ponytail'))
+
+    def test_harmless_commands(self):
+        import rule_hooks
+        for command, wanted in (('git status; ls | head', True), ('cat a.py 2>/dev/null', True), ('gh search code x', True), ('cd a && git -C b log', True),
+                                ('cat a > b', False), ('python x.py', False), ('git checkout a.py', False), ('echo $(rm a)', False),
+                                ('sed -i s/a/b/ x', False), ('git stash', False), ('sort a | uniq -c | head', True), ('sort -o a a', False), ('uniq a b', False), ('git diff --output=a.py', False), ('ls; npm run format', False)):
+            self.assertEqual(wanted, rule_hooks.harmless(command), command)
+
+
+    def test_first_commit_is_seen(self):
+        subprocess.run(['git', 'init', '-q'], cwd=self.project, check=True)
+        self.events(*READY)
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        (self.project / 'a.py').write_text('x = 1\n', encoding='utf-8')
+        for args in (['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x']):
+            subprocess.run(['git', *args], cwd=self.project, check=True)
+        self.assertIn('no test run', self.stopped())
+
+    def test_refused_call_keeps_the_last_result(self):
+        self.repo(a_py='x = 1\n')
+        self.events(*READY)
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        (self.project / 'a.py').write_text('x = 2\n', encoding='utf-8')
+        passed = event('Bash', '3 passed', command='pytest'), event('Bash', 'diff --git a/a.py b/a.py\n', command='git diff')
+        refused = event('Bash', 'PreToolUse:Bash hook error: no', error=True, command='pytest')
+        self.assertIn('no test run', self.stopped(*passed, event('Bash', 'Exit code 1\n1 failed', error=True, command='pytest')))
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        (self.project / 'a.py').write_text('x = 3\n', encoding='utf-8')
+        self.assertEqual('', self.stopped(*passed, refused))
+
+    def test_every_pattern_is_fast(self):
+        import codex_hooks
+        import rule_hooks
+        anchored = 'BARE_ADDRESS', 'TEXT_REQUEST', 'NOT_A_RUN', 'HARMLESS'
+        texts = 'a' * 30_000, '\n' * 30_000, ' ' * 3_000, 'python ' + '-X ' * 40 + 'x.py', 'cat ' * 2_000
+        for name, pattern in [*vars(rule_hooks).items(), *vars(codex_hooks).items()]:
+            for found in pattern if name == 'SHELL_WRITES' else [pattern] if isinstance(pattern, re.Pattern) else []:
+                for text in texts:
+                    begin = time.perf_counter()
+                    (found.match if name in anchored else found.search)(text)
+                    self.assertLess(time.perf_counter() - begin, 1, (name, text[:20]))
+
+
+    def test_failed_background_run_cancels_a_pass(self):
+        self.repo(a_py='x = 1\n')
+        self.events(*READY)
+        self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+        (self.project / 'a.py').write_text('x = 2\n', encoding='utf-8')
+        output = self.home / 'job.output'
+        output.write_text('1 failed\n', encoding='utf-8')
+        time.sleep(0.03)
+        self.events(*READY, event('Bash', '3 passed', command='pytest'), event('Bash', 'diff --git a/a.py b/a.py\n', command='git diff'),
+                    event('Bash', f'Command running in background with ID: b12. Output is being written to: {output}. x', command='pytest'))
+        with self.log.open('a', encoding='utf-8') as file:
+            file.write(json.dumps({'type': 'user', 'message': {'content': '<task-id>b12</task-id> failed with exit code 1'}}) + '\n')
+        reason = self.hook('stop')['reason']
+        self.assertIn('no test run', reason)
+        self.assertNotIn('full diff', reason)
+
+    def test_long_diff_read_from_its_saved_file(self):
+        self.repo(a_py='x = 1\n')
+        saved = self.home / 'saved.txt'
+        saved.write_text('diff --git a/a.py b/a.py\n', encoding='utf-8')
+        cut = event('Bash', f'<persisted-output>\nOutput too large (44KB). Full output saved to: {saved}\n\nPreview', command='git diff')
+        for number, (extra, seen) in enumerate((((), False), ((event('Read', '1 diff', file_path=str(saved)),), True))):
+            self.events(*READY)
+            self.assertIsNone(self.pre('Bash', command='python scripts/fix.py'))
+            (self.project / 'a.py').write_text(f'x = {number + 2}\n', encoding='utf-8')
+            self.assertEqual(seen, 'full diff' not in self.stopped(event('Bash', '3 passed', command='pytest'), cut, *extra))
+
+    def test_unreadable_history_is_not_a_clean_one(self):
+        import rule_hooks
+        self.repo(a_py='x = 1\n')
+        base = {'head': '0' * 40, 'time': 5, 'files': {}}
+        self.assertTrue(rule_hooks.changed_code(self.project, base, rule_hooks.work_state(self.project)))
 
 
 if __name__ == '__main__':

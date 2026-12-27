@@ -34,8 +34,8 @@ Gỡ bằng `python -I -B -X utf8 scripts/codex_hooks.py uninstall` rồi mở p
 |---|---|
 | SessionStart | Nhắc hai skill, research, checkpoint khi resume/fork/compact, Graphify, Spec Kit và design nếu phù hợp. Xóa dấu đã đọc skill sau compact. |
 | PreToolUse | Kiểm tra patch và lệnh shell nhận diện được. Yêu cầu research, chặn ghi vào upstream, kiểm tra ICM khi tạo CONTEXT.md, hai skill lập trình có trên máy, Graphify, spec và hướng dẫn design. Từ chối lần đầu khi phát hiện comment/docstring mới. |
-| PostToolUse | Ghi nhận research, các lệnh đọc, query, sửa, chạy test, xem diff và `view_image`. Sau mỗi lần sửa code, xóa dấu test và diff cũ. |
-| Stop | Nhắc một lần nếu thiếu test, diff, ảnh hoặc cập nhật tasks.md. Trong repo này còn kiểm tra upstream và chạy ICM cho thay đổi Markdown/JSON. Không lặp khi `stop_hook_active` đã bật. |
+| PostToolUse | Ghi nhận research, các lệnh đọc, query, sửa, kết quả test, file có trong diff và `view_image`. Test hỏng xóa kết quả đạt trước đó. |
+| Stop | Trong project có Git, so các file code với mốc chụp trước lệnh đầu tiên có thể sửa file. Nhắc nếu sau lần sửa cuối chưa có test đạt, chưa xem đủ diff từng file, có comment mới hoặc bỏ qua skill, research. Chỉ nhắc lại khi có thay đổi mới, tối đa ba lần. Không có Git thì chỉ nhắc test. Ngoài ra nhắc một lần nếu thiếu ảnh hoặc cập nhật tasks.md, và trong repo này kiểm tra upstream, chạy ICM. |
 
 ## Research
 
@@ -68,6 +68,15 @@ Trước khi đổi giao diện phải đọc một hướng dẫn design, và `
 - **Đã xem ảnh:** `view_image`, hoặc kết quả có chứa ảnh từ Chrome DevTools, agent-desktop, `node_repl`, `cua_repl`, thumbnail của Google Slides và công cụ tạo ảnh. Canva thường chỉ trả link thumbnail và mô tả bố cục, nên phải mở ảnh ra xem.
 
 ## Bàn giao cho Claude
+
+**Đã sửa ngày 27/12/2026**, sau khi Claude và Codex cùng audit
+
+- Output một dòng dài hoặc nhiều dòng trống không còn làm `PostToolUse` treo quá 30 giây.
+- `graphify query` báo lỗi, `pytest --collect-only`, `git diff --quiet` và tên thư viện nằm trong mẫu tìm của `rg` không còn được tính.
+- Script chỉ đọc file upstream không còn bị chặn. Bộ cài kiểm tra lại `hooks.json` ngay trước khi thay và biên dịch sẵn `rule_hooks.py`.
+- `DESIGN.md` và `spec.md` của project khác, `git diff --stat`, đọc vài dòng đầu của skill không còn được tính.
+- `read_file`, `view_image` và `Skill` chỉ còn đi qua `PostToolUse`, bớt một lần chạy hook cho mỗi lần đọc.
+- Còn hở: diff bị Codex cắt bớt không được tính, hãy xem từng file. Lệnh chạy test rồi mới sửa code vẫn được tính là đã test. Các giới hạn khác của `Stop` giống [hook Claude](rule-hooks.md#limits).
 
 **Đã sửa ngày 26/12/2026**
 
