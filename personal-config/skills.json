@@ -2,6 +2,7 @@
   "core": {
     "act-when-ready": "skills/fable-5-skills/skills/act-when-ready",
     "agent-desktop-windows": "tools/agent-desktop/skills/agent-desktop-windows",
+    "asd-ste100": "skills/asd-ste100",
     "autonomous-continuation": "skills/fable-5-skills/skills/autonomous-continuation",
     "chrome-devtools": "mcp-servers/chrome-devtools/skills/chrome-devtools",
     "code-review": "skills/mattpocock-skills/skills/engineering/code-review",
