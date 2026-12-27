@@ -1,12 +1,12 @@
 ---
 title: Thiết kế hook gọn
 type: reference
-description: Vì sao bộ hook Claude rút từ 32 luật còn 6 việc, với research trước khi code là bắt buộc.
+description: Vì sao bộ hook rút từ 32 luật còn 6 việc, với research trước khi code là bắt buộc.
 ---
 
 # Thiết kế hook gọn
 
-Trạng thái: **đã duyệt và viết xong** (2026-12-27). Hành vi hiện tại ở [rule-hooks.md](rule-hooks.md); trang này giữ lý do.
+Trạng thái: **đã duyệt và viết xong** (2026-12-27). Codex và agy đã theo cùng bộ này trong ngày, theo yêu cầu của chủ repo. Hành vi hiện tại ở [rule-hooks.md](rule-hooks.md); trang này giữ lý do.
 
 ## Vì sao đổi
 
@@ -117,7 +117,7 @@ Doctor gộp vào bộ test. Lệnh `check` riêng chỉ so bản đang cài v�
 3. Rút gọn constitution và tài liệu. Sửa câu "always load" hai skill trong `CLAUDE.md` toàn cục và bản mẫu.
 4. Cài cho Claude, chạy bốn phiên mẫu: sửa code, làm tiếp việc cũ, chỉ hỏi đáp, sửa qua script. Muốn quay lại thì cài lại bộ cũ.
 5. Dùng thử một tuần. Luật nào nhắc nhầm quá nửa số lần thì bỏ. Chỉ thêm luật khi cùng một lỗi thật xảy ra hai lần.
-6. Codex và agy làm sau tuần đó. Chưa kiểm tra hai agent này có đủ sự kiện tương đương.
+6. Codex và agy: chủ repo cho làm luôn, không chờ hết tuần. Phần khác nhau ở [codex-hooks.md](codex-hooks.md) và [agy-hooks.md](agy-hooks.md).
 
 ## Còn phải thử khi làm
 

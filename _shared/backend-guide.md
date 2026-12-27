@@ -22,4 +22,4 @@ Skip design tools.
 | B6 Reverse engineering | `universal-modder` -> `rea` | Findings match observed behavior |
 
 ## Check
-Run the project's targeted tests and review the diff. In Claude Code, [hooks](rule-hooks.md) remind once if no test passed after the last code edit; in Codex and Antigravity also if the diff was not read.
+Run the project's targeted tests and review the diff. [Hooks](rule-hooks.md) remind once if no test passed after the last code edit; nothing checks that the diff was read.

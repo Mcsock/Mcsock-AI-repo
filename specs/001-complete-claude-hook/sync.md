@@ -1,7 +1,7 @@
 # Danh sách đồng bộ sang Codex và agy
 
-> Đã dừng: Claude chuyển sang [bộ gọn 15 mã](../../_shared/hook-lean-design.md). Khi đồng bộ, đưa Codex và agy sang bộ đó
-> thay vì làm tiếp danh sách dưới đây. Cột Claude là bộ cũ.
+> Đã dừng: Claude chuyển sang [bộ gọn 15 mã](../../_shared/hook-lean-design.md). Codex và agy đã chuyển sang bộ đó ngày
+> 2026-12-27, nên danh sách dưới đây chỉ còn để tra cứu.
 
 Trạng thái ngày 2026-12-27. "Khi cài lại" nghĩa là mã đã có trong `scripts/rule_hooks.py`, Codex nhận được khi chạy
 `python -I -B -X utf8 scripts/codex_hooks.py install` và chủ repo duyệt trong `/hooks`.

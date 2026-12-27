@@ -17,8 +17,9 @@ CLOSING = f'Xong.\n\n**Nguồn:** {LINK}\n**Edge case:** giỏ rỗng, có test.
 SKILL = '---\nname: x\ndescription: hidden\n---\n\nBody of {}\n'
 
 
-class Player(doctor.Claude):
+class Steps:
     def begin(self):
+        super().begin()
         self.put('a.py', 'x = 1\n')
         self.git()
 
@@ -27,19 +28,26 @@ class Player(doctor.Claude):
         self.put(name, text)
         time.sleep(0.03)
 
-    def lookup(self, ok=True):
-        self.finish('WebFetch', {'url': LINK}, 'x', ok)
-
     def test(self, output=doctor.PASSED, ok=True):
         time.sleep(0.03)
-        self.finish('Bash', {'command': doctor.TEST}, output, ok)
+        self.finish(*self.shelling(doctor.TEST), output, ok)
         time.sleep(0.03)
 
+    def lookup(self, ok=True):
+        self.fetch(LINK, ok)
+
+
+class Player(Steps, doctor.Claude):
     def agent(self, kind):
         return self.fire('SubagentStart', kind, self.data('SubagentStart', agent_id='a1', agent_type=kind))
 
 
 class ClaudeTests(unittest.TestCase):
+    agent, kind, copied, hooks = 'claude', Player, ('claude_hooks.py', 'rule_hooks.py'), 5
+    here = (('Read', {'file_path': 'C:/py/Lib/site-packages/requests/api.py'}), ('Bash', {'command': 'sed -n 1,40p node_modules/zod/index.js'}),
+            ('Grep', {'path': str(doctor.REPO / 'tools/graphify'), 'pattern': 'x'}), ('Bash', {'command': 'gh repo clone a/b'}),
+            ('Read', {'file_path': 'C:/Users/x/miniconda3/Lib/_pydecimal.py'}))
+
     @classmethod
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -49,21 +57,21 @@ class ClaudeTests(unittest.TestCase):
 
     @classmethod
     def make(cls, name, source=doctor.HERE):
-        box = doctor.Box('claude', cls.root / name, source)
+        box = doctor.Box(cls.agent, cls.root / name, source)
         for skill in doctor.SKILLS[:2]:
             (box.config.parent / 'skills' / skill / 'SKILL.md').write_text(SKILL.format(skill), encoding='utf-8')
         box.live = box.setup('install')
         return box
 
     def player(self, box=None):
-        player = Player(box or self.box, self.id().split('.')[-1])
+        player = self.kind(box or self.box, self.id().split('.')[-1])
         self.addCleanup(lambda: self.assertEqual([], player.box.problems))
         return player
 
     def own_repo(self):
         source = self.root / self.id().split('.')[-1] / 'repo/scripts'
         source.mkdir(parents=True)
-        for name in ('claude_hooks.py', 'rule_hooks.py'):
+        for name in self.copied:
             shutil.copy(doctor.HERE / name, source)
         (source / 'check-icm.ps1').write_text("Write-Output 'a.md: missing.md'\nexit 1\n", encoding='utf-8')
         (source.parent / 'skills/vendor').mkdir(parents=True)
@@ -120,25 +128,23 @@ class ClaudeTests(unittest.TestCase):
             self.assertIn('Nguồn cũ', a.ask(*edit), edit[0])
         self.assertIsNotNone(a.ask(*edits[0]), 'the same call must stay refused')
         a.lookup(ok=False)
-        a.finish('Read', {'file_path': str(a.project / 'a.py')}, 'x', True)
-        a.finish('Read', {'file_path': str(doctor.REPO / 'tools/ponytail/skills/ponytail/SKILL.md')}, 'x', True)
+        a.read(a.project / 'a.py')
+        a.read(doctor.REPO / 'tools/ponytail/skills/ponytail/SKILL.md')
         self.assertIsNotNone(a.ask(*edits[0]))
         self.assertIsNone(a.ask_write('notes.md', 'x'))
-        self.assertIsNone(a.ask('Write', {'file_path': str(a.box.temp / 'b.py'), 'content': 'x = 1\n'}))
+        self.assertIsNone(a.ask_write(a.box.temp / 'b.py', 'x = 1\n'))
         a.lookup()
         self.assertIsNone(a.ask(*edits[0]))
 
     def test_gate_research_counts_code_that_is_already_here(self):
-        for number, call in enumerate((('Read', {'file_path': 'C:/py/Lib/site-packages/requests/api.py'}), ('Bash', {'command': 'sed -n 1,40p node_modules/zod/index.js'}),
-                                       ('Grep', {'path': str(doctor.REPO / 'tools/graphify'), 'pattern': 'x'}), ('Bash', {'command': 'gh repo clone a/b'}),
-                                       ('Read', {'file_path': 'C:/Users/x/miniconda3/Lib/_pydecimal.py'}))):
-            a = Player(self.box, f'here{number}')
+        for number, call in enumerate(self.here):
+            a = self.kind(self.box, f'here{number}')
             self.assertIsNotNone(a.ask_write('b.py', 'x = 1\n'))
             a.finish(*call, 'x', True)
             self.assertIsNone(a.ask_write('b.py', 'x = 1\n'), call)
         for name, printed, passes in (('library', 'C:\\Python312\\Lib\\_pydecimal.py\n12: x', True), ('own', 'C:\\work\\shop\\a.py\n12: x', False)):
-            a = Player(self.box, f'variable-{name}')
-            a.finish('Bash', {'command': 'f=$(python -c "import m; print(m.__file__)"); echo "$f"; grep -n x "$f"'}, printed, True)
+            a = self.kind(self.box, f'variable-{name}')
+            a.finish(*a.shelling('f=$(python -c "import m; print(m.__file__)"); echo "$f"; grep -n x "$f"'), printed, True)
             self.assertEqual(passes, a.ask_write('b.py', 'x = 1\n') is None, name)
 
     def test_gate_research_for_the_next_request(self):
@@ -288,10 +294,12 @@ class ClaudeTests(unittest.TestCase):
     def test_safe_input(self):
         a = self.player()
         doctor.safe_input(a)
-        self.assertEqual(5, len(doctor.registered(self.box.live, 'claude')))
+        self.assertEqual(self.hooks, len(doctor.registered(self.box.live, self.agent)))
 
     def test_safe_install(self):
         doctor.safe_install('claude', self.root / 'install')
+
+    def test_safe_install_replaces_the_older_set(self):
         box = doctor.Box('claude', self.root / 'replace')
         old = {'type': 'command', 'command': 'python', 'args': ['-c', 'found and __import__("rule_hooks").main(mode)', 'x', 'pre'], 'timeout': 20}
         box.config.write_text(json.dumps({'hooks': {'PreToolUse': [{'matcher': 'Bash', 'hooks': [old, doctor.KEEP]}]}}), encoding='utf-8')
@@ -362,13 +370,13 @@ class ClaudeTests(unittest.TestCase):
         self.assertLess(time.perf_counter() - begun, 3)
 
     def test_every_code_has_a_test(self):
-        written = {code.lower().replace('-', '_') for code in doctor.codes(0)}
+        written = {code.lower().replace('-', '_') for code in doctor.codes()}
         names = [name.removeprefix('test_') for name in dir(self) if name.startswith('test_')]
-        covered = {code for code in written if any(name.startswith(code) for name in names)} | {'safe_speed'}
+        covered = {code for code in written if any(name.startswith(code) for name in names)} | {'safe_speed', 'live_match', 'live_trust'}
         self.assertEqual(written, covered)
-        self.assertEqual(15, len(written))
-        for name in names:
-            if re.match(r'(?:start|gate|guard|stop|safe)_', name):
+        self.assertEqual(17, len(written))
+        for name in names if self.agent == 'claude' else ():
+            if re.match(r'(?:start|gate|guard|stop|safe|live)_', name):
                 self.assertTrue(any(name.startswith(code) for code in written), name)
 
 

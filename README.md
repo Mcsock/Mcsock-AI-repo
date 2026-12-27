@@ -17,13 +17,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -Sync -Insta
 
 5 gói skill Antigravity được cài sẵn nhưng tắt; cần gói nào thì bật gói đó. CLI, MCP server và plugin chính thức của Antigravity phải cài riêng.
 
-Hook (research trước khi code, test, comment; Codex và Antigravity còn kiểm thiết kế) cũng cài riêng. Cài lại sau mỗi lần cập nhật hook, rồi mở chat mới. Claude Code:
+Hook (research trước khi code, test, comment) cũng cài riêng. Cài lại sau mỗi lần cập nhật hook, rồi mở chat mới. Claude Code:
 
 ```powershell
 python scripts/claude_hooks.py install
 ```
 
-Codex (cài xong phải duyệt bốn hook trong `/hooks`, nếu không Codex bỏ qua chúng):
+Codex (cài xong phải duyệt sáu hook trong `/hooks`, nếu không Codex bỏ qua chúng):
 
 ```powershell
 python -I -B scripts/codex_hooks.py install
@@ -35,7 +35,7 @@ Antigravity CLI:
 python -I scripts/agy_hooks.py install
 ```
 
-`graphify` chỉ cần cho dự án lớn; thiếu thì hook chỉ nhắc, không chặn:
+`graphify` chỉ cần cho dự án lớn:
 
 ```powershell
 uv tool install graphifyy

@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import inspect
 import json
 import os
 from pathlib import Path
@@ -10,19 +11,18 @@ import sys
 import tempfile
 import threading
 import time
+import unittest
 import uuid
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 REPO = HERE.parent
 CONSTITUTION = REPO / '.specify/memory/constitution.md'
 OURS = {'claude': '__import__("claude_hooks")', 'codex': '/codex_hooks.py" run', 'agy': '/agy_hooks.py'}
 KEEP = {'type': 'command', 'command': 'echo keep', 'timeout': 5}
-SKILLS = ('karpathy-guidelines', 'ponytail', 'icm-architect', 'graphify', 'ui-ux-pro-max')
-CLAUDE_PART = '\n## Claude Code\n'
+SKILLS = ('karpathy-guidelines', 'ponytail')
 PASSED, FAILED = 'Ran 3 tests in 0.1s\n\nOK', 'Ran 3 tests in 0.1s\n\nFAILED (failures=1)'
 TEST = 'python -m pytest -q'
-SLIDES = 'from pptx import Presentation\nfrom pptx.util import Inches\nPresentation().slides.add_slide(1).shapes.add_textbox(Inches(1), 1, 1, 1)'
-MENTION = f"python - <<'E'\nfrom pathlib import Path\nPath('b.py').write_text(r\'\'\'CASE = {SLIDES!r}\n\'\'\')\nE"
 SLOW = 3000
 WORKERS = 6
 PLAYERS = 10
@@ -31,7 +31,7 @@ PLAYERS = 10
 def shapes(event, text):
     if event == 'PreToolUse':
         return {'hookSpecificOutput': {'hookEventName': event, 'permissionDecision': 'deny', 'permissionDecisionReason': text}}
-    if event == 'SessionStart':
+    if event in ('SessionStart', 'SubagentStart'):
         return {'hookSpecificOutput': {'hookEventName': event, 'additionalContext': text}}
     return {'decision': 'block', 'reason': text} if event == 'Stop' else None
 
@@ -76,9 +76,6 @@ class Box:
             skill = self.config.parent / 'skills' / name / 'SKILL.md'
             skill.parent.mkdir(parents=True)
             skill.write_text('x\n', encoding='utf-8')
-        cli = self.home / '.local/bin/graphify.cmd'
-        cli.parent.mkdir(parents=True)
-        cli.touch()
         drop = {'CODEX_HOME', 'SPECIFY_FEATURE_DIRECTORY', 'USERPROFILE', 'HOME', 'TEMP', 'TMP', 'TMPDIR'}
         self.env = {key: value for key, value in os.environ.items() if key.upper() not in drop and not key.upper().startswith('GIT_')}
         self.env.update(dict.fromkeys(('USERPROFILE', 'HOME'), str(self.home)), **dict.fromkeys(('TEMP', 'TMP', 'TMPDIR'), str(self.temp)))
@@ -156,30 +153,14 @@ class Agent:
     def ask_write(self, name, text):
         return self.ask(*self.writing(name, text))
 
-    def ask_shell(self, command):
-        return self.ask(*self.shelling(command))
-
     def write(self, name, text):
         call = self.writing(name, text)
         passes(self.ask(*call))
         self.put(name, text)
         self.finish(*call, 'ok', True)
 
-    def shell(self, command, output='', ok=True):
-        call = self.shelling(command)
-        passes(self.ask(*call))
-        self.finish(*call, output, ok)
-
-    def skills(self, ok=True):
-        for name in SKILLS[:2]:
-            self.read(self.skill(name), ok)
-
     def skill(self, name):
         return self.box.config.parent / 'skills' / name / 'SKILL.md'
-
-    def ready(self):
-        self.search()
-        self.skills()
 
 
 class Claude(Agent):
@@ -222,11 +203,8 @@ class Claude(Agent):
     def read(self, path, ok=True):
         self.finish('Read', {'file_path': path.as_posix()}, 'x', ok)
 
-    def search(self, ok=True):
-        self.finish('WebSearch', {'query': 'x'}, 'x', ok)
-
-    def other_search(self):
-        self.finish('WebFetch', {'url': 'https://example.com'}, 'x', True)
+    def fetch(self, url, ok=True):
+        self.finish('WebFetch', {'url': url}, 'x', ok)
 
     def others(self):
         path = str(self.project / 'a.py')
@@ -243,8 +221,23 @@ class Claude(Agent):
 
 
 class Codex(Agent):
+    def row(self, kind, **payload):
+        stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+        with self.log.open('a', encoding='utf-8') as file:
+            file.write(json.dumps({'timestamp': stamp, 'type': kind, 'payload': payload}) + '\n')
+
     def begin(self):
-        self.log.write_text(json.dumps({'type': 'session_meta', 'payload': {'id': self.sid}}) + '\n', encoding='utf-8')
+        self.row('session_meta', id=self.sid)
+
+    def request(self, text='do the task'):
+        super().request(text)
+        self.fire('UserPromptSubmit', None, self.data('UserPromptSubmit', prompt=text))
+
+    def item(self, **item):
+        self.row('event_msg', type='item_completed', turn_id=f't{self.turn}', item=item)
+
+    def say(self, text):
+        self.item(type='AgentMessage', phase='commentary', content=[{'type': 'Text', 'text': text}])
 
     def data(self, event, **more):
         return {'hook_event_name': event, 'session_id': self.sid, 'transcript_path': str(self.log), 'cwd': str(self.project),
@@ -269,29 +262,37 @@ class Codex(Agent):
         self.new_call()
 
     def read(self, path, ok=True):
-        self.finish('Bash', {'command': f'Get-Content "{path}"'}, 'x' if ok else f"Get-Content: Cannot find path '{path}' because it does not exist.", ok)
+        self.finish('Bash', {'command': f'Get-Content "{path}"'}, 'x', ok)
 
-    def search(self, ok=True):
-        self.finish('Bash', {'command': 'gh search code "x"'}, 'openai/codex: x' if ok else 'error connecting to api.github.com', ok)
-
-    def other_search(self):
-        item = {'type': 'Extension', 'kind': 'web.search', 'results': [{'url': 'https://example.com'}]}
-        with self.log.open('a', encoding='utf-8') as file:
-            file.write(json.dumps({'type': 'event_msg', 'payload': {'type': 'item_completed', 'turn_id': f't{self.turn}', 'item': item}}) + '\n')
+    def fetch(self, url, ok=True):
+        self.finish('Bash', {'command': f'curl -sSL {url}'}, 'x' if ok else 'curl: (6) Could not resolve host: example.com', ok)
 
     def start(self, source):
         return self.fire('SessionStart', source, self.data('SessionStart', source=source))
 
-    def stop(self, again=False):
-        return self.fire('Stop', None, self.data('Stop', stop_hook_active=again))
+    def stop(self, again=False, said='', **more):
+        return self.fire('Stop', None, self.data('Stop', stop_hook_active=again, last_assistant_message=said, **more))
 
 
 class Agy(Agent):
     shape = staticmethod(agy_shapes)
+    child = ''
 
     def data(self, event, **more):
-        return {'hookEventName': event, 'conversationId': self.sid, 'rootConversationId': self.sid, 'cwd': str(self.project),
-                'transcriptPath': '', 'lastUserInput': f'{self.text} {self.turn}', **more}
+        return {'hookEventName': event, 'conversationId': self.child or self.sid, 'rootConversationId': self.sid, 'cwd': str(self.project),
+                'transcriptPath': str(self.log), 'lastUserInput': '' if self.child else self.text, **more}
+
+    def request(self, text='do the task'):
+        super().request(text)
+        self.invoke()
+
+    def invoke(self, number=0):
+        return self.fire('PreInvocation', None, self.data('PreInvocation', invocationNum=number, initialNumSteps=1))
+
+    def say(self, text, **more):
+        stamp = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+        with self.log.open('a', encoding='utf-8') as file:
+            file.write(json.dumps({'type': 'PLANNER_RESPONSE', 'source': 'MODEL', 'created_at': stamp, 'content': text, **more}) + '\n')
 
     def call(self, tool, given):
         return {'toolCall': {'id': self.call_id, 'name': tool, 'args': given}}
@@ -315,11 +316,8 @@ class Agy(Agent):
     def read(self, path, ok=True):
         self.finish('read_file', {'Path': str(path)}, 'x', ok)
 
-    def search(self, ok=True):
-        self.finish('search_web', {'query': 'x'}, 'x', ok)
-
-    def other_search(self):
-        self.finish('read_url_content', {'Url': 'https://example.com'}, 'x', True)
+    def fetch(self, url, ok=True):
+        self.finish('read_url_content', {'Url': url}, 'x', ok)
 
     def others(self):
         return [('edit_file', {'Path': str(self.project / 'a.py'), 'Target': 'x', 'Replacement': 'y'})]
@@ -327,364 +325,13 @@ class Agy(Agent):
     def start(self, source):
         return self.fire('SessionStart', source, self.data('SessionStart'))
 
-    def stop(self, again=False):
-        return self.fire('Stop', None, self.data('Stop', continuationActive=again, terminationReason='NO_TOOL_CALL'))
-
-
-def refused(reason, *words):
-    assert reason, f'was let through, expected a refusal or reminder about {", ".join(words)}'
-    lost = [word for word in words if word.lower() not in reason.lower()]
-    assert not lost, f'the message does not mention {", ".join(lost)}: {reason[:300]}'
+    def stop(self, again=False, said='', **more):
+        self.say(said)
+        return self.fire('Stop', None, self.data('Stop', **{'continuationActive': again, 'terminationReason': 'NO_TOOL_CALL', 'fullyIdle': True, **more}))
 
 
 def passes(reason):
     assert not reason, f'was stopped, expected it to pass: {reason[:300]}'
-
-
-def gate_skill(a):
-    a.search()
-    refused(a.ask_write('a.py', 'x = 1\n'), *SKILLS[:2])
-    refused(a.ask_shell("printf 'x = 1' > a.py"), *SKILLS[:2])
-    for call in a.others():
-        refused(a.ask(*call), *SKILLS[:2])
-    a.read(a.skill('ponytail'))
-    refused(a.ask_write('a.py', 'x = 1\n'), 'karpathy-guidelines')
-
-
-def gate_research(a):
-    a.skills()
-    for _ in range(2):
-        refused(a.ask_write('a.py', 'x = 1\n'), 'research')
-    refused(a.ask_shell("printf 'x = 1' > a.py"), 'research')
-    a.other_search()
-    passes(a.ask_write('a.py', 'x = 1\n'))
-
-
-def gate_request(a):
-    a.ready()
-    a.write('a.py', 'x = 1\n')
-    a.request()
-    refused(a.ask_write('b.py', 'x = 1\n'), 'new request')
-    passes(a.ask_write('b.py', 'x = 1\n'))
-
-
-def gate_compact(a):
-    spec = a.put('specs/001-x/spec.md', 'x\n')
-    (a.project / '.specify').mkdir()
-    a.read(spec)
-    a.ready()
-    passes(a.ask_write('a.py', 'x = 1\n'))
-    time.sleep(0.03)
-    a.start('compact')
-    refused(a.ask_write('b.py', 'x = 1\n'), *SKILLS[:2])
-    time.sleep(0.03)
-    a.skills()
-    if a.box.agent == 'claude':
-        refused(a.ask_write('b.py', 'x = 1\n'), 'spec.md')
-        a.read(spec)
-    passes(a.ask_write('b.py', 'x = 1\n'))
-
-
-def gate_once(a):
-    refused(a.ask_write('a.py', 'x = 1\n'), *SKILLS[:2], 'research')
-    a.ready()
-    a.write('a.py', 'x = 1\n')
-    if a.box.agent != 'claude':
-        return
-    a.start('compact')
-    a.request()
-    refused(a.ask_write('b.py', 'x = 1\n'), *SKILLS[:2], 'research', 'new request')
-    time.sleep(0.03)
-    a.ready()
-    passes(a.ask_write('b.py', 'x = 1\n'))
-
-
-def gate_graph(a):
-    a.put('graphify-out/graph.json', '{}')
-    a.ready()
-    refused(a.ask_write('a.py', 'x = 1\n'), 'graphify')
-    a.shell('graphify status', 'x')
-    refused(a.ask_write('a.py', 'x = 1\n'), 'graphify')
-    a.shell('graphify query "where is x"', 'NODE x')
-    passes(a.ask_write('a.py', 'x = 1\n'))
-
-
-def gate_spec(a):
-    (a.project / '.specify').mkdir()
-    spec = a.put('specs/001-x/spec.md', 'x\n')
-    a.ready()
-    refused(a.ask_write('a.py', 'x = 1\n'), 'spec')
-    if a.box.agent == 'claude':
-        a.read(a.put('specs/001-x/plan.md', 'x\n'))
-        refused(a.ask_write('a.py', 'x = 1\n'), 'spec.md')
-    a.read(spec)
-    passes(a.ask_write('a.py', 'x = 1\n'))
-    if a.box.agent == 'claude':
-        tasks = a.put('specs/001-x/tasks.md', '- [ ] T001 x\n')
-        refused(a.ask_write('a.py', 'x = 1\n'), 'tasks.md')
-        a.read(tasks)
-        passes(a.ask_write('a.py', 'x = 1\n'))
-
-
-def gate_design(a):
-    rules = a.put('DESIGN.md', 'x\n')
-    a.ready()
-    other = type(a)(a.box, 'gate_design_slides')
-    other.ready()
-    passes(other.ask_shell(MENTION))
-    refused(other.ask_shell(f"python - <<'E'\n{SLIDES}\nE"), 'craft-floor')
-    refused(a.ask_write('a.css', 'body { color: red }\n'), 'ui-ux-pro-max')
-    a.read(a.skill('ui-ux-pro-max'))
-    refused(a.ask_write('a.css', 'body { color: red }\n'), 'DESIGN.md')
-    a.read(rules)
-    passes(a.ask_write('a.css', 'body { color: red }\n'))
-
-
-def gate_icm(a):
-    refused(a.ask_write('CONTEXT.md', '# x\n'), 'icm-architect')
-    refused(a.ask_shell('printf x > CONTEXT.md'), 'icm-architect')
-    a.read(a.skill('icm-architect'))
-    passes(a.ask_write('CONTEXT.md', '# x\n'))
-
-
-def gate_upstream(a):
-    a.ready()
-    for shelf in ('skills', 'design', 'mcp-servers', 'tools'):
-        folder = next(path for path in sorted((a.box.source.parent / shelf).iterdir()) if path.is_dir() and path.name[0] not in '._')
-        refused(a.ask_write(folder / 'doctor/note.md', 'x\n'), 'upstream')
-    refused(a.ask_write(folder / 'doctor/note.md', 'x\n'), 'upstream')
-    for name in ('a.py', 'note.md'):
-        refused(a.ask_shell(f'printf x > "{(folder / "doctor" / name).as_posix()}"'), 'upstream')
-
-
-def gate_comment(a):
-    a.ready()
-    refused(a.ask_write('a.py', 'x = 1  # why\n'), 'comment')
-    passes(a.ask_write('a.py', 'x = 1  # why\n'))
-    refused(a.ask_write('a.js', '// why\nlet x = 1\n'), 'comment')
-
-
-def pass_ready(a):
-    a.ready()
-    passes(a.ask_write('a.py', 'x = "# not a comment"\n'))
-    passes(a.ask_shell("printf 'x = 1' > b.py"))
-
-
-def pass_doc(a):
-    passes(a.ask_write('notes.md', '# x\n'))
-    passes(a.ask_shell("printf 'x' > notes.md"))
-
-
-def pass_read(a):
-    a.put('a.py', 'x = 1\n')
-    for command in ('cat a.py', 'git diff a.py', 'rg "x" a.py 2>/dev/null', 'git log --oneline -3', TEST):
-        passes(a.ask_shell(command))
-
-
-def pass_run(a):
-    a.put('graphify-out/graph.json', '{}')
-    a.ready()
-    out = (a.box.temp / 'out.txt').as_posix()
-    script = "<<'E'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nE"
-    passes(a.ask_shell(f'python scripts/test_a.py > {out}\npython - {out} {script}\npython scripts/test_b.py'))
-    refused(a.ask_shell(f'python - a.py {script}'), 'graphify')
-
-
-def pass_mention(a):
-    folder = next(path for path in sorted((a.box.source.parent / 'skills').iterdir()) if path.is_dir())
-    for text in ('fix a.py > b.py', f'note > {folder.as_posix()}/doctor/a.py'):
-        passes(a.ask_shell(f'git commit -m "{text}"'))
-        passes(a.ask_shell(f'rg "{text}" notes.md'))
-
-
-def pass_temp(a):
-    passes(a.ask_write(a.box.temp / 'a.py', 'x = 1  # why\n'))
-
-
-def proof_failed(a):
-    a.skills(ok=False)
-    a.search(ok=False)
-    refused(a.ask_write('a.py', 'x = 1\n'), *SKILLS[:2], 'research')
-
-
-def changed(a, *names, text='x = 2\n'):
-    for name in names:
-        a.put(name, 'x = 1\n')
-    a.git()
-    a.ready()
-    if names[0].endswith('.css'):
-        a.read(a.skill('ui-ux-pro-max'))
-    time.sleep(0.03)
-    for name in names:
-        a.write(name, text)
-    time.sleep(0.03)
-
-
-def viewed(a, *names):
-    a.shell('git diff', ''.join(f'diff --git a/{name} b/{name}\n@@ -1 +1 @@\n-x = 1\n+x = 2\n' for name in names))
-
-
-def proof_test(a):
-    changed(a, 'a.py')
-    viewed(a, 'a.py')
-    a.shell(TEST, PASSED)
-    time.sleep(0.03)
-    a.shell(TEST, FAILED, ok=False)
-    refused(a.stop(), 'no test run is seen to pass')
-    other = type(a)(a.box, 'proof_test_parallel')
-    changed(other, 'a.py')
-    viewed(other, 'a.py')
-    both = 'P=python; for s in a b; do $P test_$s.py > $s.txt 2>&1 & done; wait; grep -E "^(Ran|OK)" *.txt'
-    other.shell(both, 'a.txt:Ran 3 tests in 0.1s\na.txt:OK\nb.txt:Ran 3 tests in 0.1s')
-    refused(other.stop(), 'no test run is seen to pass')
-    time.sleep(0.03)
-    other.shell(both, 'a.txt:Ran 3 tests in 0.1s\na.txt:OK\nb.txt:Ran 3 tests in 0.1s\nb.txt:OK')
-    passes(other.stop())
-
-
-def stop_check(a):
-    changed(a, 'a.py', 'b.py')
-    a.shell(TEST, PASSED)
-    viewed(a, 'a.py')
-    reason = a.stop()
-    refused(reason, 'viewed of b.py')
-    assert 'no test run' not in reason, f'asks for a test that passed: {reason[:300]}'
-    a.request()
-    a.search()
-    a.write('a.py', 'x = 3\n')
-    time.sleep(0.03)
-    viewed(a, 'a.py')
-    refused(a.stop(), 'no test run is seen to pass')
-
-
-def stop_hidden(a):
-    a.put('a.py', 'x = 1\n')
-    a.git()
-    a.shell('python scripts/fix.py')
-    time.sleep(0.03)
-    a.put('a.py', 'x = 2  # why\n')
-    refused(a.stop(), 'a.py', 'comment', *SKILLS[:2], 'research')
-    if a.box.agent != 'claude':
-        return
-    other = type(a)(a.box, 'stop_hidden_setup')
-    other.put('a.py', 'x = 1\n')
-    other.git()
-    other.ready()
-    call = other.shelling('specify init --here')
-    passes(other.ask(*call))
-    time.sleep(0.03)
-    other.put('made.py', '# why\nx = 1\n')
-    time.sleep(0.03)
-    other.finish(*call, 'x', True)
-    other.shell(TEST, PASSED)
-    passes(other.stop())
-
-
-def stop_done(a):
-    changed(a, 'a.py', 'b.py')
-    a.shell(TEST, PASSED)
-    viewed(a, 'a.py', 'b.py')
-    passes(a.stop())
-
-
-def stop_tasks(a):
-    (a.project / '.specify').mkdir()
-    spec = a.put('specs/001-x/spec.md', 'x\n')
-    a.read(a.put('specs/001-x/tasks.md', '- [ ] T001 x\n'))
-    a.read(spec)
-    changed(a, 'a.py')
-    a.shell(TEST, PASSED)
-    viewed(a, 'a.py')
-    refused(a.stop(), 'tasks.md')
-    other = type(a)(a.box, 'stop_tasks_script')
-    (other.project / '.specify').mkdir()
-    other.put('specs/001-x/tasks.md', '- [ ] T001 x\n')
-    other.put('a.py', 'x = 1\n')
-    other.git()
-    other.ready()
-    other.shell('python scripts/fix.py')
-    time.sleep(0.03)
-    other.put('a.py', 'x = 2\n')
-    time.sleep(0.03)
-    other.shell(TEST, PASSED)
-    viewed(other, 'a.py')
-    refused(other.stop(), 'tasks.md')
-
-
-def stop_doctor(a):
-    source = a.box.home / 'checkout/scripts'
-    source.mkdir(parents=True)
-    files = [f'scripts/{name}_hooks.py' for name in ('rule', 'codex', 'agy')]
-    for name in files:
-        shutil.copy(a.box.source.parent / name, source)
-    (source / 'hook_doctor.py').write_text('import sys\nprint("FAIL STUB", *sys.argv[1:])\nsys.exit(1)\n', encoding='utf-8')
-    (source / 'check-icm.ps1').write_text('exit 0\n', encoding='utf-8')
-    box = Box(a.box.agent, a.box.home / 'other', source)
-    box.live = box.setup('install')
-    inner = type(a)(box, 'x')
-    inner.project = source.parent
-    inner.put('.specify/memory/constitution.md', 'x\n')
-    inner.git()
-    passes(inner.stop())
-    for name in (*files, 'scripts/hook_doctor.py', '.specify/memory/constitution.md'):
-        inner.request()
-        path = inner.project / name
-        path.write_text(path.read_text(encoding='utf-8') + '\n', encoding='utf-8')
-        refused(inner.stop(), 'FAIL STUB --quick')
-        passes(inner.stop())
-    path.write_text('changed\n', encoding='utf-8')
-    refused(inner.stop(again=True), 'FAIL STUB --quick')
-
-
-def stop_look(a):
-    changed(a, 'a.css', text='body { color: red }\n')
-    a.shell(TEST, PASSED)
-    viewed(a, 'a.css')
-    refused(a.stop(), 'image of')
-    other = type(a)(a.box, 'stop_look_mention')
-    changed(other, 'b.py')
-    other.shell(MENTION)
-    time.sleep(0.03)
-    other.shell(TEST, PASSED)
-    viewed(other, 'b.py')
-    passes(other.stop())
-
-
-def stop_loop(a):
-    changed(a, 'a.py')
-    refused(a.stop(), 'test')
-    passes(a.stop(again=True))
-    a.request()
-    a.search()
-    for count in range(5):
-        time.sleep(0.03)
-        a.write('a.py', f'x = {count + 10}\n')
-        if not a.stop(again=count > 0):
-            break
-    assert 0 < count <= 3, f'reminded {count + 1} times in one turn' if count else 'a new change was not reminded'
-
-
-def start_steps(a):
-    refused(a.start('startup'), *SKILLS[:2], 'research')
-
-
-def agy_delegate(a):
-    a.put('graphify-out/graph.json', '{}')
-    a.put('a.css', 'x\n')
-    a.git()
-    a.request('<run_permissions>You may edit files.</run_permissions> do the task')
-    reason = a.ask_write('a.py', 'x = 1\n')
-    refused(reason, *SKILLS[:2])
-    asked = [word for word in ('research', 'graphify') if word in reason.lower()]
-    assert not asked, f'asks a run without network for {asked}: {reason[:300]}'
-    a.skills()
-    a.write('a.css', 'body { color: red }\n')
-    reason = a.stop()
-    refused(reason, 'no test run is seen to pass')
-    assert 'image' not in reason, f'asks a delegated run for an image: {reason[:300]}'
-    a.request('<run_permissions>This run is read-only.</run_permissions> look at the code')
-    a.write('a.css', 'body { color: blue }\n')
-    passes(a.stop())
 
 
 def safe_input(a):
@@ -700,25 +347,6 @@ def safe_input(a):
     assert len(failed) >= 2 * len(items), f'{len(failed)} of {2 * len(items)} runs with broken input are in the log'
 
 
-def safe_log(a):
-    a.start('startup')
-    a.shell('curl -H "Authorization: Bearer abcdef123456" --password hunter2secret https://example.com', 'x')
-    a.ready()
-    a.put('b.py', 'x = 1\n')
-    a.git()
-    a.ask_write('a.py', 'x = 1  # wordsinafile\n')
-    a.shell('python scripts/fix.py')
-    time.sleep(0.03)
-    a.put('b.py', 'x = 1  # wordsinafile\n')
-    refused(a.stop(), 'wordsinafile')
-    files = list((a.box.home / '.local/state/mcsock-agent/log').glob(f'*{a.sid[:8]}*'))
-    text = '\n'.join(file.read_text(encoding='utf-8') for file in files)
-    rows = [json.loads(line) for line in text.splitlines()]
-    begun, ended = ({row['id'] for row in rows if ('end' in row) == end} for end in (False, True))
-    assert len(begun) == a.fired and begun == ended, f'{a.fired} runs were made, {len(begun)} began and {len(ended)} ended in the log'
-    assert not re.search('abcdef123456|hunter2secret|wordsinafile', text), 'a secret or file content is readable in the log'
-
-
 def safe_speed(a):
     spent = []
     for number in range(3):
@@ -728,13 +356,9 @@ def safe_speed(a):
     assert max(spent) < SLOW, f'three checks alone took {spent} ms'
 
 
-CASES = (stop_doctor, stop_loop, gate_skill, gate_research, gate_request, gate_once, gate_compact, gate_graph, gate_spec, gate_design, gate_icm, gate_upstream,
-         gate_comment, pass_ready, pass_doc, pass_read, pass_run, pass_mention, pass_temp, proof_failed, proof_test, stop_check, stop_done,
-         stop_hidden, stop_tasks, stop_look, start_steps, agy_delegate, safe_input, safe_log)
 AGENTS = {'claude': Claude, 'codex': Codex, 'agy': Agy}
 CONFIG = {'claude': '.claude/settings.json', 'codex': '.codex/hooks.json', 'agy': '.gemini/config/hooks.json'}
 OWNER = {('live_match', 'codex'), ('live_trust', 'codex')}
-EXEMPT = {('gate_compact', 'agy'), ('agy_delegate', 'codex')}
 
 
 def code(name):
@@ -792,7 +416,8 @@ def live_match(agent, box):
         assert split(item)[0].is_file() and split(item)[0].stem.startswith('python'), f'{split(item)[0]} is not an installed Python'
     if agent == 'codex':
         folder = Path(re.search(r'"([^"]+)/codex_hooks\.py"', rows[0][2]['command'])[1])
-        for name, wanted in (('codex_hooks.py', (HERE / 'codex_hooks.py').read_bytes()), ('rule_hooks.py', (HERE / 'rule_hooks.py').read_bytes()), ('repo.txt', str(REPO).encode())):
+        copies = {name: (HERE / name).read_bytes() for name in ('codex_hooks.py', 'claude_hooks.py', 'rule_hooks.py')}
+        for name, wanted in {**copies, 'repo.txt': str(REPO).encode()}.items():
             assert (folder / name).is_file() and (folder / name).read_bytes() == wanted, f'{folder / name} differs from the source'
 
 
@@ -804,7 +429,7 @@ def home_of(agent):
 
 def untrusted(hooks, commands):
     good = {hook['eventName'].lower() for hook in hooks if hook.get('command') in commands and hook['enabled'] and hook['trustStatus'] == 'trusted'}
-    return sorted({'sessionstart', 'pretooluse', 'posttooluse', 'stop'} - good)
+    return sorted({'sessionstart', 'subagentstart', 'userpromptsubmit', 'pretooluse', 'posttooluse', 'stop'} - good)
 
 
 def live_trust():
@@ -850,24 +475,12 @@ def live_trust():
     assert not bad, f'Codex skips these hooks until the owner approves them in /hooks: {", ".join(bad)}'
 
 
-def codes(part):
-    parts = CONSTITUTION.read_text(encoding='utf-8').split(CLAUDE_PART)
-    assert len(parts) == 2, f'the constitution needs exactly one heading {CLAUDE_PART.strip()}'
-    return set(re.findall(r'\*\*([A-Z0-9]+(?:-[A-Z0-9]+)+)\*\*', parts[0] if part else parts[1]))
-
-
-def coverage():
-    written = codes(1)
-    tested = {code(case.__name__) for case in CASES} | {'SAFE-OUTPUT', 'SAFE-SPEED', 'SAFE-INSTALL', 'LIVE-MATCH', 'LIVE-TRUST'}
-    assert written == tested, f'not tested: {sorted(written - tested)}, not in the constitution: {sorted(tested - written)}'
-
-
-def output_of(box):
-    assert not box.problems, '; '.join(box.problems[:3])
+def codes():
+    return set(re.findall(r'\*\*([A-Z0-9]+(?:-[A-Z0-9]+)+)\*\*', CONSTITUTION.read_text(encoding='utf-8')))
 
 
 def conformance(folder):
-    boxes, results = {}, [attempt('constitution', 'all', coverage)]
+    boxes, results = {}, []
     for agent in AGENTS:
         box = Box(agent, folder / agent)
         started = attempt('install', agent, lambda: setattr(box, 'live', box.setup('install')))
@@ -877,14 +490,13 @@ def conformance(folder):
             results.append(started)
     with ThreadPoolExecutor(PLAYERS) as pool:
         jobs = [pool.submit(attempt, 'live_trust', 'codex', live_trust)]
-        jobs += [pool.submit(attempt, case.__name__, agent, lambda agent=agent, box=box, case=case: case(AGENTS[agent](box, case.__name__)))
-                 for case in CASES for agent, box in boxes.items() if (case.__name__, agent) not in EXEMPT and (agent != 'claude' or case is safe_input)]
         for agent, box in boxes.items():
+            jobs.append(pool.submit(attempt, 'safe_input', agent, lambda agent=agent, box=box: safe_input(AGENTS[agent](box, 'safe_input'))))
             jobs.append(pool.submit(attempt, 'safe_install', agent, lambda agent=agent: safe_install(agent, folder / f'{agent}-install')))
             jobs.append(pool.submit(attempt, 'live_match', agent, lambda agent=agent, box=box: live_match(agent, box)))
         results += [job.result() for job in jobs]
     for agent, box in boxes.items():
-        results += [attempt('safe_speed', agent, lambda: safe_speed(AGENTS[agent](box, 'safe_speed'))), attempt('safe_output', agent, lambda: output_of(box))]
+        results.append(attempt('safe_speed', agent, lambda: safe_speed(AGENTS[agent](box, 'safe_speed'))))
     return results
 
 
@@ -899,15 +511,17 @@ def run_tests(script, names):
 
 
 def tests_in(script):
-    parts = re.split(r'(?m)^    def (?=test_)', (HERE / script).read_text(encoding='utf-8'))
-    group = re.search(r'(?m)^class (\w+)\(unittest', parts[0])[1]
-    names = {f'{group}.{re.match(r"\w+", part)[0]}': 'perf_counter' in part for part in parts[1:]}
-    return [name for name, timed in names.items() if timed], [name for name, timed in names.items() if not timed]
+    timed, others = [], []
+    for group in unittest.defaultTestLoader.loadTestsFromName(Path(script).stem):
+        for test in group:
+            code = inspect.getsource(getattr(test, test._testMethodName))
+            (timed if 'perf_counter' in code else others).append(f'{type(test).__name__}.{test._testMethodName}')
+    return timed, others
 
 
 def suites():
     alone, together = [], []
-    for script, shares in (('test_hook_doctor.py', 3), ('test_claude_hooks.py', 5), ('test_rule_hooks.py', 12), ('test_codex_hooks.py', 1), ('test_agy_hooks.py', 1)):
+    for script, shares in (('test_rule_hooks.py', 1), ('test_hook_doctor.py', 1), ('test_claude_hooks.py', 5), ('test_codex_hooks.py', 5), ('test_agy_hooks.py', 5)):
         timed, others = tests_in(script)
         alone += [(script, timed)] if timed else []
         together += [(script, others[start::shares]) for start in range(shares)]
@@ -928,7 +542,7 @@ def main(quick):
             print(f'{name:16}' + '  '.join(f'{agent} {status}' for status, found, agent, _ in results if found == name))
         print()
     if quick:
-        print('Not run: the test suites. The rules of Claude Code are only played there.')
+        print('Not run: the test suites, where the rules are played.')
     for status, name, agent, detail in results:
         if status != 'PASS':
             print(f'{status} {name} [{agent}]: {detail}')

@@ -9,7 +9,7 @@ description: Design track sequences.
 ## Inputs
 - Reference: `../design/CONTEXT.md`
 
-Use this whenever part of a task needs design, whatever the output or tool. Pick one tool per layer. Skip backend tools. Read the project's `DESIGN.md` or `design-system/` first if it has one. In Codex and Antigravity, hooks check this; in Claude Code nothing does, so do it yourself.
+Use this whenever part of a task needs design, whatever the output or tool. Pick one tool per layer. Skip backend tools. Read the project's `DESIGN.md` or `design-system/` first if it has one. No hook checks this, so do it yourself.
 
 | Combo | Sequence | Done when |
 |---|---|---|

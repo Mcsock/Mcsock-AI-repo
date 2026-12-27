@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -6,14 +7,13 @@ import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import claude_hooks as lean
 import codex_hooks as codex
 import rule_hooks as rules
 
 HOME = (Path.home() / '.gemini/config').resolve()
-codex.HOME = HOME
 rules.SKILLS, rules.STATE, rules.SETTINGS = HOME / 'skills', HOME / 'mcsock-hooks/state', HOME / 'hooks.json'
 GROUP = 'mcsock-rules'
-IMAGE_EXT = {'.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.heic', '.heif'}
 EXIT = re.compile(r'\A(?:Duration: [^\r\n]+\r?\n)?Command exited with code (-?\d+)\.(?:\r?\n|\Z)')
 OUTPUT_HEAD = re.compile(r'\A\r?\n?Command output:\r?\n')
 
@@ -22,40 +22,29 @@ def bare(pattern, start='^mcp__'):
     return pattern.pattern.removeprefix(start).rstrip('$')
 
 
-DESIGN = bare(rules.DESIGN_TOOL, '__')
-TOOL_TAIL = re.compile(rf'^mcp_(.+)_(take_screenshot|desktop_screenshot|js|{DESIGN})$')
-SCREENSHOT = re.compile(r'^mcp__.*__(?:take|desktop)_screenshot$')
-CHANGES = f'write_file|edit_file|run_command|generate_image|call_mcp_tool|mcp_(?:.*_{DESIGN}|{bare(codex.CANVA)}|{bare(codex.DRIVE)}|(?:node|cua)_repl_js)'
-WATCH = f'^(?:{CHANGES}|invoke_subagent)$'
-WATCH_POST = (f'^(?:{CHANGES}|read_file|search_web|read_url_content|mcp_(?:.*_(?:(?:take|desktop)_screenshot|get_slide_thumbnail)|.*canva_+(?:read_design|get_design_pages)'
-              f'|{bare(codex.RESEARCH_TOOL)}|{bare(codex.BROWSE_TOOL)}))$')
+WATCH = '^(?:write_file|edit_file)$'
+WATCH_POST = f'^(?:run_command|read_file|search_web|read_url_content|call_mcp_tool|mcp_(?:{bare(codex.RESEARCH_TOOL)}|{bare(codex.BROWSE_TOOL)}))$'
+DELEGATED = '<run_permissions>'
+STEPS = """The user's standing rules for code work. Hooks check them.
+- Claude Code gave you this task and did the research. Reuse what the project already has.
+- After the last code change run the targeted tests and show that they pass.
+- No comments or docstrings in code. Put ponytail's `shortcut:` notes in the reply."""
 READ_ONLY = re.compile(r'<run_permissions>(?:(?!</run_permissions>).)*This run is read-only', re.S)
 
 
 def map_tool(name, args):
-    if name == 'write_file':
-        content = str(args.get('Content') or '')
-        if args.get('Append'):
-            return 'Edit', {'file_path': str(args.get('Path') or ''), 'old_string': '', 'new_string': content, 'content': content, 'append': True}
-        return 'Write', {'file_path': str(args.get('Path') or ''), 'content': content}
-    if name == 'edit_file':
-        return 'Edit', {'file_path': str(args.get('Path') or ''), 'old_string': str(args.get('Target') or ''),
-                        'new_string': str(args.get('Replacement') or ''), 'replace_all': True}
+    if name in ('write_file', 'edit_file'):
+        return 'Write' if name == 'write_file' else 'Edit', {'file_path': str(args.get('Path') or '')}
     if name == 'run_command':
         return 'Bash', {'command': str(args.get('CommandLine') or '')}
     if name == 'read_file':
-        return 'read_file', {'file_path': str(args.get('Path') or ''), **{k: args[k] for k in ('StartLine', 'EndLine') if args.get(k) is not None}}
-    if name in ('search_web', 'generate_image'):
-        return ('mcp__agy__web_search' if name == 'search_web' else 'image_gen'), args
-    if name == 'read_url_content':
-        return 'mcp__agy__navigate', args
+        return 'read_file', {'file_path': str(args.get('Path') or '')}
+    if name in ('search_web', 'read_url_content'):
+        return f'mcp__agy__{"web_search" if name == "search_web" else "navigate"}', args
     if name == 'call_mcp_tool':
         inner = args.get('Arguments') if isinstance(args.get('Arguments'), dict) else {}
         return f'mcp__{args.get("ServerName") or ""}__{args.get("ToolName") or ""}', inner
-    if name.startswith('mcp_') and not name.startswith('mcp__'):
-        hit = TOOL_TAIL.match(name)
-        return (f'mcp__{hit[1]}__{hit[2]}' if hit else 'mcp__' + name[4:]), args
-    return name, args
+    return re.sub(r'^mcp_(?!_)', 'mcp__', name), args
 
 
 def map_response(name, result, error):
@@ -75,7 +64,7 @@ def translate(raw):
     name, args = call.get('name') or '', call.get('args') if isinstance(call.get('args'), dict) else {}
     tool, given = map_tool(name, args)
     data = {'hook_event_name': event, 'session_id': root, 'cwd': raw.get('cwd') or '.',
-            'turn_id': rules.digest(str(raw['lastUserInput'])) if raw.get('lastUserInput') else None,
+            'prompt': str(raw.get('lastUserInput') or '').lstrip(), 'turn_id': rules.digest(str(raw.get('lastUserInput'))),
             'transcript_path': raw.get('transcriptPath'), 'stop_hook_active': bool(raw.get('continuationActive')),
             'tool_name': tool, 'tool_input': given, 'tool_use_id': call.get('id')}
     if conv and root and conv != root:
@@ -93,88 +82,85 @@ def translate_output(event, out):
         return {'decision': 'deny', 'reason': inner.get('permissionDecisionReason', '')}
     if event == 'SessionStart' and inner.get('additionalContext'):
         return {'injectSteps': [{'systemMessage': {'systemMessage': inner['additionalContext']}}]}
-    if event == 'Stop' and out.get('decision') == 'block':
+    if out.get('decision') == 'block':
         return {'decision': 'continue', 'reason': out.get('reason', '')}
     return {}
 
 
-class AgySession(codex.Session):
-    READ_FIRST = 'Before retrying, use read_file for file reads. '
-    READ_LAST = ''
-    VIEWERS = 'read_file on an image or a screenshot'
+def written(row):
+    found = re.match(r'([\d-]+T[\d:.]+)Z', str(row.get('created_at')))
+    return int(datetime.fromisoformat(found[1]).replace(tzinfo=timezone.utc).timestamp() + 1) * 10**9 if found else 0
 
-    def __init__(self, raw, data):
-        super().__init__(data)
-        self.reason, prompt = raw.get('terminationReason'), str(raw.get('lastUserInput') or '').lstrip()
-        if not data.get('agent_id'):
-            for name, found in (('delegated', prompt.startswith('<run_permissions>')), ('read only', READ_ONLY.match(prompt))):
-                if found:
-                    rules.set_mark(self.flag(name))
-                else:
-                    self.clear(name)
-        self.delegated = self.seen('delegated')
-        if self.delegated:
-            self.skips = frozenset(('research', 'graphify', 'design', 'repo'))
 
-    def stop(self):
-        if self.data.get('agent_id'):
-            return None
-        out = super().stop() if self.reason == 'NO_TOOL_CALL' and not self.seen('read only') else None
-        if not out:
-            self.clear('research:None')
-        return out
+def replies(data):
+    log = Path(data.get('transcript_path') or '')
+    for line in log.read_text(encoding='utf-8', errors='replace').split('\n') if log.is_file() else ():
+        if '"PLANNER_RESPONSE"' in line:
+            try:
+                yield json.loads(line)
+            except ValueError:
+                continue
 
-    def hosted(self):
-        return 'none'
 
-    def research_gap(self):
-        if not self.data.get('agent_id') and self.seen('research:None'):
-            self.researched()
-        return super().research_gap()
+def transcript(data):
+    return Path(data.get('transcript_path') or '').is_file(), [], [(written(row), str(row.get('content') or '')) for row in replies(data)]
 
-    def research_state(self, code, gap):
-        return 'delegated' if code and self.delegated else super().research_state(code, gap)
 
-    def start(self):
-        rules.clean_state()
-        lead = 'Before editing code, read karpathy-guidelines and ponytail SKILL.md with read_file.'
-        notes = [lead + ('' if self.delegated else ' Before that, ' + codex.RESEARCH + '.') + ' Run tests and review the diff after editing.']
-        if not self.delegated and (self.cwd / 'PROGRESS.md').is_file():
-            notes.append('Read PROGRESS.md for the last checkpoint.')
-        if feature := rules.spec(self.cwd):
-            notes.append(rules.spec_note(feature))
-        doc = rules.design_doc(self.cwd)
-        if self.delegated and doc:
-            notes.append(f'Read {doc} before visual edits.')
-        elif not self.delegated:
-            if doc or rules.design_link(self.cwd):
-                notes.append('Read a design guide and project design rules before visual edits. Inspect the result.')
-            if graph := rules.large(self.cwd, self.sid):
-                notes.append(graph if rules.graphify_cli() else 'Graphify unavailable. Mention it once and continue.')
-        return {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': '\n'.join(notes)}}
+def last_reply(data):
+    for wait in (0, 0.5):
+        time.sleep(wait)
+        rows = [*replies(data)]
+        if rows and not rows[-1].get('tool_calls'):
+            return str(rows[-1].get('content') or '')
 
-    def after(self):
-        if self.data['tool_response'] is None:
-            return
-        if self.data['tool_name'] == 'read_file':
-            ok = codex.success(self.data.get('tool_response'))
-            rules.FACTS.update(ok=ok, tested=None)
-            if ok:
-                given = self.data['tool_input']
-                end, start = given.get('EndLine'), given.get('StartLine') or 1
-                self.record_reads(given['file_path'], end is None or end - start + 1 >= 50)
-                if Path(given['file_path']).suffix.lower() in IMAGE_EXT:
-                    self.clear('visual')
-            return
-        super().after()
-        if codex.success(self.data.get('tool_response')) and SCREENSHOT.search(self.data['tool_name']):
-            self.clear('visual')
+
+def run_type(data):
+    if not data.get('agent_id'):
+        kind = 'read only' if READ_ONLY.match(data['prompt']) else 'delegated' if data['prompt'].startswith(DELEGATED) else ''
+        for name in ('read only', 'delegated'):
+            mark = rules.mark(data['session_id'], name)
+            rules.set_mark(mark) if name == kind else mark.unlink(missing_ok=True)
+        return kind
+    return next((name for name in ('read only', 'delegated') if rules.mark(data['session_id'], name).is_file()), '')
+
+
+def prompt(data):
+    session = data['session_id']
+    turn = lean.load(session)
+    if data.get('agent_id') or turn.get('open') and turn.get('input') == data['turn_id']:
+        return
+    lean.prompt({**data, 'prompt': data['prompt'].removeprefix(DELEGATED)})
+    lean.save(session, {**lean.load(session), 'input': data['turn_id']})
+
+
+def stop(raw, data, kind):
+    if data.get('agent_id') or raw.get('terminationReason') != 'NO_TOOL_CALL':
+        return None
+    if raw.get('fullyIdle') is False:
+        rules.FACTS['dropped'] = 'a subagent or command still runs'
+        return None
+    if kind == 'read only':
+        return lean.save(data['session_id'], {**lean.load(data['session_id']), 'open': False})
+    return codex.stop({**data, 'last_assistant_message': None if kind else last_reply(data)})
+
+
+def handle(raw, data):
+    event, kind = data['hook_event_name'], run_type(data)
+    if kind:
+        lean.STEPS = STEPS
+        lean.researched = lambda data, since: 'delegated'
+        lean.check_links = lambda: None
+    return {'SessionStart': lambda: lean.start(data), 'PreInvocation': lambda: prompt(data), 'PreToolUse': lambda: codex.before(data),
+            'PostToolUse': lambda: codex.after(data) if data['tool_response'] else None, 'Stop': lambda: stop(raw, data, kind)}[event]()
 
 
 def handle_raw(raw):
+    if raw.get('hookEventName') == 'PreInvocation' and raw.get('invocationNum'):
+        return {}
     data = translate(raw)
     event = data['hook_event_name']
-    return translate_output(event, rules.logged('agy', event, data, lambda: AgySession(raw, data).handle()))
+    version = rules.digest(''.join((HERE / name).read_text(encoding='utf-8') for name in ('agy_hooks.py', *codex.SCRIPTS)))
+    return translate_output(event, rules.logged('agy', event, data, lambda: handle(raw, data), version))
 
 
 def command_line(python, script):
@@ -189,7 +175,7 @@ def configure(install):
     if install:
         run = {'type': 'command', 'command': command_line(Path(sys.executable), Path(__file__).resolve()), 'timeout': 30}
         config[GROUP] = {'PreToolUse': [{'matcher': WATCH, 'hooks': [run]}], 'PostToolUse': [{'matcher': WATCH_POST, 'hooks': [run]}],
-                         'SessionStart': [run], 'Stop': [{**run, 'timeout': 60}]}
+                         'SessionStart': [run], 'PreInvocation': [run], 'Stop': [{**run, 'timeout': 60}]}
     else:
         config.pop(GROUP, None)
     content = (json.dumps(config, indent=2, ensure_ascii=False) + '\n').encode()
@@ -206,6 +192,7 @@ def configure(install):
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['run']:
+        codex.adopt(transcript)
         print(json.dumps(rules.answer('agy', handle_raw) or {}))
     elif sys.argv[1:] in (['install'], ['uninstall']):
         configure(sys.argv[1] == 'install')
