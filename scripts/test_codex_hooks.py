@@ -82,6 +82,19 @@ class CodexOnlyTests(unittest.TestCase):
     setUpClass, make, player = classmethod(CodexTests.setUpClass.__func__), classmethod(CodexTests.make.__func__), CodexTests.player
     agent, kind, writer = 'codex', Player, CodexTests.writer
 
+    def test_gate_pattern_in_one_patch(self):
+        box = self.make('patch')
+        doctor.arm(box)
+        a = self.player(box)
+        a.lookup()
+        a.knows()
+        places = [line for name in 'abc' for line in (f' def {name}():', '-    foo(1)', '+    bar(1)')]
+        a.put('a.py', ''.join(f'def {name}():\n    foo(1)\n' for name in 'abc'))
+        head = f'*** Update File: {a.project / "a.py"}'
+        self.assertIsNone(a.ask(*a.patch(head, '@@', *places[:6])))
+        self.assertIn('ast-grep', a.ask(*a.patch(head, '@@', *places)) or '')
+        self.assertIsNone(a.ask(*a.patch(f'*** Add File: {a.project / "z.py"}', *[f'+{line[1:]}' for line in places])))
+
     def test_hosted_search_in_the_transcript(self):
         a = self.player()
         found = {'type': 'Extension', 'kind': 'web.search', 'results': [{'url': base.LINK}]}

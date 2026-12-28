@@ -71,6 +71,19 @@ class AgyOnlyTests(unittest.TestCase):
     setUpClass, make, player = classmethod(AgyTests.setUpClass.__func__), classmethod(AgyTests.make.__func__), AgyTests.player
     agent, kind, writer, own_repo, copied, fresh = 'agy', Player, AgyTests.writer, AgyTests.own_repo, AgyTests.copied, AgyTests.fresh
 
+    def test_delegated_run_without_the_code_tools(self):
+        box = self.make('tools')
+        doctor.arm(box)
+        a = self.fresh(box)
+        a.request(DELEGATED)
+        a.prepares()
+        for name in 'abcd':
+            a.put(f'{name}.py', 'x = 1\n')
+            self.assertIsNone(a.ask(*a.editing(f'{name}.py', 'x = 1', 'x = 2')))
+        a.change()
+        a.test()
+        self.assertIsNone(a.stop(said='xong'))
+
     def test_delegated_run(self):
         a = self.fresh()
         a.request(f'{DELEGATED} theo skill karpathy-guidelines')

@@ -83,6 +83,16 @@ class ClaudeTests(unittest.TestCase):
         self.addCleanup(lambda: self.assertEqual([], player.box.problems))
         return player
 
+    def armed(self, ready=True):
+        box = self.make(self.id().split('.')[-1])
+        doctor.arm(box)
+        a = self.player(box, ready)
+        a.lookup()
+        return a
+
+    def left(self, a):
+        return [step for row in self.rows(a) for step in row.get('left') or []]
+
     def fresh(self, box=None):
         return self.player(box, False)
 
@@ -1243,12 +1253,169 @@ class ClaudeTests(unittest.TestCase):
         a.ask_write('b.py', 'x = 1\n')
         self.assertLess(time.perf_counter() - begun, 3)
 
+    def test_gate_language(self):
+        a = self.armed()
+        a.put('b.py', 'x = 1\n')
+        a.put('c.ts', 'let x = 1\n')
+        edit = a.editing('a.py', 'x = 1', 'x = 2')
+        said = a.ask(*edit)
+        self.assertIn('Python', said or '')
+        self.assertIn('`LSP`' if self.agent == 'claude' else '`pyright', said)
+        self.assertNotIn('Nguồn cũ', said)
+        for command in ('pyright --version', 'echo pyright a.py'):
+            a.runs(command)
+            self.assertIsNotNone(a.ask(*edit), command)
+        self.assertEqual([['pyright']] * 3, [row['missing'] for row in self.rows(a) if 'missing' in row])
+        a.knows()
+        self.assertIsNone(a.ask(*edit))
+        self.assertIsNone(a.ask(*a.editing('b.py', 'x = 1', 'x = 2')))
+        other = a.editing('c.ts', 'x = 1', 'x = 3')
+        self.assertIn('`tsc', a.ask(*other) or '')
+        a.runs('npx tsc --noEmit', ok=False)
+        self.assertIsNone(a.ask(*other))
+        self.settle(a)
+        a.lookup()
+        self.assertIsNotNone(a.ask(*edit), 'a use in an earlier request does not count')
+
+    def test_gate_language_with_the_other_steps(self):
+        a = self.fresh(self.make('language-steps'))
+        doctor.arm(a.box)
+        said = a.ask(*a.editing('a.py', 'x = 1', 'x = 2')) or ''
+        for part in ('Nguồn cũ', *doctor.SKILLS, 'pyright'):
+            self.assertIn(part, said)
+
+    def test_gate_language_by_the_type_checker(self):
+        if self.agent != 'claude':
+            self.skipTest('no LSP tool')
+        a = self.armed()
+        edit = a.editing('a.py', 'x = 1', 'x = 2')
+        a.runs('pyright a.py')
+        self.assertIsNotNone(a.ask(*edit), 'the language server comes first')
+        for name, output, ok in (('lost.py', '<tool_use_error>File does not exist</tool_use_error>', False), ('a.ts', 'No LSP server available for file type: .ts', True)):
+            a.asks(name, output, ok)
+            a.runs('pyright a.py')
+            self.assertIsNotNone(a.ask(*edit), name)
+        for output, ok in (('No LSP server available for file type: .py', True), ('Error: the request timed out', False)):
+            a.asks('a.py', output, ok)
+            self.assertIsNotNone(a.ask(*edit), output)
+            a.runs('pyright a.py', ok=False)
+            self.assertIsNone(a.ask(*edit), output)
+            self.settle(a)
+            a.lookup()
+        a.asks('a.py', 'No references found.')
+        self.assertIsNone(a.ask(*edit))
+
+    def test_gate_language_does_not_apply(self):
+        a = self.armed()
+        a.put('d.ps1', 'x\n')
+        a.put('e.md', 'x\n')
+        temp = a.box.temp / 'f.py'
+        temp.write_text('x = 1\n', encoding='utf-8')
+        for call in (a.writing('new.py', 'x = 1\n'), a.editing('d.ps1', 'x', 'y'), a.editing(temp, 'x = 1', 'x = 2')):
+            self.assertIsNone(a.ask(*call), call)
+        self.assertNotIn('pyright', a.ask(*a.editing(next((doctor.REPO / 'tools/graphify').rglob('*.py')), 'x', 'y')) or '')
+        if self.agent == 'codex':
+            self.assertIsNone(a.ask(*a.patch(f'*** Delete File: {a.project / "a.py"}')))
+            a.put('g.ts', 'let x = 1\n')
+            both = a.patch(f'*** Update File: {a.project / "a.py"}', '@@', '-x = 1', '+x = 2', f'*** Update File: {a.project / "g.ts"}', '@@', '-let x = 1', '+let x = 2')
+            said = a.ask(*both) or ''
+            self.assertIn('`pyright', said)
+            self.assertIn('`tsc', said)
+
+    def test_gate_language_when_the_tool_is_missing(self):
+        a = self.player()
+        a.lookup()
+        edit = a.editing('a.py', 'x = 1', 'x = 2')
+        for _ in range(2):
+            self.assertIsNone(a.ask(*edit))
+        self.assertEqual(1, len(a.notices))
+        self.assertIn('the tool pyright', a.notices[0])
+        self.assertEqual([['pyright']] * 2, [row['absent'] for row in self.rows(a) if row.get('absent')])
+        a.change()
+        a.test()
+        self.assertIsNone(a.stop(said=CLOSING))
+
+    def test_gate_language_when_the_tool_does_not_start(self):
+        a = self.armed()
+        if self.agent == 'claude':
+            a.asks('a.py', 'Error: spawn x ENOENT', False)
+        edit = a.editing('a.py', 'x = 1', 'x = 2')
+        self.assertIsNotNone(a.ask(*edit))
+        a.finish(*a.shelling('pyright a.py'), 'Process exited with code 127\nbash: pyright: command not found', False)
+        self.assertIsNone(a.ask(*edit))
+        self.assertIn('pyright', a.notices[0])
+
+    def test_gate_language_by_a_subagent(self):
+        a = self.armed()
+        with a.subagent():
+            a.knows()
+        self.assertIsNone(a.ask(*a.editing('a.py', 'x = 1', 'x = 2')))
+
+    def test_stop_language(self):
+        a = self.armed()
+        a.change()
+        a.test()
+        self.assertRegex(a.stop(said=CLOSING) or '', r'Python[^\n]*a\.py[^\n]*pyright')
+        self.assertEqual(['language'], self.left(a))
+        for name, wanted, use in (('a.py', False, 'before'), ('a.py', False, 'after'), ('new.py', True, ''), ('d.ps1', False, ''), ('new.py', False, 'deleted')):
+            a.stop(again=True)
+            a.request()
+            a.lookup()
+            if use == 'before':
+                a.knows()
+            if use == 'deleted':
+                (a.project / name).unlink()
+            else:
+                a.change(name, f'x = "{name}{use}"\n')
+            a.test()
+            if use == 'after':
+                a.knows()
+            self.assertEqual(wanted, 'pyright' in (a.stop(said=CLOSING) or ''), (name, use))
+
+    def test_gate_pattern(self):
+        a = self.armed()
+        a.knows()
+        for name in 'bcdef':
+            a.put(f'{name}.py', 'v = foo(1)\nw = [foo(name)]\nu()\n')
+            a.put(f'{name}.ps1', 'foo 1\n')
+        rename = lambda name, old='v = foo(1)', new='v = bar(1)': a.ask(*a.editing(f'{name}.py', old, new))
+        self.assertIsNone(rename('b'))
+        self.assertIsNone(rename('b', 'w = [foo(name)]', 'w = [bar(name)]'))
+        self.assertIsNone(rename('b'), 'the same edit again is the same place')
+        for command in ('ast-grep --version', 'echo ast-grep'):
+            a.runs(command)
+            self.assertIn('ast-grep', rename('c') or '', command)
+        self.assertEqual([['ast-grep']] * 2, [row['missing'] for row in self.rows(a) if 'missing' in row])
+        self.assertIsNone(rename('c', new='v = other(1)'))
+        for name in 'bcd':
+            self.assertIsNone(rename(name, 'u()', 'u[]'))
+            self.assertIsNone(a.ask(*a.editing(f'{name}.ps1', 'foo 1', 'bar 1')))
+            if self.agent != 'codex':
+                self.assertIsNone(a.ask_write(f'{name}.py', 'v = bar(1)\n'))
+        a.runs("ast-grep run -p 'foo($A)' -l py .", ok=False)
+        for name in 'cdef':
+            self.assertIsNone(rename(name))
+        self.settle(a)
+        a.lookup()
+        a.knows()
+        self.assertIsNone(rename('b'))
+        self.assertIsNone(rename('c'))
+        self.assertIsNotNone(rename('d'), 'the next request counts again')
+
+    def test_gate_pattern_when_the_tool_is_missing(self):
+        a = self.player()
+        a.lookup()
+        for name in 'bcd':
+            a.put(f'{name}.py', 'v = foo(1)\n')
+            self.assertIsNone(a.ask(*a.editing(f'{name}.py', 'v = foo(1)', 'v = bar(1)')))
+        self.assertIn('the tool ast-grep', a.notices[-1])
+
     def test_every_code_has_a_test(self):
         written = {code.lower().replace('-', '_') for code in doctor.codes()}
         names = [name.removeprefix('test_') for name in dir(self) if name.startswith('test_')]
         covered = {code for code in written if any(name.startswith(code) for name in names)} | {'safe_speed', 'live_match', 'live_trust'}
         self.assertEqual(written, covered)
-        self.assertEqual(25, len(written))
+        self.assertEqual(28, len(written))
         for name in names if self.agent == 'claude' else ():
             if re.match(r'(?:start|gate|guard|stop|safe|live)_', name):
                 self.assertTrue(any(name.startswith(code) for code in written), name)

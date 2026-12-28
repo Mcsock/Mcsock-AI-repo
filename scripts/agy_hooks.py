@@ -154,6 +154,7 @@ def handle(raw, data):
         lean.STEPS = STEPS
         lean.researched = lambda data, since: 'delegated'
         lean.check_links = lambda *_: None
+        rules.tool_of = rules.grepped = lambda path: None
     return {'SessionStart': lambda: lean.start(data), 'PreInvocation': lambda: prompt(data), 'PreToolUse': lambda: codex.before(data),
             'PostToolUse': lambda: codex.after(data) if data['tool_response'] else None, 'Stop': lambda: stop(raw, data, kind)}[event]()
 

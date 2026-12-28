@@ -14,7 +14,7 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - A call of `LSP` counts for a plugin with a language server (constitution 8.0.0). The research check is fast after long output. The Claude hooks and the doctor use `CLAUDE_CONFIG_DIR`.
 - `pyright` finds 188 errors in `scripts/`: 2 real defects and 186 that are noise. The two defects are corrected and have a test. The number did not change, because `pyright` does not understand the two corrections.
 - `GATE-ICM` refused a new `CONTEXT.md` in a real session of Codex and of Antigravity on 2026-12-28 ([evidence](specs/006-fix-icm-defects/research.md)).
-- The hook code is live for the three agents. The Codex copy of spec 008 is installed, but the owner must approve the six hooks in `/hooks` of Codex. Until then, Codex does not run them. The global rules on this computer are the same as `personal-config/`.
+- The hook code is live for the three agents. The owner approved the six Codex hooks of spec 009 on 2026-12-28, and `LIVE-TRUST` passes. The global rules on this computer are the same as `personal-config/`.
 - `GATE-STE` and `STOP-STE` ([spec 003](specs/003-enforce-ste-documents/spec.md)) are live for the three agents. An agent must load `asd-ste100` before it adds text to a document. The tests pass, and each new behavior has a test that fails without it.
 - `GATE-ICM` and `STOP-ICM-LOAD` ([spec 004](specs/004-enforce-icm-load/spec.md)) are live for the three agents. An agent must load `icm-architect` before it creates a structure file, for example a `CONTEXT.md` or a document in a new folder. The same functions serve the two skills. The tests pass, and each new behavior has a test that fails without it.
 - At the end of the turn, the hook now also sees an `.md` file that the agent moved and committed in the same turn. Before this fix, it did not see that file.
@@ -31,11 +31,21 @@ This file tells the current state of the work. Replace old text. Do not add a hi
   - `check-icm.ps1` next to a test suite does not cause an incorrect reminder.
   - The text "188 errors of" is not a failed test.
   - A change of only punctuation in a document is new text again.
+- The hooks now require the code tools ([spec 009](specs/009-require-code-tools/spec.md), constitution 9.1.0, approved by the owner). There are three new codes:
+  - `GATE-LANGUAGE`: an edit of an existing Python, JavaScript, TypeScript, C or C++ file needs a use of its language tool in the request.
+  - `GATE-PATTERN`: the same change in a third place needs a run of `ast-grep`.
+  - `STOP-LANGUAGE`: a reminder at the end of the turn, also for a new file.
+  - If a tool is not installed, the edit passes and the hook tells the user one time.
+- `GATE-LANGUAGE` refused an edit in a real session of Claude Code. After one call of `LSP` and the other steps, the same edit passed. On the old session files, all 7 refusals and 14 reminders were correct ([numbers](specs/009-require-code-tools/research.md#r9-real-sessions)).
+- Results on the final code of spec 009: doctor 413 passed, `--prove` 569 passed, and all hook test files pass. `pyright` finds 195 errors. The 7 new ones are in the test files and are of the same types as the old ones.
 - `GATE-SKILL` refused an edit in a real session of Claude Code on 2026-12-28, and `START-SKILL` gave its text to a real subagent. Both were small sessions that we started for this purpose.
 - Results on the final code of spec 008: doctor 370 passed and 1 waits for the owner (`LIVE-TRUST`), `--prove` 479 passed, and all seven test files pass. `pyright` still finds 188 errors.
 - The hook log and its audit are correct ([spec 007](specs/007-correct-hook-log/spec.md), constitution 9.0.0). A refusal names each missing step, and the audit counts each step. LOOP counts each step separately. The audit finds a missing SessionStart (`NOSTART`) and a request without a Stop (`NOSTOP`). It also reads `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. If the hook cannot write the log, it tells the user one time for each session. No rule changed its decision. Old log files stay readable. On the real log, the counts are equal to a direct count of the log lines.
 
 ## Open uncertainties
+- Not seen in a real session: `GATE-PATTERN` and `STOP-LANGUAGE` in each agent, and `GATE-LANGUAGE` in Codex and Antigravity. Simulated events cover them.
+- The first refusal took 2.4 seconds with a session file of 18.8 MB. The limit is 3 seconds. A larger file can go above it.
+- Nobody marked the 20 items of [the checklist](specs/009-require-code-tools/checklists/decisions.md) for the requirements of spec 009. They are for a reviewer.
 - The message about a failed log write was tested with simulated events, not in a real session. Antigravity shows it only in stderr.
 - We know no record of an interruption in Antigravity. Thus an interrupted request there shows as `NOSTOP`.
 - Not seen in a real session: a reminder of `STOP-COMMENT` in each agent, a refusal of `GATE-SKILL` in Codex, and `STOP-TEST` and `STOP-SOURCE` in Codex and Antigravity. Simulated events cover them.
@@ -63,7 +73,7 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 
 ## Next actions
 1. Do the steps "Real session" of [the quickstart](specs/002-load-named-skills/quickstart.md) for each agent.
-2. Do the work in [todo.md](todo.md): the check of `demolab` and feature 009, the hook for the code tools.
+2. Do the work in [todo.md](todo.md): the check of `demolab` and the work for Rust. The owner paused the work for Rust on 2026-12-28. Continue it only after the owner asks.
 3. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.
 
 Known audit entries on 2026-12-28: EARLY 3, UNREAD 1 (`local ai`), OPEN 10, NOSTART 1 (Antigravity session `66c07e17`).

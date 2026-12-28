@@ -240,6 +240,57 @@ class RuleTests(unittest.TestCase):
         for one, other, equal in (('ponytail', 'ponytail', True), ('codex:review', 'review', True), ('review', 'codex:review', True), ('codex:review', 'gemini:review', False), ('icm-architect', 'icm', False)):
             self.assertEqual(equal, rules.same(one, other), (one, other))
 
+    def test_language_tool_of_a_file(self):
+        for name, tool in (('a.py', 'pyright'), ('a.TSX', 'tsc'), ('a.cjs', 'tsc'), ('a.h', 'clangd'), ('a.cpp', 'clangd'),
+                           ('a.ps1', None), ('a.rs', None), ('a.md', None), ('py', None)):
+            self.assertEqual(tool, rules.tool_of(rules.REPO / name), name)
+        self.assertIsNone(rules.tool_of(Path(tempfile.gettempdir()).resolve() / 'a.py'))
+
+    def test_run_of_a_tool(self):
+        for tool, commands in {
+            'pyright': ('pyright', 'pyright a.py 2>&1 | tail -3', 'cd x && pyright a.py', 'python -m pyright a.py', 'py -X utf8 -m pyright', 'uv run --with pyright pyright .', 'uvx pyright',
+                        'C:/npm/pyright.cmd a.py', '& "C:/Program Files/npm/pyright.ps1" a.py', 'CI=1 pyright', '( pyright scripts > x.txt ) &', 'timeout 60 pyright', '$r = pyright a.py',
+                        'for f in a b; do pyright $f.py; done', 'pyright --version; pyright a.py', 'pyright -v .venv a.py', 'cd x || pyright a.py', 'git ls-files | xargs -n 1 pyright', 'echo "$(pyright a.py | tail -1)"'),
+            'tsc': ('npx tsc --noEmit', 'npx --yes -p typescript tsc --noEmit', 'pnpm exec tsc', 'yarn tsc -p .', './node_modules/.bin/tsc', 'tsc'),
+            'clangd': ('clangd --check=a.c', 'clangd.exe --check=a.cpp --log=error'),
+            'ast-grep': ("ast-grep run -p 'foo($A)' -l py .", "sg run -p 'foo'", "sg -p 'foo' -l ts", 'npx --package @ast-grep/cli ast-grep scan'),
+        }.items():
+            for command in commands:
+                self.assertEqual('run', rules.tool_run(tool, command, 'a.py:1:1 - error: x\n1 error'), command)
+        for tool, command in (('pyright', 'pyright --version'), ('pyright', 'pyright --help'), ('pyright', 'echo pyright a.py'), ('pyright', 'which pyright'), ('pyright', 'pip install pyright'),
+                              ('pyright', 'grep pyright a.py'), ('pyright', 'pyright-langserver --stdio'), ('pyright', 'cat pyright.json'), ('pyright', "git grep -nE 'tsc|pyright|clangd' -- a.md"), ('pyright', "rg '(pyright|tsc) x'"), ('ast-grep', 'grep -n "LSP\\|ast-grep" a.md'), ('pyright', "cat > a.sh <<'E'\npyright a.py\nE"),
+                              ('tsc', 'tsc -v'), ('tsc', 'tsc -h'), ('tsc', 'npx tsc --version'), ('tsc', 'pyright a.py'), ('clangd', 'clangd --version'), ('ast-grep', 'ast-grep help'),
+                              ('ast-grep', 'sg docker -c ls'), ('ast-grep', 'ast-grep -V')):
+            self.assertIsNone(rules.tool_run(tool, command, 'x'), command)
+
+    def test_run_of_a_tool_is_found_fast(self):
+        for text in ('a' * 30_000, ' ' * 3_000, '\n' * 30_000, 'npx -a time ' * 400, 'uv run ' + '-a x ' * 2_000, 'do ' * 2_000, 'A=b ' * 2_000, 'python ' * 2_000, '| xargs -n 1 ' * 1_000, '"C:/' * 2_000):
+            for tool in rules.TOOLS:
+                begin = time.perf_counter()
+                rules.tool_run(tool, text, text)
+                self.assertLess(time.perf_counter() - begin, 1, (tool, text[:20]))
+
+    def test_run_of_a_tool_that_does_not_start(self):
+        for tool, command, text in (
+            ('pyright', 'pyright a.py', '/usr/bin/bash: line 1: pyright: command not found'), ('pyright', 'pyright a.py', 'sh: 1: pyright: not found'),
+            ('pyright', 'pyright a.py', "pyright : The term 'pyright' is not recognized as the name of a cmdlet"), ('pyright', 'python -m pyright a.py', 'python.exe: No module named pyright'),
+            ('tsc', 'npx tsc', '                This is not the tsc command you are looking for'), ('clangd', '/x/clangd --check=a.c', 'bash: /x/clangd: No such file or directory')):
+            self.assertEqual('not started', rules.tool_run(tool, command, text), text)
+        self.assertEqual('run', rules.tool_run('pyright', 'pyright a.py; rg x', 'bash: rg: command not found\n1 error'))
+
+    def test_words_of_a_change(self):
+        same = [rules.change(*pair) for pair in (('v = foo(1)', 'v = bar(1)'), ('  return foo(a, b)', '  return bar(a, b)'), ('foo', 'bar'), ('x\nfoo\ny', 'x\nbar\ny'))]
+        self.assertEqual([(['foo'], ['bar'])] * 4, same)
+        self.assertEqual(([], ['os', 'import']), rules.change('import re', 'import os\nimport re'))
+        for old, new in (('a', 'a'), ('a  b', 'a b'), ('f()', 'f[]'), ('a, b', 'a, b,')):
+            self.assertIsNone(rules.change(old, new), (old, new))
+
+    def test_files_that_ast_grep_reads(self):
+        read = {ext for ext in rules.CODE if rules.grepped(rules.REPO / f'a.{ext}')}
+        self.assertEqual({'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cpp', 'hpp', 'cs', 'swift', 'php', 'dart', 'scala', 'yml', 'yaml', 'sh', 'bash', 'rb',
+                          'ex', 'exs', 'tf', 'hcl', 'py', 'css', 'scss', 'html', 'lua'}, read)
+        self.assertFalse(rules.grepped(rules.REPO / 'Dockerfile'))
+
     def test_language_servers_of_a_plugin(self):
         self.computer()
         server = lambda *ends: {'server': {'command': 'x', 'extensionToLanguage': dict.fromkeys(ends, 'x')}}

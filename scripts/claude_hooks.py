@@ -2,6 +2,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -30,6 +31,7 @@ WHERE = ('installed library source or a repo already on this computer, Context7 
 STEPS = f'''The user's standing rules for code work. Hooks check them.
 - Research before code: look for something to reuse and for known edge cases first. Order, stop when it is enough: this project's own code, {WHERE}. Check the license before copying code.
 - Edits of code files are refused until something outside this project's own code was looked up for the request. If the request only continues earlier work, write a line `Nguồn cũ: <link or file you looked up in this session>` before the edit instead.
+- Edits of existing Python, JavaScript, TypeScript, C and C++ files are refused until a language tool was used for that language in this request: the `LSP` tool, or `pyright`, `tsc` or `clangd` if there is no language server. The same change in a third place needs a run of `ast-grep` first.
 - After the last code change run the targeted tests. End the reply with `Nguồn:` (what was reused, from where) and `Edge case:` (which ones are known, which test covers them).
 - No comments or docstrings in code. Put ponytail's `shortcut:` notes in the reply.'''
 
@@ -301,6 +303,52 @@ def named_done(data):
     return blind(data)
 
 
+def tool_calls(data, tool, since):
+    for log in logs(data):
+        for name, given, cwd, _, text, when, ok in rules.finished_calls(log, True):
+            if when < since:
+                continue
+            if name == 'LSP':
+                path = rules.resolve(str(given.get('filePath') or ''), cwd)
+                if rules.tool_of(path) == tool and path.exists():
+                    yield when, 'server' if ok and not text.startswith(NO_SERVER) else 'no server'
+            elif name in ('Bash', 'PowerShell') and (ok or text.startswith('Exit code')) and (ran := rules.tool_run(tool, str(given.get('command', '')), text)):
+                yield when, ran
+
+
+def tool_used(data, tool):
+    since = load(data.get('session_id')).get('since', 0)
+    passed = rules.mark(data.get('session_id'), f'tool|{since}|{tool}')
+    if passed.exists():
+        return True
+    calls, alone = [kind for _, kind in sorted(tool_calls(data, tool, since))], not rules.has_server(tool)
+    for kind in calls:
+        if kind == 'server' or kind == 'run' and alone:
+            rules.set_mark(passed)
+            return 'use'
+        alone = alone or kind == 'no server'
+    if alone and ('not started' in calls or not shutil.which(tool)):
+        rules.FACTS['absent'] = [*rules.FACTS.get('absent', []), tool]
+        return 'absent'
+    return blind(data)
+
+
+def repeated(data, paths):
+    file = rules.mark(data.get('session_id'), f'changes|{load(data.get("session_id")).get("since", 0)}')
+    known = [json.loads(line) for line in rules.file_text(file).splitlines()]
+    rows = [*known]
+    for path, given in paths:
+        if given.get('gone') or 'content' in given or not rules.grepped(path) or not path.exists():
+            continue
+        for old, new in given.get('changes') or [(given.get('old_string'), given.get('new_string'))]:
+            found = rules.change(old, str(new or '')) if old else None
+            row = [rules.digest(json.dumps(found)), rules.digest(f'{path}|{old}')]
+            if found and row not in rows:
+                rows.append(row)
+    fresh = rows[len(known):]
+    return file, fresh, any(sum(kind == other for other, _ in rows) > 2 for kind, _ in fresh)
+
+
 def adds_text(path, given):
     old, new = (rules.file_text(path), given['content']) if 'content' in given else (given.get('old_string'), given.get('new_string'))
     return rules.adds(rules.words(str(old or '')), rules.words(str(new or '')))
@@ -333,13 +381,31 @@ STEPS_BEFORE = {
                                        '{how}, follow it, then send the edit again.')}
 
 
+def ask_tool(tool):
+    language, _, command = rules.LANGUAGES[tool]
+    run = f'run `{command}`. A run that finds errors also counts'
+    if not rules.has_server(tool):
+        return run
+    return (f'call the `LSP` tool on an existing {language} file of the project, for example `findReferences` on the symbol that changes '
+            f'(if the tool is not in the list, load it with `ToolSearch`). Only if that call fails, {run}')
+
+
 def step_done(data, step):
+    if step in rules.TOOLS:
+        return tool_used(data, step)
     if step in ('research', 'named'):
         return research_done(data) if step == 'research' else named_done(data)
     return code_skill_loaded(data, step) if step in rules.CODE_SKILLS else skill_loaded(data, step)
 
 
 def reason(data, step):
+    if step in rules.LANGUAGES:
+        return (f'This edit changes {rules.LANGUAGES[step][0]} code, and its language tool was not used in this request yet. The same call stays refused until it is: {ask_tool(step)}. '
+                'Look at the uses of the code that changes, then send the edit again. One use is enough for this language in this request.')
+    if step == 'ast-grep':
+        return ('This is the third place with the same change in this request, and `ast-grep` was not run yet. The same call stays refused until it is. Find all places with '
+                "`ast-grep run -p '<old code>' -l <language> <folder>` and read the matches. Then send the edit again, or change all places with `-r '<new code>' -U`. "
+                'One run is enough for this request.')
     if step != 'named':
         return STEPS_BEFORE[step].replace('{how}', how(step)).replace('{skill}', step)
     return ('The user named items in this request, and none of them was started. The same call stays refused until one of them starts. If that is not possible, write for each one the line '
@@ -360,6 +426,10 @@ def gate(data, edits):
         missing.append('research')
         if rules.AGENT == 'agy' or not data.get('agent_id'):
             needed.update(rules.CODE_SKILLS)
+        missing += dict.fromkeys(tool for path, given in paths if (tool := rules.tool_of(path)) and path.exists() and not given.get('gone'))
+    changes, fresh, third = repeated(data, paths)
+    if third:
+        missing.append('ast-grep')
     items = load(data.get('session_id')).get('named')
     if items and any(rules.git_root(path) and not rules.scratch(path) for path, _ in paths):
         missing.append('named')
@@ -377,13 +447,17 @@ def gate(data, edits):
             break
     if missing:
         rules.FACTS['missing'] = missing
-        shown = [step for step in missing if step != 'named' or not any(item['name'] in missing for item in items)]
+        shown = [step for step in missing if step != 'named' or not any(item['name'] in missing and item['name'] in needed for item in items)]
         return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                                        'permissionDecisionReason': '\n'.join(reason(data, step) for step in shown)}}
-    if untold := [skill for skill in absent if not rules.mark(data.get('session_id'), f'absent|{skill}').exists()]:
-        for skill in untold:
-            rules.set_mark(rules.mark(data.get('session_id'), f'absent|{skill}'))
-        return {'systemMessage': f'Not installed on this computer: the skill {" and the skill ".join(untold)}. This edit passes without it.'}
+    for row in fresh:
+        rules.STATE.mkdir(parents=True, exist_ok=True)
+        rules.append(changes, row)
+    if untold := [name for name in rules.FACTS.get('absent', []) if not rules.mark(data.get('session_id'), f'absent|{name}').exists()]:
+        for name in untold:
+            rules.set_mark(rules.mark(data.get('session_id'), f'absent|{name}'))
+        listed = ' and '.join(f'the {"tool" if name in rules.TOOLS else "skill"} {name}' for name in untold)
+        return {'systemMessage': f'Not installed on this computer, or it cannot start: {listed}. This edit passes without it.'}
 
 
 def test_time(data, since):
@@ -430,6 +504,16 @@ def late_code(data, code):
     late = [name for name, when in times.items() if not all(held(events, skill, when) for skill in skills)]
     return {'code-skills': f'code changed without the skill {" and ".join(lacking)} in this session: {", ".join(late[:5])}. '
                            f'Load what is missing now ({how("<name>")}), then check these files against it'} if late else {}
+
+
+def language_problems(data, root, code):
+    names = {}
+    for name in code:
+        if (tool := rules.tool_of(root / name)) and (root / name).exists():
+            names.setdefault(tool, []).append(name)
+    left = [f'{rules.LANGUAGES[tool][0]} code changed without its language tool in this request: {", ".join(found[:5])}. Now {ask_tool(tool)}'
+            for tool, found in names.items() if not tool_used(data, tool)]
+    return {'language': '; '.join(left)} if left else {}
 
 
 def named_problems(data, root, turn, state):
@@ -479,6 +563,7 @@ def open_problems(data, root, turn, state):
         if lacking := [words for words, pattern in CLOSING.items() if said is not None and not pattern.search(said)]:
             left['source'] = f'the final reply lacks {" and ".join(lacking)}'
         left.update(late_code(data, code))
+        left.update(language_problems(data, root, code))
     left.update(named_problems(data, root, turn, state))
     if foreign:
         left['upstream'] = (f'{len(foreign)} files changed in vendored upstream folders: {", ".join(foreign[:5])}. Undo only your own change; '

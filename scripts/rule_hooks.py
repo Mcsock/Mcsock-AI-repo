@@ -33,6 +33,11 @@ BARE = {'dockerfile', 'makefile'}
 HASH = {'ps1', 'psm1', 'sh', 'bash', 'rb', 'r', 'ex', 'exs', 'tf', 'hcl', 'graphql', 'gql'} | CONFIG | BARE
 BATCH = {'bat', 'cmd'}
 CODE = SLASH | HASH | BATCH | {'py', 'ipynb', 'css', 'scss', 'html', 'vue', 'svelte', 'lua', 'sql'}
+LANGUAGES = {'pyright': ('Python', {'py'}, 'pyright <file>'),
+             'tsc': ('JavaScript or TypeScript', {'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx'}, 'tsc --noEmit` (without a `tsconfig.json`: `tsc --noEmit --allowJs <file>'),
+             'clangd': ('C or C++', {'c', 'h', 'cpp', 'hpp'}, 'clangd --check=<file>')}
+TOOLS = (*LANGUAGES, 'ast-grep')
+UNREAD = {'proto', 'prisma', 'toml', 'ps1', 'psm1', 'r', 'graphql', 'gql', 'ipynb', 'vue', 'svelte', 'sql'} | BATCH | BARE
 
 KEEP_HASH = re.compile(r'#(?:!|\s*(?:type:|noqa|pragma|pylint:|mypy:|ruff:|fmt:|isort:|nosec|-\*-|requires\b|shellcheck|region|endregion'
                        r'|syntax=|yaml-language-server))', re.I)
@@ -71,6 +76,10 @@ NO_FILE = re.compile(r'\d?>\s*(?:/dev/null|&\d|\$null)')
 HEREDOC = re.compile(r"""<<(-)?[ \t]*(['"]?)\\?(\w+)\2([^\n]*)\n(.*?)^(?(1)\t*)\3\r?$""", re.S | re.M)
 ASSIGN = re.compile(r"""(?:^|[;&\s])(?:export\s+|\$)?(\w+)\s*=\s*("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
 CALL = r'''(?:^|[;&|(\n])[ \t]*(?:\$\w+[ \t]*=[ \t]*)?(?:["'][^"'\n]*[\\/]|\S*[\\/])?'''
+RUNNER = (r"""(?:^|[;&(\n]|\|\||\|[ \t]*xargs(?:\s+-\S+(?:\s+\d+)?)*\s)[ \t]*(?:(?:do|then|else|if|!|\$\w+[ \t]*=)[ \t]*)*(?:\w+=\S+\s+)*"""
+          r"""(?:(?:time|timeout\s+\S+|npx(?:\.cmd)?|bunx|uvx|(?:pnpm|yarn|npm|uv|poetry|bun)(?:\s+(?:run|exec|dlx|x))?|(?:python[\d.]*|py)(?:\.exe)?(?=[^\n;|&]*\s-m\s))\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*){0,3}"""
+          r"""(?:["'](?:[^"'\n]*[\\/])?|[^\s"']*[\\/])?""")
+ONLY_HELP = re.compile(r'\s(?:--?version|--?help|-[hV]|help)(?![\w-])|\s-v\s*$')
 SEARCH = re.compile(CALL + r'''(?:gh(?:\.exe)?\s+(?:search|api\s+\S*(?:search|repos))|yt-dlp|opencli|mcporter|(?:npx\s+)?ctx7
     |agent-reach(?:\.exe)?\s+(?!doctor|install|-)|(?:curl(?:\.exe)?|(?i:Invoke-WebRequest|Invoke-RestMethod|iwr|irm))\s[^\n;|]*https?://(?!localhost|127\.))'''.replace('\n    ', ''))
 SOURCE = re.compile(CALL + r'(?:python[\d.]*|py)(?:\.exe)?["\x27]?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\w+\s+)*-c\s[^\n]{0,400}?\binspect\.getsource(?:lines)?\(')
@@ -748,6 +757,36 @@ def checkout(folder, repo):
 def in_repo(path):
     root = checkout(path.parent, REPO)
     return path.relative_to(root) if root else None
+
+
+def tool_of(path):
+    return next((tool for tool, (_, ends, _) in LANGUAGES.items() if language(path) in ends), None) if is_code(path) else None
+
+
+def has_server(tool):
+    return any(end[1:] in LANGUAGES[tool][1] for _, _, ends in plugins() for end in ends) if tool in LANGUAGES else False
+
+
+def tool_run(tool, command, text):
+    name = r'(?:ast-grep|sg(?=\s+(?:run|scan|-)))' if tool == 'ast-grep' else tool
+    runs = re.findall(RUNNER + name + r'''(?:\.exe|\.cmd|\.ps1)?["']?(?=[\s;&]|$)([^\n;|&]*)''', HEREDOC.sub('', command))
+    if all(ONLY_HELP.search(rest) for rest in runs):
+        return None
+    lost = rf'''(?i)\b{name}(?:\.\w+)?['"]?:? (?:(?:command )?not found|is not recognized|no such file)|no module named '?{name}\b|not the {name} command'''
+    return 'not started' if re.search(lost, text) else 'run'
+
+
+def grepped(path):
+    return is_code(path) and language(path) not in UNREAD
+
+
+def change(old, new):
+    old, new = PIECE.findall(old), PIECE.findall(new)
+    start = len(os.path.commonprefix([old, new]))
+    old, new = old[start:], new[start:]
+    end = len(os.path.commonprefix([old[::-1], new[::-1]]))
+    found = old[:len(old) - end], new[:len(new) - end]
+    return found if any(re.match(r'\w', word) for side in found for word in side) else None
 
 
 def upstream(path):

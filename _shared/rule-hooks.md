@@ -8,18 +8,20 @@ description: The lean hook set of Claude Code, Codex and Antigravity, the hook d
 
 The three agents use one rule set. The core is [claude_hooks.py](../scripts/claude_hooks.py). [Codex](codex-hooks.md) and [Antigravity](agy-hooks.md) use the same core, but they read the evidence in a different way. This page is about Claude Code. The pages of Codex and Antigravity show only the differences.
 
-The hooks do three things. They put short rules in the context at the start. Before a file edit, they check the research, the skills and the items that the user named. They read Git one time at the end. They do not predict which files a shell command will write.
+The hooks do three things. They put short rules in the context at the start. Before a file edit, they check the research, the skills, the code tools and the items that the user named. They read Git one time at the end. They do not predict which files a shell command will write.
 
 The rules are in the [constitution](../.specify/memory/constitution.md). The reasons for a small set are in the [design](hook-lean-design.md) and in [rule-adherence.md](rule-adherence.md).
 
 | Event | Rule | Result |
 |---|---|---|
-| SessionStart | Short rules | The hook adds the sequence for research and tells which skills are necessary before code. This is a maximum of 2,000 characters. It does not add the content of a skill |
+| SessionStart | Short rules | The hook adds the sequence for research and tells which skills and code tools are necessary before code. This is a maximum of 2,000 characters. It does not add the content of a skill |
 | SubagentStart | Skills for a subagent | A subagent that can write code gets the short rules and the content of `karpathy-guidelines` and `ponytail`. If the content is longer than 9,500 characters, the subagent gets the names of the skills. A read-only subagent gets nothing |
 | UserPromptSubmit | Named items | If the request names a skill, plugin or tool, the hook gives the correct name and the way to load it. The definition of a name is below |
 | SessionStart | Notes | The hook adds one line for each item that exists: `PROGRESS.md`, a Spec Kit feature with open tasks, a graphify graph, a design document |
 | PreToolUse on `Edit`, `Write`, `NotebookEdit` | Research before code | The hook refuses an edit of a code file until the agent does research for this request. The list of accepted research is below. The same call sent again is also refused |
 | PreToolUse on the same tools | Skills before code | The hook refuses an edit of a code file until the main session loads `karpathy-guidelines` and `ponytail`. After a compaction, the session must load them again. A session without code edits does not need them |
+| PreToolUse on the same tools | Language tool before code | This applies to an existing Python, JavaScript, TypeScript, C or C++ file. The hook refuses the edit until the agent uses the tool of that language in this request. One use is enough for all files of that language. The list of accepted uses is below |
+| PreToolUse on the same tools | `ast-grep` for the same change | The hook refuses the same change in a third place of one request until the agent runs `ast-grep`. One run is enough for the request. The definition is below |
 | PreToolUse on the same tools | Named items | If the request names items and none of them started, the hook refuses an edit of a project file. One started item is enough. A line `Chưa nạp: <name>, <reason>` for each missing name is also enough |
 | PreToolUse on the same tools | Skill before structure files | The hook refuses an edit of a structure file until the session loads the skill `icm-architect`. The definition is below |
 | PreToolUse on the same tools | Skill before documents | The hook refuses an edit that adds text to a document until the session loads the skill `asd-ste100`. One load of a document skill is enough for the session |
@@ -41,6 +43,19 @@ Accepted loads of a skill:
 - The `/` command of the skill that the owner types.
 
 A part of the `SKILL.md` file, a failed call, a different skill or a line `Chưa nạp:` is not a load.
+
+Accepted use of a language tool:
+- A call of the `LSP` tool on an existing code file of that language. An empty result also counts. The call must find a server.
+- A run of `pyright`, `tsc` or `clangd` after a call of `LSP` on such a file failed in this request. If no plugin has a server for that language, the failed call is not necessary. A run that finds errors counts. A run that shows only the version or the help does not count.
+
+A new file, a deletion, an upstream file, a temporary file and a file of another language do not need a language tool.
+
+The same change:
+- A change is the words that an edit removes and adds. The equal words around them are not part of it. A change of only spaces or punctuation does not count.
+- A place is a file and the text that the edit replaces. The same edit sent again is the same place.
+- An edit that writes a full file does not count. A file type that `ast-grep` cannot read also does not count, for example `.ps1` and `.sql`.
+
+If `pyright`, `tsc`, `clangd` or `ast-grep` is not installed or cannot start, the edit passes without it. The hook tells the user one time for each session and writes `absent` to the log. For a language with a server, the call of `LSP` must fail first.
 
 A request names an item if the words that the user typed contain one of these:
 - The name of a skill, plugin, CLI or MCP server on this computer.
@@ -80,6 +95,7 @@ Items that Stop reminds about:
 - The change contains new comments.
 - Code changed without research.
 - Code changed before the session loaded `karpathy-guidelines` and `ponytail`. The reminder names the files.
+- A Python, JavaScript, TypeScript, C or C++ file changed, but the agent did not use its language tool in this request. A new file also counts. A use after the change is enough. If the tool is not installed, there is no reminder.
 - A file changed, but a named item did not start. The last reply has no `Chưa nạp:` line for it.
 - The reply has no `Nguồn:` or no `Edge case:`.
 - Upstream files changed.
@@ -122,10 +138,10 @@ python -X utf8 scripts/hook_doctor.py
 - `WAIT` is only for Codex. It means that the installation is old or that the owner did not approve a hook. Only the owner can correct this. The doctor shows the necessary action. `WAIT` does not change the exit code.
 - The exit code is 0 with no `FAIL` and no `GAP`. It is 1 with a `FAIL`. It is 2 with a `GAP` and no `FAIL`.
 - `No case for` names a rule of the constitution that no case checks.
-- The full run takes approximately six minutes. It takes more time on battery power.
+- The full run takes approximately eight minutes. It takes more time on battery power.
 - `--quick` does not run the suites. It is not a test run.
 - `--case <name> <agent>` plays one case and shows each event and answer. A name that is not correct shows the list of names.
-- `--prove` takes approximately three minutes. It breaks a copy of the hook code, one behavior at a time. Each case that `BREAKS` names must find that break. Run it after you change a case or hook code. If a break does not fit the new code, correct `BREAKS`.
+- `--prove` takes approximately five minutes. It breaks a copy of the hook code, one behavior at a time. Each case that `BREAKS` names must find that break. Run it after you change a case or hook code. If a break does not fit the new code, correct `BREAKS`.
 - Each code in the constitution must have a test, and each tested code must be in the constitution. If not, the doctor fails. The codes in `NO_HOOK` give `GAP`.
 - To add a case, first read the rule in the constitution. Do not get the expected result from the hook code. Then add a break to `BREAKS`.
 - It needs Git, Python 3.12 or later and a temporary folder outside this repo. Do not use `-O`.
@@ -139,7 +155,7 @@ The hooks of the three agents write to `~/.local/state/mcsock-agent/log/`. There
 - The start line has the project folder, tool, short action, call id and transcript path.
 - The end line has `decision`, evidence, `ms` and `error`. A refusal names each missing step in `missing`. Only a refusal for an upstream file has `rule: upstream`.
 
-The evidence shows the code files, the skills that are not installed (`absent`) and the snapshot. For named items, it shows the names in the request (`named`) and the names that did not start (`unloaded`). At Stop, it shows the changed files, the tests and the open items. It shows `linter: failed` if the linter did not run.
+The evidence shows the code files, the skills and tools that are not installed (`absent`) and the snapshot. For named items, it shows the names in the request (`named`) and the names that did not start (`unloaded`). At Stop, it shows the changed files, the tests and the open items. It shows `linter: failed` if the linter did not run.
 
 Do this review after you work in other projects:
 
@@ -184,6 +200,17 @@ Research:
 - A command can read a library file through a shell variable. If the command sets the variable, the hook uses that value. If not, it is research only if the output shows a library path with the same end. For `grep x "$f"`, each library path in the output is sufficient.
 - A file directly in a shelf folder is not research, for example `tools/CONTEXT.md`. A file in a vendored repo is.
 - Claude Code does not show a failed search if a pipe hides its exit code. Then the hook counts it.
+
+Code tools:
+- A hook shows that the agent used the tool. It does not show that the agent read the result or found all uses.
+- The hook finds a run by the name of the program. It does not see a run in a script, for example `npm run typecheck`.
+- `tsc` in `node_modules/.bin` counts as not installed if it is not in `PATH`. Then the edit passes.
+- These file types are not code for the hooks: `.cc`, `.cxx`, `.hxx`, `.mts`, `.cts` and `.pyi`.
+- A shell command can make the same change in many places. The hook does not count these places.
+- An edit that passed the hook but failed in the tool also counts as a place.
+- A subagent without the `LSP` tool uses the call of the main session. If there is none, only a failed call and then a run of the type checker open the edit.
+- If the call of `LSP` fails and a permission rule denies the type checker, the hook refuses the edit. Then the owner must permit the command.
+- After a long session, the first refusal can take more than 2 seconds, because the hook reads the full session file ([measurement](../specs/009-require-code-tools/research.md#r9-real-sessions)).
 
 Named items:
 - A hook shows that an item started. It does not show that the agent obeyed it.

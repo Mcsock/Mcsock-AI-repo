@@ -32,6 +32,8 @@ SLOW = 3000
 WORKERS = 14
 ICM, STE = 'icm-architect', 'asd-ste100'
 ALL = ('claude', 'codex', 'agy')
+TOOLS = ('pyright', 'tsc', 'clangd', 'ast-grep')
+BARE_PATH = os.pathsep.join(folder for folder in os.environ['PATH'].split(os.pathsep) if not any(shutil.which(tool, path=folder) for tool in TOOLS))
 HOOKS = ('rule_hooks.py', 'claude_hooks.py', 'codex_hooks.py', 'agy_hooks.py')
 NO_HOOK = ()
 COVERAGE = 'test_every_code_has_a_test'
@@ -117,6 +119,18 @@ def equip(box):
     box.page = home / plugin / 'skills/page-out/SKILL.md'
 
 
+def arm(box):
+    folder = box.home.parent / 'bin'
+    folder.mkdir()
+    for tool in TOOLS:
+        program = folder / (f'{tool}.exe' if os.name == 'nt' else tool)
+        program.write_text('x\n', encoding='utf-8')
+        program.chmod(0o755)
+    box.env['PATH'] = f'{folder}{os.pathsep}{BARE_PATH}'
+    if box.agent == 'claude':
+        (box.page.parents[2] / '.lsp.json').write_text(json.dumps({'pager': {'command': 'x', 'extensionToLanguage': {'.pager': 'pager', '.py': 'python'}}}), encoding='utf-8')
+
+
 class Box:
     def __init__(self, agent, folder, source=HERE):
         self.agent, self.source, self.home, self.temp = agent, source, folder / 'home', folder / 'temp'
@@ -130,7 +144,7 @@ class Box:
         equip(self)
         drop = {'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'SPECIFY_FEATURE_DIRECTORY', 'USERPROFILE', 'HOME', 'TEMP', 'TMP', 'TMPDIR'}
         self.env = {key: value for key, value in os.environ.items() if key.upper() not in drop and not key.upper().startswith('GIT_')}
-        self.env.update(dict.fromkeys(('USERPROFILE', 'HOME'), str(self.home)), **dict.fromkeys(('TEMP', 'TMP', 'TMPDIR'), str(self.temp)))
+        self.env.update(dict.fromkeys(('USERPROFILE', 'HOME'), str(self.home)), PATH=BARE_PATH, **dict.fromkeys(('TEMP', 'TMP', 'TMPDIR'), str(self.temp)))
 
     def setup(self, mode):
         script = self.source / f'{self.agent}_hooks.py'
@@ -180,6 +194,9 @@ class Agent:
 
     def runs(self, command, ok=True):
         self.finish(*self.shelling(command), 'x' if ok or self.box.agent != 'codex' else 'Process exited with code 1\nx', ok)
+
+    def knows(self, name='a.py'):
+        self.runs(f'pyright {name}')
 
     def new_call(self):
         self.call_id = f'call_{uuid.uuid4().hex}'
@@ -332,6 +349,12 @@ class Claude(Agent):
     def opens(self, skill, ok=True):
         SENT['claude']['tool', 'Skill'].add('skill')
         self.finish('Skill', {'skill': skill}, f'Launching skill: {skill}' if ok else f'<tool_use_error>Unknown skill: {skill}</tool_use_error>', ok)
+
+    def asks(self, name, output='Document symbols:', ok=True):
+        self.finish('LSP', {'operation': 'documentSymbol', 'filePath': str(self.project / name), 'line': 1, 'character': 1}, output, ok)
+
+    def knows(self, name='a.py'):
+        self.asks(name)
 
     def types(self, skill):
         self.turn, self.over = self.turn + 1, False
@@ -759,7 +782,7 @@ ONE_REFUSAL = 'One refusal MUST name all missing steps and the skills to load'
 IGNORED = 'A file that Git ignores and an upstream file MUST NOT count'
 SPEC_KIT = 'This also applies in a Spec Kit phase'
 ABSENT = ('that code MUST let the edit pass', 'It MUST write this to the log and tell the user one time')
-BLIND = 'If the hook cannot read the transcript, the five GATE codes let the edit pass and write `blind` to the log'
+BLIND = 'If the hook cannot read the transcript, the seven GATE codes let the edit pass and write `blind` to the log'
 FROM_CLAUDE = 'For a read-only run, no STOP code applies'
 NEW_AT_STOP = 'If there is a new structure file and the session did not load `icm-architect`, the hook MUST remind'
 TURN_FILE = 'This code applies to a turn that changed a document'
@@ -1675,6 +1698,224 @@ def gate_skill_subagent(a):
     refused(said, *SKILLS) if a.box.agent == 'agy' else passes(said)
 
 
+NO_TOOL = ('If a tool for GATE-LANGUAGE or GATE-PATTERN is not installed or cannot start, that code MUST also let the edit pass', 'It MUST write this to the log and tell the user one time')
+NO_USE = 'The hook MUST refuse an edit of an existing code file without a use of its language tool in this request'
+THIRD = 'The hook MUST refuse the same change in a third place of one request if the agent did not run `ast-grep` in this request'
+CHECKER = 'A run of the type checker of that language, if a call of `LSP` on such a file failed before in this request'
+NO_LSP = 'No LSP server available for file type: .py'
+
+
+def researched(a):
+    a.prepares()
+    a.fetch(LINK)
+
+
+def renames(a, name, old='foo', new='bar'):
+    if not (a.project / name).exists():
+        a.put(name, f'v = {old}(1)\n')
+    return a.send(a.changing(name, f'v = {old}(1)', f'v = {new}(1)'))
+
+
+def absent(a, tool):
+    assert len(a.notices) == 1 and f'the tool {tool}' in a.notices[0], f'expected one notice that names {tool}, got {a.notices}'
+    assert [row for row in a.logged() if tool in (row.get('absent') or [])], f'the log does not name {tool} as absent'
+
+
+@case(NO_USE, 'One use MUST be sufficient for all files of that language in the request', 'The call must find a server', home='tools')
+def gate_language_no_use(a):
+    researched(a)
+    a.put('b.py', 'y = 1\n')
+    refused(a.edits('a.py', 'x = 1', 'x = 2'), 'Python', 'pyright')
+    if a.box.agent == 'claude':
+        temp = a.box.temp / f'{a.sid}.py'
+        temp.write_text('x = 1\n', encoding='utf-8')
+        for name, output in (('a.py', NO_LSP), ('a.pager', 'Document symbols:'), ('lost.py', 'Document symbols:'), (temp, "Language servers don't open files in Claude's own folders")):
+            a.asks(name, output)
+            refused(a.edits('a.py', 'x = 1', 'x = 2'), 'LSP')
+    a.knows()
+    passes(a.edits('a.py', 'x = 1', 'x = 2'))
+    passes(a.edits('b.py', 'y = 1', 'y = 3'))
+    a.tested()
+    a.next()
+    a.fetch(LINK)
+    refused(a.edits('a.py', 'x = 2', 'x = 4'), 'pyright')
+
+
+@case(NO_USE, ONE_REFUSAL, home='tools')
+def gate_language_one_refusal(a):
+    refused(a.edits('a.py', 'x = 1', 'x = 2'), 'Nguồn cũ', *SKILLS, 'pyright')
+
+
+@case('A call of the `LSP` tool on an existing file of that language', 'A call with an empty result also counts', agents=('claude',), home='tools')
+def gate_language_empty_result(a):
+    researched(a)
+    a.asks('a.py', 'No references found.')
+    passes(a.edits('a.py', 'x = 1', 'x = 2'))
+
+
+@case(CHECKER, agents=('claude',), home='tools')
+def gate_language_failed_server(a):
+    researched(a)
+    a.runs('pyright a.py')
+    refused(a.edits('a.py', 'x = 1', 'x = 2'), 'LSP')
+    a.asks('lost.py', '<tool_use_error>File does not exist</tool_use_error>', False)
+    a.runs('pyright a.py')
+    refused(a.edits('a.py', 'x = 1', 'x = 2'), 'LSP')
+    a.asks('a.py', 'Error: the request timed out', False)
+    refused(a.edits('a.py', 'x = 1', 'x = 2'), 'LSP')
+    a.runs('pyright a.py')
+    passes(a.edits('a.py', 'x = 1', 'x = 2'))
+
+
+@case('If no language server is installed for that language, the failed call is not necessary', 'A run that finds errors in the code MUST count', 'A run that shows only the version or the help MUST NOT count', home='tools')
+def gate_language_type_checker(a):
+    researched(a)
+    for name, tool, command in (('a.ts', 'tsc', 'npx tsc --noEmit'), ('a.h', 'clangd', 'clangd --check=a.h')):
+        a.put(name, 'x = 1\n')
+        refused(a.edits(name, 'x = 1', f'x = "{tool}"'), tool)
+        a.runs(f'{tool} --version')
+        refused(a.edits(name, 'x = 1', f'x = "{tool}"'), tool)
+        a.runs(command, ok=False)
+        passes(a.edits(name, 'x = 1', f'x = "{tool}"'))
+
+
+@case('GATE-LANGUAGE MUST NOT refuse a file type that is not in the table, a new file, a deletion, an upstream file or a temporary file', home='tools')
+def gate_language_other_files(a):
+    researched(a)
+    a.put('a.ps1', 'x\n')
+    passes(a.edits('a.ps1', 'x', 'y'))
+    passes(a.adds('new.py', 'x = 1\n'))
+    temp = a.box.temp / f'{a.sid}.py'
+    temp.write_text('x = 1\n', encoding='utf-8')
+    passes(a.send(a.changing(temp, 'x = 1', 'x = 2')))
+    leaves_out(a.send(a.changing(REPO / 'skills/ponytail-doctor/a.py', 'x', 'y')), 'pyright')
+    if a.box.agent == 'codex':
+        passes(a.send(a.patch(f'*** Delete File: {a.project / "a.py"}')))
+
+
+@case(*NO_TOOL)
+def gate_language_not_installed(a):
+    researched(a)
+    for number in (1, 2):
+        passes(a.edits('a.py', f'x = {number}', f'x = {number + 1}'))
+    absent(a, 'pyright')
+
+
+@case(*NO_TOOL, home='tools')
+def gate_language_cannot_start(a):
+    researched(a)
+    if a.box.agent == 'claude':
+        a.asks('a.py', NO_LSP)
+    a.finish(*a.shelling('pyright a.py'), 'Exit code: 127\nbash: pyright: command not found', False)
+    passes(a.edits('a.py', 'x = 1', 'x = 2'))
+    absent(a, 'pyright')
+
+
+@case(BLIND, agents=('codex', 'agy'), home='tools')
+def gate_language_blind(a):
+    a.log.unlink()
+    passes(a.edits('a.py', 'x = 1', 'x = 2'))
+
+
+@case(THIRD, 'One run MUST be sufficient for the request', 'A change is the words that an edit removes and adds, without the equal words around them',
+      'The same edit sent again is the same place', 'A run of `ast-grep` that finds nothing MUST also count', 'A run that shows only the version or the help MUST NOT count', home='tools')
+def gate_pattern_third_place(a):
+    researched(a)
+    a.knows()
+    for name in ('b.py', 'c.py', 'c.py'):
+        passes(renames(a, name))
+    refused(renames(a, 'd.py'), 'ast-grep')
+    a.runs('ast-grep --version')
+    refused(renames(a, 'd.py'), 'ast-grep')
+    passes(renames(a, 'd.py', new='other'))
+    a.runs("ast-grep run -p 'foo($A)' .", ok=False)
+    for name in ('d.py', 'e.py'):
+        passes(renames(a, name))
+    a.next()
+    a.fetch(LINK)
+    a.knows()
+    for name in ('b.py', 'c.py'):
+        passes(renames(a, name))
+    refused(renames(a, 'd.py'), 'ast-grep')
+
+
+@case('A place is a file and the text that the edit replaces', 'A change is the words that an edit removes and adds, without the equal words around them', home='tools')
+def gate_pattern_one_file(a):
+    researched(a)
+    a.knows()
+    a.put('b.py', ''.join(f'{name} = foo({name})\n' for name in 'uvw'))
+    said = [a.send(a.changing('b.py', f'{name} = foo({name})', f'{name} = bar({name})')) for name in 'uvw']
+    passes(said[0] or said[1])
+    refused(said[2], 'ast-grep')
+
+
+@case(THIRD, agents=('codex',), home='tools')
+def gate_pattern_one_patch(a):
+    researched(a)
+    a.knows()
+    a.put('b.py', ''.join(f'{name}\nfoo(1)\n' for name in 'uvw'))
+    refused(a.send(a.patch(f'*** Update File: {a.project / "b.py"}', '@@', *(line for name in 'uvw' for line in (f' {name}', '-foo(1)', '+bar(1)')))), 'ast-grep')
+
+
+@case('A change without a word, for example only spaces or punctuation, MUST NOT count', 'GATE-PATTERN applies only to a language that `ast-grep` can read', 'It MUST NOT apply to an edit that writes a full file', home='tools')
+def gate_pattern_other_changes(a):
+    researched(a)
+    a.knows()
+    for name in 'bcd':
+        a.put(f'{name}.py', 'f()\n')
+        a.put(f'{name}.ps1', 'foo 1\n')
+        passes(a.send(a.changing(f'{name}.py', 'f()', 'f[]')))
+        passes(a.send(a.changing(f'{name}.ps1', 'foo 1', 'bar 1')))
+        if a.box.agent != 'codex':
+            passes(a.ask_write(f'{name}.py', 'g()\n'))
+
+
+@case(*NO_TOOL)
+def gate_pattern_not_installed(a):
+    researched(a)
+    for name in 'bcd':
+        a.put(f'{name}.go', 'v = foo(1)\n')
+        passes(renames(a, f'{name}.go'))
+    absent(a, 'ast-grep')
+
+
+@case('This code applies to a turn that changed a file in the table "Language tool"', 'If the agent did not use its language tool in this request, the hook MUST remind', 'A new file also counts',
+      'A use after the change MUST be sufficient', home='tools')
+def stop_language_no_use(a):
+    researched(a)
+    a.shell('a.py', 'x = 2\n')
+    a.tested()
+    reminded(a.end(), 'a.py', 'pyright')
+    for name, use, wanted in (('new.py', False, True), ('a.py', True, False), ('a.ps1', False, False)):
+        a.next()
+        a.fetch(LINK)
+        a.shell(name, f'x = "{name}"\n')
+        a.tested()
+        if use:
+            a.knows()
+        said = a.end()
+        reminded(said, name, 'pyright') if wanted else silent(said)
+
+
+@case('If the tool is not installed or cannot start, the hook MUST NOT remind')
+def stop_language_not_installed(a):
+    researched(a)
+    a.shell('a.py', 'x = 2\n')
+    a.tested()
+    silent(a.end())
+
+
+@case('GATE-LANGUAGE, STOP-LANGUAGE, GATE-PATTERN and the three NAMED codes do not apply', agents=('agy',), home='tools')
+def stop_language_run_from_claude(a):
+    a.request(EDITS_FROM_CLAUDE)
+    a.prepares()
+    for name in 'bcd':
+        passes(renames(a, f'{name}.py'))
+    a.shell('a.py', 'x = 2\n')
+    a.tested()
+    silent(a.end())
+
+
 @case('This code applies to a request that names one or more items', 'If the agent loaded none of them, the hook MUST refuse a file edit in the project')
 def gate_named_missing(a):
     passes(a.adds('first.txt', 'x\n'))
@@ -1848,6 +2089,8 @@ def furnish(folder, agent, home, source):
     if home != 'bare':
         for name in (ICM, STE):
             shutil.copytree(REPO / 'skills' / name, skills / name)
+    if home == 'tools':
+        arm(box)
     box.live = box.setup('install')
     return box
 
@@ -1875,7 +2118,7 @@ def play(name, agent, homes, tell=None):
             copy_hooks(repo / 'scripts', homes.source)
             a = AGENTS[agent](furnish(repo.parent / 'home', agent, home, repo / 'scripts'), name, {**FILES, **REPO_FILES}, repo)
         else:
-            box = copy.copy(homes.get(agent, 'bare' if home == 'bare' else 'full'))
+            box = copy.copy(homes.get(agent, home if home in ('bare', 'tools') else 'full'))
             box.problems = []
             a = AGENTS[agent](box, name, None if home == 'empty' else FILES)
         a.problems = a.box.problems
@@ -1930,7 +2173,7 @@ BREAKS = [
     (('gate_icm_upstream_file', 'gate_ste_upstream_file', 'stop_icm_load_upstream_file', 'stop_ste_unchecked_file', 'guard_upstream_edit', 'guard_upstream_shell'), RULES,
      'return bool(name) and len(name.parts) > 2 and name.parts[0] in SHELVES', 'return False'),
     (('gate_icm_skill_not_installed', 'gate_ste_skill_not_installed'), CORE, 'missing += [skill for skill in needed if rules.installed(skill)]', 'missing += needed'),
-    (('gate_icm_skill_not_installed', 'gate_ste_skill_not_installed'), CORE, "rules.set_mark(rules.mark(data.get('session_id'), f'absent|{skill}'))", 'pass'),
+    (('gate_language_not_installed', 'gate_icm_skill_not_installed', 'gate_ste_skill_not_installed'), CORE, "rules.set_mark(rules.mark(data.get('session_id'), f'absent|{name}'))", 'pass'),
     (('gate_icm_blind', 'gate_ste_blind'), CODEX, 'if not read(data)[0]:', 'if False:'),
     (('gate_icm_spec_kit', 'gate_ste_spec_kit'), CORE, "or given.get('gone'):", "or given.get('gone') or (root / '.specify').is_dir():"),
     (('gate_icm_outside_git', 'gate_ste_outside_git'), CORE, 'root = rules.git_root(path)\n', 'root = rules.git_root(path) or path.parent\n'),
@@ -1991,13 +2234,41 @@ BREAKS = [
     (('gate_skill_other_change',), CORE, 'left.update(late_code(data, code))', 'pass'),
     (('gate_skill_no_code',), CORE, "    items = load(data.get('session_id')).get('named')\n", "    needed.update(rules.CODE_SKILLS)\n    items = load(data.get('session_id')).get('named')\n"),
     (('gate_skill_subagent',), CORE, "if rules.AGENT == 'agy' or not data.get('agent_id'):", "if (rules.AGENT == 'agy') == (not data.get('agent_id')):"),
+    (('gate_language_no_use', 'gate_language_one_refusal', 'gate_language_type_checker'), CORE, 'missing += dict.fromkeys(tool for', 'missing += dict.fromkeys(tool for _ in () for'),
+    (('gate_language_no_use',), CORE, "f'tool|{since}|{tool}'", "f'tool|{tool}'"),
+    (('gate_language_no_use',), CORE, "if rules.tool_of(path) == tool and path.exists():", 'if rules.tool_of(path) == tool:', ('claude',)),
+    (('gate_language_no_use',), CORE, "'server' if ok and not text.startswith(NO_SERVER) else", "'server' if ok else", ('claude',)),
+    (('gate_language_empty_result',), CORE, "'server' if ok and not text.startswith(NO_SERVER) else", "'server' if ok and not text.startswith('No') else", ('claude',)),
+    (('gate_language_failed_server',), CORE, "or kind == 'run' and alone:", "or kind == 'run':", ('claude',)),
+    (('gate_language_failed_server',), CORE, "        alone = alone or kind == 'no server'\n", '', ('claude',)),
+    (('gate_language_type_checker',), CORE, 'not rules.has_server(tool)\n    for', 'False\n    for'),
+    (('gate_language_type_checker', 'gate_pattern_third_place'), CORE, "(ok or text.startswith('Exit code')) and (ran", 'ok and (ran', ('claude',)),
+    (('gate_language_type_checker', 'gate_pattern_third_place'), CODEX, "for name in rules.TOOLS if tool == 'Bash' else ():", "for name in rules.TOOLS if tool == 'Bash' and ok else ():", ('codex', 'agy')),
+    (('gate_language_type_checker', 'gate_pattern_third_place'), RULES, 'if all(ONLY_HELP.search(rest) for rest in runs):', 'if not runs:'),
+    (('gate_language_other_files',), CORE, "and path.exists() and not given.get('gone'))", "and not given.get('gone'))"),
+    (('gate_language_other_files',), CORE, "and path.exists() and not given.get('gone'))", 'and path.exists())', ('codex',)),
+    (('gate_language_no_use',), RULES, 'in ends), None) if is_code(path) else None', 'in ends), None)', ('claude',)),
+    (('gate_language_other_files',), RULES, 'in ends), None) if is_code(path) else None', "in ends), 'pyright') if is_code(path) else None"),
+    (('gate_language_not_installed', 'gate_pattern_not_installed', 'stop_language_not_installed'), CORE, ' or not shutil.which(tool)):', '):'),
+    (('gate_language_cannot_start',), CORE, "('not started' in calls or ", '('),
+    (('gate_pattern_third_place', 'gate_pattern_one_file'), CORE, "missing.append('ast-grep')", 'pass'),
+    (('gate_pattern_third_place', 'gate_pattern_one_file'), CORE, 'rules.append(changes, row)', 'pass'),
+    (('gate_pattern_third_place',), CORE, 'if found and row not in rows:', 'if found:'),
+    (('gate_pattern_third_place',), CORE, "f'changes|{load(data.get(\"session_id\")).get(\"since\", 0)}'", "'changes'"),
+    (('gate_pattern_one_file',), CORE, "rules.digest(f'{path}|{old}')", "rules.digest(f'{path}')"),
+    (('gate_pattern_one_file',), RULES, 'found = old[:len(old) - end], new[:len(new) - end]', 'found = old, new'),
+    (('gate_pattern_one_patch',), CORE, "in given.get('changes') or [", 'in [', ('codex',)),
+    (('gate_pattern_other_changes',), RULES, "return found if any(re.match(r'\\w', word) for side in found for word in side) else None", 'return found'),
+    (('gate_pattern_other_changes',), RULES, 'return is_code(path) and language(path) not in UNREAD', 'return is_code(path)'),
+    (('stop_language_no_use',), CORE, 'left.update(language_problems(data, root, code))', 'pass'),
+    (('stop_language_run_from_claude',), AGY, 'rules.tool_of = rules.grepped = lambda path: None', 'pass'),
     (('gate_named_missing', 'gate_named_line', 'gate_named_plugin', 'gate_named_tool'), CORE, "missing.append('named')", 'pass'),
     (('gate_named_line',), CORE, 'all(any(rules.declared(reply, name) for reply in said) for name in left)', 'False'),
     (('gate_named_tool',), RULES, 'def operated(item, tool, given):\n', 'def operated(item, tool, given):\n    return False\n'),
     (('gate_named_plugin',), RULES, 'def operated(item, tool, given):\n', 'def operated(item, tool, given):\n    return False\n', ('claude',)),
     (('gate_named_language_server',), RULES, "if tool == 'LSP' and Path", "if tool == 'none' and Path", ('claude',)),
     (('gate_named_language_server',), RULES, "in item.get('lsp', ())", "in item.get('lsp', ()) or tool == 'LSP'", ('claude',)),
-    (('gate_named_language_server',), CORE, ' and not text.startswith(NO_SERVER)', '', ('claude',)),
+    (('gate_named_language_server',), CORE, 'rules.operated(item, name, given) and not text.startswith(NO_SERVER)', 'rules.operated(item, name, given)', ('claude',)),
     (('gate_named_plugin',), CODEX, "or 'plugin' in item['kinds'] and any(", 'or False and any(', ('codex', 'agy')),
     (('start_named_table', 'gate_named_table', 'gate_named_table_skill', 'gate_named_table_server'), RULES, 'in tables().items():', 'in ():'),
     (('start_named_common_words',), RULES, 'manim motion npm', 'manim npm'),
@@ -2046,7 +2317,7 @@ def prove(folder):
         return [row for rows in pool.map(one, range(len(BREAKS)), BREAKS) for row in rows]
 
 
-KINDS = {'GATE-SKILL': {*SKILLS}, 'GATE-NAMED': {'named'}, 'STOP-NAMED': {'named'}, 'GATE-RESEARCH': {'research'}, 'GATE-ICM': {ICM}, 'GATE-STE': {STE}, 'GUARD-UPSTREAM': {'upstream'}, 'STOP-TEST': {'tests'}, 'STOP-COMMENT': {'comments'},
+KINDS = {'GATE-SKILL': {*SKILLS}, 'GATE-LANGUAGE': {*TOOLS[:3]}, 'GATE-PATTERN': {'ast-grep'}, 'STOP-LANGUAGE': {'language'}, 'GATE-NAMED': {'named'}, 'STOP-NAMED': {'named'}, 'GATE-RESEARCH': {'research'}, 'GATE-ICM': {ICM}, 'GATE-STE': {STE}, 'GUARD-UPSTREAM': {'upstream'}, 'STOP-TEST': {'tests'}, 'STOP-COMMENT': {'comments'},
          'STOP-SOURCE': {'research', 'source'}, 'STOP-ICM': {'links'}, 'STOP-ICM-LOAD': {'icm-load'}, 'STOP-STE': {'ste-load', 'ste-lint', 'ste-language'}}
 
 

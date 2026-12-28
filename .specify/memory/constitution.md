@@ -1,6 +1,6 @@
 # Mcsock Hooks Constitution
 
-This is the rule set for the three agents. It has 25 codes. Each code in bold is one rule that a test can check. There are no codes outside this list.
+This is the rule set for the three agents. It has 28 codes. Each code in bold is one rule that a test can check. There are no codes outside this list.
 
 - Hook code: the core and Claude Code are in `scripts/claude_hooks.py`. Codex is in `scripts/codex_hooks.py`. Antigravity CLI (agy) is in `scripts/agy_hooks.py`. The shared checks are in `scripts/rule_hooks.py`.
 - The test suite of each agent MUST run the same scenarios for each code, except for the differences in section VI.
@@ -30,12 +30,41 @@ In this section, "refuse" means that the hook stops the file edit tool. The same
 
 - **GATE-RESEARCH**: The hook MUST refuse an edit of a code file if the agent did no research for this request. The code of the project itself is not research. A line `Nguồn cũ:` that names a source from earlier in the session MUST count as research. A failed search MUST NOT count.
 - **GATE-SKILL**: The hook MUST refuse an edit of a code file if the main session did not load `karpathy-guidelines` and `ponytail`. After compaction, the session MUST load the two skills again, because they can be gone from the context. If code changed in another way before the load, the hook MUST name it at the end of the turn. A session without code edits MUST NOT need these skills.
+- **GATE-LANGUAGE**: The hook MUST refuse an edit of an existing code file without a use of its language tool in this request. One use MUST be sufficient for all files of that language in the request.
+- **GATE-PATTERN**: The hook MUST refuse the same change in a third place of one request if the agent did not run `ast-grep` in this request. One run MUST be sufficient for the request.
 - **GATE-ICM**: The hook MUST refuse a new structure file if the session did not load `icm-architect`. This also applies in a Spec Kit phase. One load MUST be sufficient for the full session.
 - **GATE-STE**: The hook MUST refuse an edit of a document if the session did not load `asd-ste100`. This also applies in a Spec Kit phase. One load MUST be sufficient for the full session.
 - **GATE-NAMED**: This code applies to a request that names one or more items. If the agent loaded none of them, the hook MUST refuse a file edit in the project. A line `Chưa nạp: <name>, <reason>` for each missing name MUST be sufficient for this code. That line MUST NOT open GATE-SKILL, GATE-ICM or GATE-STE.
 - **GUARD-UPSTREAM**: A file edit tool MUST NOT change an upstream folder. If an upstream file changes in another way, the hook MUST name it at the end of the turn.
 
 If a skill for GATE-SKILL, GATE-ICM or GATE-STE is not installed, that code MUST let the edit pass. It MUST write this to the log and tell the user one time. These three codes refuse an edit and do not preload the skills, because only some sessions need them. A pointer line in `AGENTS.md` was not sufficient, because agents ignored it.
+
+If a tool for GATE-LANGUAGE or GATE-PATTERN is not installed or cannot start, that code MUST also let the edit pass. It MUST write this to the log and tell the user one time.
+
+#### Language tool
+
+| Language | Files | Language server | Type checker |
+|---|---|---|---|
+| Python | `.py` | `pyright-lsp` | `pyright` |
+| JavaScript and TypeScript | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx` | `typescript-lsp` | `tsc` |
+| C and C++ | `.c`, `.h`, `.cpp`, `.hpp` | `clangd-lsp` | `clangd` |
+
+A use of the language tool is one of these:
+
+- A call of the `LSP` tool on an existing file of that language. The call must find a server. A call with an empty result also counts.
+- A run of the type checker of that language, if a call of `LSP` on such a file failed before in this request. If no language server is installed for that language, the failed call is not necessary.
+
+These rules apply:
+
+- A run that finds errors in the code MUST count. A run that shows only the version or the help MUST NOT count.
+- GATE-LANGUAGE MUST NOT refuse a file type that is not in the table, a new file, a deletion, an upstream file or a temporary file.
+
+#### Same change
+
+- A change is the words that an edit removes and adds, without the equal words around them. A change without a word, for example only spaces or punctuation, MUST NOT count.
+- A place is a file and the text that the edit replaces. The same edit sent again is the same place. One edit that replaces all matches in a file is one place.
+- A run of `ast-grep` that finds nothing MUST also count. A run that shows only the version or the help MUST NOT count.
+- GATE-PATTERN applies only to a language that `ast-grep` can read. It MUST NOT apply to an edit that writes a full file.
 
 #### Structure file
 
@@ -92,6 +121,7 @@ In this section, a change to a file MUST count if it comes from a file edit tool
 
 - **STOP-TEST**: If code changed and no test passed after the last change, the hook MUST remind. If a test runs in the background, the hook waits and does not remind.
 - **STOP-COMMENT**: If the changed code of this turn has a new comment or docstring, the hook MUST remind. It does not remind about an old comment.
+- **STOP-LANGUAGE**: This code applies to a turn that changed a file in the table "Language tool". If the agent did not use its language tool in this request, the hook MUST remind. A new file also counts. A use after the change MUST be sufficient. If the tool is not installed or cannot start, the hook MUST NOT remind.
 - **STOP-SOURCE**: If code changed without research, the hook MUST remind. It MUST also remind if the last reply has no `Nguồn:` or no `Edge case:`.
 - **STOP-ICM**: If an `.md` or `.json` file changed in this repo, the hook MUST run `check-icm.ps1`. It MUST report a failure.
 - **STOP-ICM-LOAD**: If there is a new structure file and the session did not load `icm-architect`, the hook MUST remind. The agent then loads the skill and examines those files.
@@ -123,15 +153,16 @@ Only the owner can approve a Codex hook. Thus, if one of these two codes does no
 | Agent | Difference | Reason |
 |---|---|---|
 | Claude | Permission rules in `.claude/settings.json` do GUARD-UPSTREAM, not the hook | Codex and agy have no equivalent permission rules |
-| Codex, agy | If the hook cannot read the transcript, the five GATE codes let the edit pass and write `blind` to the log | The hook does not refuse without data |
+| Codex, agy | If the hook cannot read the transcript, the seven GATE codes let the edit pass and write `blind` to the log | The hook does not refuse without data |
 | Codex, agy | A full read of the `SKILL.md` of an installed skill counts as a load | There is no `Skill` tool |
 | Codex, agy | A call of `LSP` never counts as a load of a plugin | There is no `LSP` tool |
+| Codex, agy | A run of the type checker always counts as a use of the language tool | There is no `LSP` tool |
 | Codex | STOP-TEST does not know about a test in the background | The `Stop` event of Codex has no such list |
 | agy | GATE-SKILL does not need a new load after compaction | There is no compaction event |
 | agy | There is no START-SKILL. GATE-SKILL applies to a subagent as to the main session | The hook cannot identify a subagent |
-| agy, a run that Claude started (`<run_permissions>`) | GATE-RESEARCH, STOP-SOURCE, STOP-ICM and the three NAMED codes do not apply. For a read-only run, no STOP code applies | There is no network. Claude writes the prompt and does those steps |
+| agy, a run that Claude started (`<run_permissions>`) | GATE-RESEARCH, STOP-SOURCE, STOP-ICM, GATE-LANGUAGE, STOP-LANGUAGE, GATE-PATTERN and the three NAMED codes do not apply. For a read-only run, no STOP code applies | There is no network, and a command that needs a permission ends the run. Claude writes the prompt and does those steps |
 
-Add a new code only after the same real error occurs two times. Remove a code if more than half of its reminders are wrong.
+Add a new code only after the same real error occurs two times, or if the owner asks for it. Remove a code if more than half of its reminders are wrong.
 
 ## Safety limits
 
@@ -155,4 +186,4 @@ This constitution has priority over the hook guides and the hook code. If they d
 - **Version**: MAJOR if you remove a code or change its meaning. MINOR if you add a code or a section. PATCH if you change only the words.
 - **Compliance**: Each change to hook code MUST include the result of the doctor. Do not make a rule weaker to get a pass.
 
-**Version**: 9.0.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-28
+**Version**: 9.1.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-28

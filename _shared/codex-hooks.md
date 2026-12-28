@@ -32,8 +32,10 @@ To uninstall, run `python -I -B -X utf8 scripts/codex_hooks.py uninstall`.
 |---|---|
 | SessionStart, SubagentStart, UserPromptSubmit | None |
 | PreToolUse | The hook applies only to `apply_patch`. It checks each file in the patch. It also refuses an edit of an upstream file, because Codex has no equivalent permission rules. One refusal can name the research, the named items and the skills. A file that the patch deletes or moves away needs no skill |
-| PostToolUse | The hook only records evidence in `mcsock-hooks/state`: searches, loads of skills and entry files, the use of named items, compactions and test results. The filter includes all MCP tools. It does not keep file content or chat content. It hides secrets with a known format |
+| PostToolUse | The hook only records evidence in `mcsock-hooks/state`: searches, loads of skills and entry files, compactions and test results. It also records the use of named items and code tools. The filter includes all MCP tools. It does not keep file content or chat content. It hides secrets with a known format |
 | Stop | The reminder uses `decision: block`, because Codex does not accept `additionalContext` for this event |
+
+Codex has no `LSP` tool. Thus a run of `pyright`, `tsc` or `clangd` always counts as the use of the language tool. One patch can change many places. Each group of changed lines is one place for the rule of `ast-grep`. The hook refuses a patch with the same change in three places before a run of `ast-grep`.
 
 The built-in web search does not go through the tool hooks. Thus the hook reads the transcript of the session. It looks for a `web.search` record with a result and for the line `Nguồn cũ:`. A 19 MB file takes 0.3 seconds.
 
@@ -62,4 +64,4 @@ Live check on 2026-12-27 with Codex 0.180.0. The owner approved the six hooks. T
 - Tests not permitted: the hook reminded exactly one time. Codex gave the reason and ended the turn.
 - `hook_audit.py` showed no suspects for the first four turns.
 
-Not seen in a real session: the refusal for a code skill or a named item. Also a subagent, compaction and the Codex Desktop app.
+Not seen in a real session: the refusal for a code skill, a code tool or a named item. Also a subagent, compaction and the Codex Desktop app.

@@ -161,7 +161,7 @@ class DoctorTests(unittest.TestCase):
                 self.assertIn(part, shown.getvalue())
 
     def test_each_rule_of_the_new_codes_has_a_case(self):
-        for owner in ('GATE-ICM', 'GATE-STE', 'STOP-ICM-LOAD', 'STOP-STE', 'START-SKILL', 'START-NAMED', 'GATE-SKILL', 'GATE-NAMED', 'STOP-NAMED', 'Structure file', 'Document', 'Load', 'Name'):
+        for owner in ('GATE-ICM', 'GATE-STE', 'STOP-ICM-LOAD', 'STOP-STE', 'START-SKILL', 'START-NAMED', 'GATE-SKILL', 'GATE-NAMED', 'STOP-NAMED', 'GATE-LANGUAGE', 'GATE-PATTERN', 'STOP-LANGUAGE', 'Language tool', 'Same change', 'Structure file', 'Document', 'Load', 'Name'):
             self.assertTrue([rule for rule in doctor.rules() if rule[0] == owner], owner)
             self.assertEqual([], [text for found, text in doctor.uncovered() if found == owner])
         text = doctor.CONSTITUTION.read_text(encoding='utf-8')

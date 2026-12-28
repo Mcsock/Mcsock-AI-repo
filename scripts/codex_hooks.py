@@ -196,6 +196,10 @@ def test_time(data, since):
     return tested
 
 
+def tool_calls(data, tool, since):
+    return [(row['t'], row['ran']) for row in kept(data['session_id'], 'tool') if row['name'] == tool and row['t'] >= since]
+
+
 def looked_up(tool, given, cwd, output):
     if tool in ('Bash', 'Read'):
         return bool(tool == 'Bash' and WEB_FETCH.search(given.get('command', ''))) or lean.looked_up(tool, given, cwd, output)
@@ -210,6 +214,9 @@ def after(data):
     tested = rules.test_result(given.get('command', ''), output, ok) if tool == 'Bash' else None
     if tested is not None:
         keep(data['session_id'], 'test', ok=tested)
+    for name in rules.TOOLS if tool == 'Bash' else ():
+        if ran := rules.tool_run(name, given.get('command', ''), output):
+            keep(data['session_id'], 'tool', name=name, ran=ran)
     words = ' '.join(word for word in output[:50_000].split() if len(word) < 500)
     found = ok and not SEARCH_FAILED.search(output) and looked_up(tool, given, data['cwd'], words)
     if found:
@@ -227,17 +234,25 @@ def after(data):
 def edits(data):
     if data['tool_name'] != 'apply_patch':
         return [data['tool_input']]
-    found, old, new = [], [], []
+    found, old, new, changes, near = [], [], [], [], []
     for line in str((data.get('tool_input') or {}).get('command', '')).replace('\r\n', '\n').split('\n'):
         if header := HEADER.match(line):
-            old, new = [], []
+            old, new, changes, near = [], [], [], []
             if header[1] == 'Move to' and found:
                 found[-1][3] = True
-            found.append([header[2], old, new, header[1] == 'Delete File'])
+            found.append([header[2], old, new, header[1] == 'Delete File', changes])
         elif line[:1] in (' ', '-', '+'):
             for side in (old, new) if line[0] == ' ' else (old,) if line[0] == '-' else (new,):
                 side.append(line[1:])
-    return [{'file_path': name, 'old_string': '\n'.join(old), 'new_string': '\n'.join(new), 'gone': gone} for name, old, new, gone in found]
+        if line[:1] in ('-', '+'):
+            if near is not None:
+                changes.append(([*near[-3:]], [*near[-3:]]))
+                near = None
+            changes[-1][line[0] == '+'].append(line[1:])
+        elif line[:1] in (' ', '@'):
+            near = [*(near or []), line[1:]]
+    return [{'file_path': name, 'old_string': '\n'.join(old), 'new_string': '\n'.join(new), 'gone': gone,
+             'changes': [('\n'.join(before), '\n'.join(after)) for before, after in changes]} for name, old, new, gone, changes in found]
 
 
 def deny(reason):
@@ -279,7 +294,7 @@ def adopt(read=transcript):
     lean.researched = lambda data, since: researched(data, since, read)
     lean.blind = lambda data: blind(data, read)
     lean.replies = lambda data, since: [text for when, text in read(data)[2] if when >= since]
-    lean.loaded, lean.used, lean.code_loads, lean.periods, lean.test_time = loaded, used, code_loads, periods, test_time
+    lean.loaded, lean.used, lean.code_loads, lean.periods, lean.test_time, lean.tool_calls = loaded, used, code_loads, periods, test_time, tool_calls
     lean.HOW = 'Read all of {file} with one command (a shortened output does not count)'
 
 
