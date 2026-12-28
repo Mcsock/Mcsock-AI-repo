@@ -41,6 +41,8 @@ You need `graphify` only for large projects:
 uv tool install graphifyy
 ```
 
+The rules for bug fixes and slow code use more tools, for example language servers. To install them, read [Code tools](./_shared/agent-install.md#code-tools).
+
 ## Documents
 
 All documents of this repo use ASD-STE100 Simplified Technical English. [asd-ste100](./skills/asd-ste100/SKILL.md) contains the writing rules.
@@ -65,3 +67,14 @@ All documents of this repo use ASD-STE100 Simplified Technical English. [asd-ste
 | [`mcp-servers/`](./mcp-servers/CONTEXT.md) (4) | [context7](https://github.com/upstash/context7), [chrome-devtools](https://github.com/ChromeDevTools/chrome-devtools-mcp), [rea](https://github.com/morluto/rea), [figma-context-mcp](https://github.com/GLips/Figma-Context-MCP) |
 | [`tools/`](./tools/CONTEXT.md) (8) | [graphify](https://github.com/Graphify-Labs/graphify), [agent-reach](https://github.com/Panniantong/Agent-Reach), [skillspector](https://github.com/NVIDIA/SkillSpector), [ponytail](https://github.com/DietrichGebert/ponytail), [agent-desktop](https://github.com/vercel-labs/agent-desktop), [auto-ontology](https://github.com/NVIDIA/auto-ontology), [design-md](https://github.com/google-labs-code/design.md), [cli-anything](https://github.com/HKUDS/CLI-Anything) |
 | [`design/`](./design/CONTEXT.md) (13) | [impeccable](https://github.com/pbakaus/impeccable), [hallmark](https://github.com/Nutlope/hallmark), [astryx](https://github.com/meta/astryx), [shadcn-ui](https://github.com/shadcn-ui/ui), [tailwindcss](https://github.com/tailwindlabs/tailwindcss), [magicui](https://github.com/magicuidesign/magicui), [remotion-skills](https://github.com/remotion-dev/skills), [manim](https://github.com/ManimCommunity/manim), [motion](https://github.com/motiondivision/motion), [gsap-skills](https://github.com/greensock/gsap-skills), [excalidraw](https://github.com/excalidraw/excalidraw), [three.js](https://github.com/mrdoob/three.js), [rembg](https://github.com/danielgatis/rembg) |
+
+These tools are not in this repo. You install them on the computer:
+
+| Tool | Job | Source |
+|---|---|---|
+| `pyright-lsp`, `typescript-lsp`, `clangd-lsp` | Claude Code plugins that connect to the language servers | [claude-plugins-official](https://github.com/anthropics/claude-plugins-official) |
+| `pyright` | Type checker and language server for Python | [pyright](https://github.com/microsoft/pyright) |
+| `typescript-language-server` | Language server for JavaScript and TypeScript | [typescript-language-server](https://github.com/typescript-language-server/typescript-language-server) |
+| `clangd` | Language server for C and C++ | [clangd](https://github.com/clangd/clangd) |
+| `ast-grep` | Find and change code by its structure | [ast-grep](https://github.com/ast-grep/ast-grep) |
+| `fast-anything` | Find slow code and measure a change | [fast-anything](https://github.com/EL4CTEO/fast-anything) |

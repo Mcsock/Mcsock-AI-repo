@@ -48,4 +48,5 @@ Reference budgets for each step: 500–1,500 for a question, 2,000–4,000 for a
 | Unfamiliar codebase | `graphify` (large projects), `codebase-design` |
 | New app | `grill-me`, `tdd`. Add `spec-kit` only if the user asks for it |
 | Quality and security | `code-review`, `ponytail`, `skillspector` |
+| Same change in many places | `ast-grep` |
 | CLI, desktop, binaries | `cli-anything`, `agent-desktop`, `rea`, `universal-modder` |
