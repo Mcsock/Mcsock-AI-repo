@@ -1,19 +1,24 @@
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import copy
 from datetime import datetime, timezone
+import importlib
 import inspect
+import io
 import json
 import os
 from pathlib import Path
 import re
+import runpy
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import traceback
 import unittest
 import uuid
 
@@ -29,10 +34,11 @@ SKILLS = ('karpathy-guidelines', 'ponytail')
 PASSED, FAILED = 'Ran 3 tests in 0.1s\n\nOK', 'Ran 3 tests in 0.1s\n\nFAILED (failures=1)'
 TEST = 'python -m pytest -q'
 SLOW = 3000
+FAST = 'MCSOCK_DOCTOR_FAST'
 WORKERS = 14
 ICM, STE = 'icm-architect', 'asd-ste100'
 ALL = ('claude', 'codex', 'agy')
-TOOLS = ('pyright', 'tsc', 'clangd', 'ast-grep')
+TOOLS = ('pyright', 'tsc', 'clangd', 'cargo', 'ast-grep')
 BARE_PATH = os.pathsep.join(folder for folder in os.environ['PATH'].split(os.pathsep) if not any(shutil.which(tool, path=folder) for tool in TOOLS))
 HOOKS = ('rule_hooks.py', 'claude_hooks.py', 'codex_hooks.py', 'agy_hooks.py')
 NO_HOOK = ()
@@ -59,8 +65,9 @@ REPO_FILES = {
     'skills/sample-pack/README.md': GUIDE, 'skills/lazy-pack/skills/ponytail/SKILL.md': GUIDE, 'design/motion/AGENTS.md': GUIDE, 'mcp-servers/map-server/README.md': GUIDE,
     'skills/vendor/README.md': ENTRY, 'skills/vendor/tool.py': 'x = 1\n', '.claude/notes.md': ENTRY,
     '.specify/templates/page.md': ENTRY, 'anti-claudex/gemini-plugin-cc/page.md': ENTRY,
-    'scripts/check-icm.ps1': "Write-Output 'pass'\nexit 0\n",
+    'scripts/check-icm.ps1': "'pass'\nexit 0\n",
 }
+SAVED, IDLE = {}, []
 SENT = {agent: defaultdict(set) for agent in ALL}
 
 
@@ -96,8 +103,67 @@ def registered(config, agent):
             for item in group.get('hooks', [group]) if any(OURS[agent] in str(text) for text in leaves(item))]
 
 
+def serve():
+    given, reply = os.fdopen(os.dup(0), 'rb'), os.fdopen(os.dup(1), 'wb')
+    for number in (0, 1):
+        os.dup2(os.open(os.devnull, os.O_RDWR), number)
+    paths, here = [path for path in sys.path if path != str(HERE)], os.getcwd()
+    for line in given:
+        (_, *words), payload, env, cwd = json.loads(line)
+        for name in HOOKS:
+            sys.modules.pop(Path(name).stem, None)
+        importlib.invalidate_caches()
+        sys.path[:], sys.dont_write_bytecode, tempfile.tempdir, code = paths, '-B' in words, None, 0
+        os.environ.clear()
+        os.environ.update(env)
+        os.chdir(cwd)
+        sys.stdin, sys.stdout, sys.stderr = (io.TextIOWrapper(io.BytesIO(text.encode('latin-1')), 'utf-8') for text in (payload, '', ''))
+        try:
+            if '-c' in words:
+                text, *sys.argv[1:] = words[words.index('-c') + 1:]
+                exec(text, {'__name__': '__main__'})
+            else:
+                sys.argv = words[next(number for number, word in enumerate(words) if word.endswith('.py')):]
+                runpy.run_path(sys.argv[0], run_name='__main__')
+        except SystemExit as error:
+            code = error.code if isinstance(error.code, int) else int(error.code is not None)
+            if isinstance(error.code, str):
+                print(error.code, file=sys.stderr)
+        except BaseException:
+            code = 1
+            traceback.print_exc()
+        os.chdir(here)
+        for stream in (sys.stdout, sys.stderr):
+            stream.flush()
+        reply.write(json.dumps([code, *(stream.buffer.getvalue().decode('latin-1') for stream in (sys.stdout, sys.stderr))]).encode() + b'\n')
+        reply.flush()
+
+
+def warm(words, payload, env, cwd, limit):
+    try:
+        server = IDLE.pop()
+    except IndexError:
+        server = subprocess.Popen([sys.executable, '-I', '-S', '-X', 'utf8', str(Path(__file__).resolve()), '--serve'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    assert server.stdin and server.stdout
+    timer = threading.Timer(limit, server.kill)
+    timer.start()
+    try:
+        server.stdin.write(json.dumps([words, payload.decode('latin-1'), env, str(cwd)]).encode() + b'\n')
+        server.stdin.flush()
+        code, out, err = json.loads(server.stdout.readline())
+    except (OSError, ValueError):
+        server.kill()
+        raise subprocess.TimeoutExpired(words, limit) from None
+    finally:
+        timer.cancel()
+    IDLE.append(server)
+    return subprocess.CompletedProcess(words, code, out.encode('latin-1'), err.encode('latin-1'))
+
+
 def execute(item, payload, env, cwd):
     command = [item['command'], *item['args']] if 'args' in item else item['command']
+    if FAST in os.environ:
+        return warm(shlex.split(command.removeprefix('call ')) if isinstance(command, str) else command, payload, env, cwd, item['timeout'])
     return subprocess.run(command, input=payload, capture_output=True, env=env, cwd=cwd, timeout=item['timeout'],
                           shell=isinstance(command, str))
 
@@ -142,7 +208,7 @@ class Box:
             skill.parent.mkdir(parents=True)
             skill.write_text('x\n', encoding='utf-8')
         equip(self)
-        drop = {'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'SPECIFY_FEATURE_DIRECTORY', 'USERPROFILE', 'HOME', 'TEMP', 'TMP', 'TMPDIR'}
+        drop = {FAST, 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'SPECIFY_FEATURE_DIRECTORY', 'USERPROFILE', 'HOME', 'TEMP', 'TMP', 'TMPDIR'}
         self.env = {key: value for key, value in os.environ.items() if key.upper() not in drop and not key.upper().startswith('GIT_')}
         self.env.update(dict.fromkeys(('USERPROFILE', 'HOME'), str(self.home)), PATH=BARE_PATH, **dict.fromkeys(('TEMP', 'TMP', 'TMPDIR'), str(self.temp)))
 
@@ -214,8 +280,17 @@ class Agent:
         return path
 
     def git(self):
+        store = self.project / '.git'
+        key = None if store.exists() else tuple(sorted((path.relative_to(self.project).as_posix(), path.read_bytes()) for path in self.project.rglob('*') if path.is_file()))
+        for name, content in SAVED.get(key, {}).items():
+            (store / name).parent.mkdir(parents=True, exist_ok=True)
+            (store / name).write_bytes(content)
+        if key in SAVED:
+            return
         for args in (['init', '-q'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x']):
             subprocess.run(['git', *args], cwd=self.project, env=self.box.env, check=True, capture_output=True, timeout=30)
+        if key:
+            SAVED[key] = {path.relative_to(store): path.read_bytes() for path in store.rglob('*') if path.is_file() and path.suffix != '.sample'}
 
     def fire(self, event, key, data):
         said = None
@@ -1770,7 +1845,7 @@ def gate_language_failed_server(a):
 @case('If no language server is installed for that language, the failed call is not necessary', 'A run that finds errors in the code MUST count', 'A run that shows only the version or the help MUST NOT count', home='tools')
 def gate_language_type_checker(a):
     researched(a)
-    for name, tool, command in (('a.ts', 'tsc', 'npx tsc --noEmit'), ('a.h', 'clangd', 'clangd --check=a.h')):
+    for name, tool, command in (('a.ts', 'tsc', 'npx tsc --noEmit'), ('a.h', 'clangd', 'clangd --check=a.h'), ('a.rs', 'cargo', 'cargo check')):
         a.put(name, 'x = 1\n')
         refused(a.edits(name, 'x = 1', f'x = "{tool}"'), tool)
         a.runs(f'{tool} --version')
@@ -2317,7 +2392,7 @@ def prove(folder):
         return [row for rows in pool.map(one, range(len(BREAKS)), BREAKS) for row in rows]
 
 
-KINDS = {'GATE-SKILL': {*SKILLS}, 'GATE-LANGUAGE': {*TOOLS[:3]}, 'GATE-PATTERN': {'ast-grep'}, 'STOP-LANGUAGE': {'language'}, 'GATE-NAMED': {'named'}, 'STOP-NAMED': {'named'}, 'GATE-RESEARCH': {'research'}, 'GATE-ICM': {ICM}, 'GATE-STE': {STE}, 'GUARD-UPSTREAM': {'upstream'}, 'STOP-TEST': {'tests'}, 'STOP-COMMENT': {'comments'},
+KINDS = {'GATE-SKILL': {*SKILLS}, 'GATE-LANGUAGE': {*TOOLS[:-1]}, 'GATE-PATTERN': {'ast-grep'}, 'STOP-LANGUAGE': {'language'}, 'GATE-NAMED': {'named'}, 'STOP-NAMED': {'named'}, 'GATE-RESEARCH': {'research'}, 'GATE-ICM': {ICM}, 'GATE-STE': {STE}, 'GUARD-UPSTREAM': {'upstream'}, 'STOP-TEST': {'tests'}, 'STOP-COMMENT': {'comments'},
          'STOP-SOURCE': {'research', 'source'}, 'STOP-ICM': {'links'}, 'STOP-ICM-LOAD': {'icm-load'}, 'STOP-STE': {'ste-load', 'ste-lint', 'ste-language'}}
 
 
@@ -2398,9 +2473,9 @@ def compare_events(folder):
     return results
 
 
-def run_tests(script, names):
+def run_tests(script, names, measured=False):
     done = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(HERE / script), *names], capture_output=True, text=True,
-                          env={key: value for key, value in os.environ.items() if not key.upper().startswith('GIT_')},
+                          env={key: value for key, value in os.environ.items() if not key.upper().startswith('GIT_') and not (measured and key == FAST)},
                           encoding='utf-8', errors='replace', timeout=300)
     ran = re.search(r'(?m)^Ran (\d+) tests?', done.stderr)
     failed = re.findall(r'(?m)^(?:FAIL|ERROR): \w+ \((?:__main__\.)?([\w.]+)\)', done.stderr)
@@ -2443,17 +2518,32 @@ def suites():
             known, others = [*known, script], [name for name in others if not name.endswith(COVERAGE)]
         alone += [(script, timed)] if timed else []
         together += [(script, others[start::shares]) for start in range(shares)]
-    results = broken + [attempt('tests', script, lambda: run_tests(script, names)) for script, names in alone]
+    results = broken + [attempt('tests', script, lambda: run_tests(script, names, measured=True)) for script, names in alone]
     with ThreadPoolExecutor(WORKERS) as pool:
         return results + list(pool.map(lambda part: attempt('tests', part[0], lambda: run_tests(*part)), together)) + list(pool.map(coverage, known))
+
+
+def clear(folder):
+    def unlock(call, path, _):
+        os.chmod(path, 0o700)
+        call(path)
+
+    def remove(path):
+        with suppress(OSError):
+            shutil.rmtree(path, onexc=unlock)
+
+    with ThreadPoolExecutor(WORKERS) as pool:
+        list(pool.map(remove, folder.glob('*/home/work/*/')))
 
 
 def main(args):
     if not __debug__ or Path(tempfile.gettempdir()).resolve().is_relative_to(REPO):
         sys.exit('Run without -O, and with a temporary folder outside this repository')
+    if args == ['--serve']:
+        return serve()
     begun, quick, one = time.perf_counter(), args == ['--quick'], args[1:] if args[:1] == ['--case'] else None
-    if args and not quick and args != ['--prove'] and not (one and len(one) == 2 and one[0] in CASES and one[1] in CASES[one[0]][2]):
-        sys.exit('Expected no option, --quick, --prove or --case <name> <agent>. Cases:\n' + '\n'.join(f'  {name}: {", ".join(row[2])}' for name, row in CASES.items()))
+    if args and not quick and args not in (['--prove'], ['--fast']) and not (one and len(one) == 2 and one[0] in CASES and one[1] in CASES[one[0]][2]):
+        sys.exit('Expected no option, --fast, --quick, --prove or --case <name> <agent>. Cases:\n' + '\n'.join(f'  {name}: {", ".join(row[2])}' for name, row in CASES.items()))
     with tempfile.TemporaryDirectory(prefix='hook-doctor-', ignore_cleanup_errors=True) as folder:
         folder = Path(folder).resolve()
         if one:
@@ -2463,15 +2553,22 @@ def main(args):
             results = prove(folder)
         else:
             results = conformance(folder / 'install')
+            if args == ['--fast']:
+                os.environ[FAST] = '1'
             results += play_all(folder / 'cases')
             results += compare_events(folder / 'cases')
-    if not args or quick:
+            clear(folder / 'cases')
+    if args != ['--prove'] and not one:
         for owner, text in uncovered():
             print(f'No case for {owner}: {text}')
-    if not args:
+    if not args or args == ['--fast']:
         results += suites()
     if quick:
         print('Not run: the test suites.')
+    if args == ['--fast']:
+        print('The hooks did not start as separate programs. Run the doctor without an option before a commit.')
+    while IDLE:
+        IDLE.pop().kill()
     for status in ('SKIP', 'WAIT', 'GAP', 'FAIL'):
         for _, name, agent, detail in [row for row in results if row[0] == status]:
             print(f'{status} {name} [{agent}]: {detail}')

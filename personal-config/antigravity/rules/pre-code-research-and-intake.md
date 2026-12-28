@@ -36,10 +36,10 @@ description: "Resolve material gaps before implementation."
 - This rule does not apply to quotes, marketing text or a document for which the user names another language or style.
 
 ### Bug fixes
-- These rules apply to Python, JavaScript, TypeScript, C and C++.
+- These rules apply to Python, JavaScript, TypeScript, C, C++ and Rust.
 - Before the edit, find the definition of the symbol and each place that uses it.
 - After the last edit, run the type checker on each changed file. Do this before you run the tests.
-- Use `pyright <file>` for Python, `tsc --noEmit` for a TypeScript project and `clangd --check=<file>` for C and C++.
+- Use `pyright <file>` for Python, `tsc --noEmit` for a TypeScript project, `clangd --check=<file>` for C and C++, and `cargo check` for Rust.
 - Correct the errors that your edit caused. Do not correct old errors, unless the request names them.
 - If the type checker is missing, tell the user one time and continue.
 - A clean type check does not show that the bug is gone. Reproduce the bug and run the tests.

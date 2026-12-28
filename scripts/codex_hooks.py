@@ -102,9 +102,12 @@ def records(log):
 
 
 def transcript(data):
-    log, known, odd, found, said = data.get('transcript_path'), False, False, [], []
-    if not isinstance(log, str) or not Path(log).is_file():
-        return None, [], []
+    log = data.get('transcript_path')
+    return rules.once(Path(log), read_transcript) if isinstance(log, str) and Path(log).is_file() else (None, [], [])
+
+
+def read_transcript(log):
+    known, odd, found, said = False, False, [], []
     for when, row in records(log):
         payload = row['payload']
         item = payload.get('item') if isinstance(payload.get('item'), dict) else {}

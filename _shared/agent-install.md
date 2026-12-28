@@ -48,10 +48,15 @@ The rules for bug fixes use these tools. Agent Doctor does not install or check 
 ```powershell
 npm install -g pyright typescript-language-server typescript@6 @ast-grep/cli @el4cteo/fast-anything
 winget install --id LLVM.clangd --exact --scope user
+winget install --id Rustlang.Rustup --exact --override "-y --profile minimal --default-toolchain stable-x86_64-pc-windows-msvc -c rustfmt -c clippy -c rust-analyzer -c rust-src"
 ```
 
 - Keep `typescript` at version 6. Version 7 has no `tsserver.js`, and `typescript-language-server` needs that file.
-- Get `fast-anything` only from npm. An issue of that project warns about malware on a website with almost the same name.
+- `tools/` has the skills of `ast-grep` and `fast-anything`. The programs come from npm.
+- Get the program `fast-anything` only from npm. An issue of that project warns about malware on a website with almost the same name.
+- Rust needs the MSVC linker. Thus install the C++ tools of Visual Studio and a Windows SDK first. The Rust tools use approximately 1 GB on the disk.
+- Get `rust-anything` from its [GitHub releases](https://github.com/erkamyaman/rust-anything/releases/latest). Download the Windows zip and `SHA256SUMS`. Compare the full checksum. Then copy `rust-anything.exe` to `~/.local/bin`. Do not use the npm version on Windows, because an agent cannot start it.
+- Do not run `rust-anything setup`. It changes the config of each agent. Do not use its paid Pro service, because that service sends data to a server.
 
 Then add the plugins of Anthropic in Claude Code:
 
@@ -60,9 +65,10 @@ claude plugin marketplace add anthropics/claude-plugins-official
 claude plugin install pyright-lsp@claude-plugins-official
 claude plugin install typescript-lsp@claude-plugins-official
 claude plugin install clangd-lsp@claude-plugins-official
+claude plugin install rust-analyzer-lsp@claude-plugins-official
 ```
 
-Close the app fully and start it again. If you do not, it does not find `clangd` in `PATH`. Then start a new chat.
+Close the app fully and start it again. If you do not, it does not find `clangd` or `cargo` in `PATH`. Then start a new chat.
 
 To test a plugin, add a type error in a sample project. Claude must see the error after a subsequent tool call. Do not use a temporary folder of Claude, because language servers do not open files there.
 

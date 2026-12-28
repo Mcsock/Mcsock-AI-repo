@@ -1,9 +1,8 @@
+from functools import cache
 import json
 import os
 from pathlib import Path
 import re
-import shutil
-import subprocess
 import sys
 import time
 
@@ -31,7 +30,7 @@ WHERE = ('installed library source or a repo already on this computer, Context7 
 STEPS = f'''The user's standing rules for code work. Hooks check them.
 - Research before code: look for something to reuse and for known edge cases first. Order, stop when it is enough: this project's own code, {WHERE}. Check the license before copying code.
 - Edits of code files are refused until something outside this project's own code was looked up for the request. If the request only continues earlier work, write a line `Nguồn cũ: <link or file you looked up in this session>` before the edit instead.
-- Edits of existing Python, JavaScript, TypeScript, C and C++ files are refused until a language tool was used for that language in this request: the `LSP` tool, or `pyright`, `tsc` or `clangd` if there is no language server. The same change in a third place needs a run of `ast-grep` first.
+- Edits of existing Python, JavaScript, TypeScript, C, C++ and Rust files are refused until a language tool was used for that language in this request: the `LSP` tool, or `pyright`, `tsc`, `clangd` or `cargo check` if there is no language server. The same change in a third place needs a run of `ast-grep` first.
 - After the last code change run the targeted tests. End the reply with `Nguồn:` (what was reused, from where) and `Edge case:` (which ones are known, which test covers them).
 - No comments or docstrings in code. Put ponytail's `shortcut:` notes in the reply.'''
 
@@ -163,6 +162,7 @@ def normal(word, cwd):
     return Path(os.path.normpath(rules.absolute(word, cwd)))
 
 
+@cache
 def reference(word, cwd, place=rules.resolve):
     word = word.strip('"\'')
     if not re.search(r'[\\/]', word):
@@ -327,6 +327,7 @@ def tool_used(data, tool):
             rules.set_mark(passed)
             return 'use'
         alone = alone or kind == 'no server'
+    import shutil
     if alone and ('not started' in calls or not shutil.which(tool)):
         rules.FACTS['absent'] = [*rules.FACTS.get('absent', []), tool]
         return 'absent'
@@ -472,6 +473,7 @@ def test_time(data, since):
 
 
 def check_links(root, seen):
+    import subprocess
     script = rules.REPO / 'scripts/check-icm.ps1'
     try:
         done = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-Root', str(root)],

@@ -1,0 +1,14 @@
+/target/
+/bin/
+/dist/
+node_modules/
+.fast/
+*.log
+*.tgz
+__pycache__/
+*.pyc
+.venv/
+*.tmp
+*.tsbuildinfo
+*.local
+/launcher/target/

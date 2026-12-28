@@ -35,7 +35,7 @@ To uninstall, run `python -I -B -X utf8 scripts/codex_hooks.py uninstall`.
 | PostToolUse | The hook only records evidence in `mcsock-hooks/state`: searches, loads of skills and entry files, compactions and test results. It also records the use of named items and code tools. The filter includes all MCP tools. It does not keep file content or chat content. It hides secrets with a known format |
 | Stop | The reminder uses `decision: block`, because Codex does not accept `additionalContext` for this event |
 
-Codex has no `LSP` tool. Thus a run of `pyright`, `tsc` or `clangd` always counts as the use of the language tool. One patch can change many places. Each group of changed lines is one place for the rule of `ast-grep`. The hook refuses a patch with the same change in three places before a run of `ast-grep`.
+Codex has no `LSP` tool. Thus a run of `pyright`, `tsc`, `clangd`, `cargo check` or `cargo clippy` always counts as the use of the language tool. One patch can change many places. Each group of changed lines is one place for the rule of `ast-grep`. The hook refuses a patch with the same change in three places before a run of `ast-grep`.
 
 The built-in web search does not go through the tool hooks. Thus the hook reads the transcript of the session. It looks for a `web.search` record with a result and for the line `Nguồn cũ:`. A 19 MB file takes 0.3 seconds.
 

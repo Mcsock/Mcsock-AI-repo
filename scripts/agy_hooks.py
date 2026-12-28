@@ -95,7 +95,11 @@ def written(row):
 
 def replies(data):
     log = Path(data.get('transcript_path') or '')
-    for line in log.read_text(encoding='utf-8', errors='replace').split('\n') if log.is_file() else ():
+    return rules.once(log, read_replies) if log.is_file() else []
+
+
+def read_replies(log):
+    for line in log.read_text(encoding='utf-8', errors='replace').split('\n'):
         if '"PLANNER_RESPONSE"' in line:
             try:
                 yield json.loads(line)

@@ -48,6 +48,7 @@ If a tool for GATE-LANGUAGE or GATE-PATTERN is not installed or cannot start, th
 | Python | `.py` | `pyright-lsp` | `pyright` |
 | JavaScript and TypeScript | `.js`, `.mjs`, `.cjs`, `.jsx`, `.ts`, `.tsx` | `typescript-lsp` | `tsc` |
 | C and C++ | `.c`, `.h`, `.cpp`, `.hpp` | `clangd-lsp` | `clangd` |
+| Rust | `.rs` | `rust-analyzer-lsp` | `cargo check` or `cargo clippy` |
 
 A use of the language tool is one of these:
 
@@ -186,4 +187,4 @@ This constitution has priority over the hook guides and the hook code. If they d
 - **Version**: MAJOR if you remove a code or change its meaning. MINOR if you add a code or a section. PATCH if you change only the words.
 - **Compliance**: Each change to hook code MUST include the result of the doctor. Do not make a rule weaker to get a pass.
 
-**Version**: 9.1.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-28
+**Version**: 10.0.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-28

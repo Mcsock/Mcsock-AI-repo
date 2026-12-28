@@ -20,7 +20,7 @@ The rules are in the [constitution](../.specify/memory/constitution.md). The rea
 | SessionStart | Notes | The hook adds one line for each item that exists: `PROGRESS.md`, a Spec Kit feature with open tasks, a graphify graph, a design document |
 | PreToolUse on `Edit`, `Write`, `NotebookEdit` | Research before code | The hook refuses an edit of a code file until the agent does research for this request. The list of accepted research is below. The same call sent again is also refused |
 | PreToolUse on the same tools | Skills before code | The hook refuses an edit of a code file until the main session loads `karpathy-guidelines` and `ponytail`. After a compaction, the session must load them again. A session without code edits does not need them |
-| PreToolUse on the same tools | Language tool before code | This applies to an existing Python, JavaScript, TypeScript, C or C++ file. The hook refuses the edit until the agent uses the tool of that language in this request. One use is enough for all files of that language. The list of accepted uses is below |
+| PreToolUse on the same tools | Language tool before code | This applies to an existing Python, JavaScript, TypeScript, C, C++ or Rust file. The hook refuses the edit until the agent uses the tool of that language in this request. One use is enough for all files of that language. The list of accepted uses is below |
 | PreToolUse on the same tools | `ast-grep` for the same change | The hook refuses the same change in a third place of one request until the agent runs `ast-grep`. One run is enough for the request. The definition is below |
 | PreToolUse on the same tools | Named items | If the request names items and none of them started, the hook refuses an edit of a project file. One started item is enough. A line `Chưa nạp: <name>, <reason>` for each missing name is also enough |
 | PreToolUse on the same tools | Skill before structure files | The hook refuses an edit of a structure file until the session loads the skill `icm-architect`. The definition is below |
@@ -46,7 +46,7 @@ A part of the `SKILL.md` file, a failed call, a different skill or a line `Chưa
 
 Accepted use of a language tool:
 - A call of the `LSP` tool on an existing code file of that language. An empty result also counts. The call must find a server.
-- A run of `pyright`, `tsc` or `clangd` after a call of `LSP` on such a file failed in this request. If no plugin has a server for that language, the failed call is not necessary. A run that finds errors counts. A run that shows only the version or the help does not count.
+- A run of `pyright`, `tsc`, `clangd`, `cargo check` or `cargo clippy` after a call of `LSP` on such a file failed in this request. If no plugin has a server for that language, the failed call is not necessary. A run that finds errors counts. A run that shows only the version or the help does not count.
 
 A new file, a deletion, an upstream file, a temporary file and a file of another language do not need a language tool.
 
@@ -55,7 +55,7 @@ The same change:
 - A place is a file and the text that the edit replaces. The same edit sent again is the same place.
 - An edit that writes a full file does not count. A file type that `ast-grep` cannot read also does not count, for example `.ps1` and `.sql`.
 
-If `pyright`, `tsc`, `clangd` or `ast-grep` is not installed or cannot start, the edit passes without it. The hook tells the user one time for each session and writes `absent` to the log. For a language with a server, the call of `LSP` must fail first.
+If `pyright`, `tsc`, `clangd`, `cargo` or `ast-grep` is not installed or cannot start, the edit passes without it. The hook tells the user one time for each session and writes `absent` to the log. For a language with a server, the call of `LSP` must fail first.
 
 A request names an item if the words that the user typed contain one of these:
 - The name of a skill, plugin, CLI or MCP server on this computer.
@@ -95,7 +95,7 @@ Items that Stop reminds about:
 - The change contains new comments.
 - Code changed without research.
 - Code changed before the session loaded `karpathy-guidelines` and `ponytail`. The reminder names the files.
-- A Python, JavaScript, TypeScript, C or C++ file changed, but the agent did not use its language tool in this request. A new file also counts. A use after the change is enough. If the tool is not installed, there is no reminder.
+- A Python, JavaScript, TypeScript, C, C++ or Rust file changed, but the agent did not use its language tool in this request. A new file also counts. A use after the change is enough. If the tool is not installed, there is no reminder.
 - A file changed, but a named item did not start. The last reply has no `Chưa nạp:` line for it.
 - The reply has no `Nguồn:` or no `Edge case:`.
 - Upstream files changed.
@@ -138,10 +138,11 @@ python -X utf8 scripts/hook_doctor.py
 - `WAIT` is only for Codex. It means that the installation is old or that the owner did not approve a hook. Only the owner can correct this. The doctor shows the necessary action. `WAIT` does not change the exit code.
 - The exit code is 0 with no `FAIL` and no `GAP`. It is 1 with a `FAIL`. It is 2 with a `GAP` and no `FAIL`.
 - `No case for` names a rule of the constitution that no case checks.
-- The full run takes approximately eight minutes. It takes more time on battery power.
+- The full run takes approximately six minutes. It takes more time on battery power. Most of the time is the start of programs: Python, Git and PowerShell.
+- `--fast` plays the same cases and runs the same tests in approximately four minutes. The hooks run in Python programs that stay open. Thus it does not examine the start of a hook. Use it while you change hook code. Before a commit, run the doctor without an option.
 - `--quick` does not run the suites. It is not a test run.
 - `--case <name> <agent>` plays one case and shows each event and answer. A name that is not correct shows the list of names.
-- `--prove` takes approximately five minutes. It breaks a copy of the hook code, one behavior at a time. Each case that `BREAKS` names must find that break. Run it after you change a case or hook code. If a break does not fit the new code, correct `BREAKS`.
+- `--prove` takes approximately three minutes. It breaks a copy of the hook code, one behavior at a time. Each case that `BREAKS` names must find that break. Run it after you change a case or hook code. If a break does not fit the new code, correct `BREAKS`.
 - Each code in the constitution must have a test, and each tested code must be in the constitution. If not, the doctor fails. The codes in `NO_HOOK` give `GAP`.
 - To add a case, first read the rule in the constitution. Do not get the expected result from the hook code. Then add a break to `BREAKS`.
 - It needs Git, Python 3.12 or later and a temporary folder outside this repo. Do not use `-O`.

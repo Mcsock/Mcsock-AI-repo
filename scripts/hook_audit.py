@@ -1,5 +1,6 @@
 from collections import Counter, defaultdict
 from datetime import datetime
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -49,6 +50,7 @@ def homes(name):
     return dict.fromkeys(folder.resolve() for folder in (HOME / name, *([Path(moved)] if moved else [])))
 
 
+@cache
 def project_of(cwd):
     return (rules.project_root(Path(cwd or '.')) or Path(cwd or '.')).as_posix()
 

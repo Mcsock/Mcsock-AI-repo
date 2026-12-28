@@ -134,6 +134,33 @@ class StructureTests(unittest.TestCase):
         self.assertEqual(1, done.returncode)
         self.assertIn('fresh/CONTEXT.md: missing\nCLAUDE.md: must contain only @AGENTS.md', done.stdout)
 
+    def links(self, script, *skipped):
+        watch = "import runpy, sys; sys.addaudithook(lambda event, given: event == 'os.scandir' and print('opened', given[0], file=sys.stderr)); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+        done = subprocess.run([sys.executable, '-I', '-X', 'utf8', '-c', watch, str(HERE / script), str(self.root), *(part for name in skipped for part in ('--skip', name))], capture_output=True, encoding='utf-8')
+        return (done.stdout, done.returncode), {Path(line.removeprefix('opened ')).name for line in done.stderr.splitlines()}
+
+    def test_the_links_check_does_not_open_a_skipped_folder(self):
+        for name in ('tools/big-pack/deep', '.hidden/deep', 'node_modules/deep', 'docs/raw/deep', 'docs/bài viết', 'docs/big-pack.d'):
+            self.put(f'{name}/a b.md', '[x](missing.md)\n')
+        self.put('docs/LOUD.MD', '[x](missing.md) [y](bài%20viết/a%20b.md)\n')
+        self.put('docs/big-pack.md', '[x](missing.md)\n')
+        (wanted, everything), (found, opened) = (self.links(script, 'big-pack') for script in ('../_tools/links.py', 'icm_links.py'))
+        self.assertEqual(wanted, found)
+        self.assertIn('docs/bài viết/a b.md: missing.md', found[0])
+        self.assertIn('deep', everything)
+        self.assertEqual(set(), opened & {'big-pack', 'deep', '.hidden', 'node_modules', 'raw'})
+        self.assertLessEqual({'docs', 'bài viết', 'big-pack.d'}, opened)
+
+    def test_the_repo_check_examines_new_documents(self):
+        for name in ('_shared/old.md', '_shared/gone.md'):
+            self.put(name, 'One; two.\n')
+        subprocess.run(['git', '-C', str(self.root), 'add', '.'], check=True, capture_output=True)
+        (self.root / '_shared/gone.md').unlink()
+        for name in ('_shared/new one.md', 'build/ignored.md', 'tools/tools-pack/vendored.md', '_shared/new.txt'):
+            self.put(name, 'One; two.\n')
+        done = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(HERE / 'check-icm.ps1'), '-Root', str(self.root)], capture_output=True, text=True, errors='replace')
+        self.assertEqual({'old.md', 'new one.md'}, {Path(line.partition('.md:')[0] + '.md').name for line in done.stdout.splitlines() if 'semicolon' in line}, done.stdout + done.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -22,8 +22,10 @@ Non-secret reference for the full setup of CLI wrappers, MCP wiring, plugins and
 
 Code tools that are not in that folder ([installation](../_shared/agent-install.md#code-tools)):
 - From npm: `pyright`, `typescript-language-server`, `typescript` 6, `ast-grep`, `fast-anything`
-- From WinGet: `clangd`
-- Claude Code plugins that use the language servers: `pyright-lsp`, `typescript-lsp`, `clangd-lsp`
+- From WinGet: `clangd`, `rustup`
+- From `rustup`: `rustc`, `cargo`, `clippy`, `rustfmt`, `rust-analyzer`
+- From GitHub Releases, in `<USERPROFILE>\.local\bin`: `rust-anything`
+- Claude Code plugins that use the language servers: `pyright-lsp`, `typescript-lsp`, `clangd-lsp`, `rust-analyzer-lsp`
 
 ## 3. Shared & Optional MCP Servers
 

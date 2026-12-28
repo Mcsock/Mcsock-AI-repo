@@ -1,7 +1,7 @@
 ---
 title: tools shelf
 type: shelf
-description: 8 vendored tools.
+description: 11 vendored tools.
 ---
 
 # tools shelf
@@ -23,11 +23,18 @@ The hooks read the names and the entries from this table. Each vendored repo of 
 | `cli-anything` | [open](cli-anything/codex-skill/SKILL.md) | Build a CLI harness |
 | `agent-desktop` | [open](agent-desktop/skills/agent-desktop/SKILL.md) | `agent-desktop snapshot -i` |
 | `agent-reach` | [open](agent-reach/agent_reach/skill/SKILL.md) | `agent-reach channels`, `agent-reach read <url>` |
+| `rust-anything` | [open](rust-anything/skills/rust-anything/SKILL.md) | Port code to Rust and compare the two: `rust-anything worth-it` |
+| `fast-anything` | [open](fast-anything/skills/fast-anything/SKILL.md) | Find slow code and measure a change |
+| `ast-grep` | [open](ast-grep/ast-grep/skills/ast-grep/SKILL.md) | Find and change code by its structure |
 
 ## Broken on purpose
-The route to this entry is longer than 8,000 tokens, because the upstream file is long:
+The route to each of these entries is longer than 8,000 tokens, because the upstream files are long:
 
 - `graphify`: read only the section of the command that you need. If the skill is installed, load it.
+- `auto-ontology`: read only the section that you need.
+- `rust-anything`: read only the step and the language file that you need.
+
+`ast-grep/` has no license file. Its [README](ast-grep/README.md) says: "This skill follows ast-grep's MIT license for any included documentation or examples." The source is [ast-grep/agent-skill](https://github.com/ast-grep/agent-skill). The owner approved the repo on 2026-12-28.
 
 ## Check
 `scripts/check-icm.ps1` exits 0.

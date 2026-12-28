@@ -23,7 +23,7 @@ The installer replaces `<MCSOCK_REPO>` and `<USERPROFILE>` with the real paths.
 | [rule hooks](../_shared/rule-hooks.md) | `~/.claude/settings.json`, only with `claude_hooks.py install` |
 | [Codex hooks](../_shared/codex-hooks.md) | `~/.codex/hooks.json`, only with `codex_hooks.py install` |
 | [Antigravity hooks](../_shared/agy-hooks.md) | `~/.gemini/config/hooks.json`, only with `agy_hooks.py install` |
-| [skills.json](skills.json) | Skill registry: 16 core, 5 packs (Codex `skills-vault/`, Antigravity `plugins/pack-*`) |
+| [skills.json](skills.json) | Skill registry: 18 core, 5 packs (Codex `skills-vault/`, Antigravity `plugins/pack-*`) |
 | [tooling-inventory.md](tooling-inventory.md) | Reference only |
 
 To install or update, use [Agent Doctor](../_shared/agent-doctor.md). To copy the local rules to this repo, run `scripts/sync-personal-config.ps1 -Mode Export`.

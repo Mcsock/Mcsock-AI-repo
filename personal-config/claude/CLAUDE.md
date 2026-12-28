@@ -43,11 +43,11 @@ Do not load it for the standard source tree of a framework. Do not load it for a
 - This rule does not apply to quotes, marketing text or a document for which the user names another language or style.
 
 ### Bug fixes
-- These rules apply to Python, JavaScript, TypeScript, C and C++.
+- These rules apply to Python, JavaScript, TypeScript, C, C++ and Rust.
 - Before the edit, use the `LSP` tool. Find the definition and all uses of the symbol.
 - After the last edit, make one `LSP` call on each changed file. The language server sends its errors with that call, not with the edit.
 - Correct only the errors that your edit caused. Then reproduce the bug and run the tests.
-- If the `LSP` tool is missing, tell the user one time. Then use `pyright <file>`, `tsc --noEmit` or `clangd --check=<file>`.
+- If the `LSP` tool is missing, tell the user one time. Then use `pyright <file>`, `tsc --noEmit`, `clangd --check=<file>` or `cargo check`.
 
 ### Large projects
 - A project is large if it has 50 code files, 5,000 lines of code or a `graphify-out/` folder.

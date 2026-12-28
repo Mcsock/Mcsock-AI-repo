@@ -1,0 +1,13 @@
+{
+  "name": "fast-anything",
+  "owner": {
+    "name": "EL4CTEO"
+  },
+  "plugins": [
+    {
+      "name": "fast-anything",
+      "source": "./",
+      "description": "Find measured hotspots, compare in-language fixes with candidate ports, and verify a reviewable patch."
+    }
+  ]
+}

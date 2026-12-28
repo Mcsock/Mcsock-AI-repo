@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parent.parent
 SKILLS = placed('.claude/skills')
 STATE = Path.home() / '.local/state/mcsock-agent/hooks'
 LOG = STATE.with_name('log')
-FACTS, CLOCK, LOST = {}, {}, {}
+FACTS, CLOCK, LOST, READS = {}, {}, {}, {}
 SETTINGS = placed('.claude/settings.json')
 SHELVES = ('skills', 'design', 'mcp-servers', 'tools')
 CODE_SKILLS = ('karpathy-guidelines', 'ponytail')
@@ -35,8 +35,11 @@ BATCH = {'bat', 'cmd'}
 CODE = SLASH | HASH | BATCH | {'py', 'ipynb', 'css', 'scss', 'html', 'vue', 'svelte', 'lua', 'sql'}
 LANGUAGES = {'pyright': ('Python', {'py'}, 'pyright <file>'),
              'tsc': ('JavaScript or TypeScript', {'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx'}, 'tsc --noEmit` (without a `tsconfig.json`: `tsc --noEmit --allowJs <file>'),
-             'clangd': ('C or C++', {'c', 'h', 'cpp', 'hpp'}, 'clangd --check=<file>')}
+             'clangd': ('C or C++', {'c', 'h', 'cpp', 'hpp'}, 'clangd --check=<file>'),
+             'cargo': ('Rust', {'rs'}, 'cargo check')}
 TOOLS = (*LANGUAGES, 'ast-grep')
+CARGO_CHECK = re.compile(r'[ \t]+(?:[+-]\S+[ \t]+(?:[^\s+-]\S*[ \t]+)?)*?(?:check|clippy)(?![\w-])')
+NO_CLIPPY = re.compile(r"no such command: .clippy|'cargo-clippy\S* is not installed")
 UNREAD = {'proto', 'prisma', 'toml', 'ps1', 'psm1', 'r', 'graphql', 'gql', 'ipynb', 'vue', 'svelte', 'sql'} | BATCH | BARE
 
 KEEP_HASH = re.compile(r'#(?:!|\s*(?:type:|noqa|pragma|pylint:|mypy:|ruff:|fmt:|isort:|nosec|-\*-|requires\b|shellcheck|region|endregion'
@@ -335,7 +338,19 @@ def suites(command):
     return total
 
 
+def once(log, read):
+    info = log.stat()
+    key = info.st_size, info.st_mtime_ns
+    if READS.get((log, read), (None,))[0] != key:
+        READS[log, read] = key, [*read(log)]
+    return READS[log, read][1]
+
+
 def finished_calls(log, failed=False):
+    return (call for call in once(log, all_calls) if failed or call[-1])
+
+
+def all_calls(log):
     when, running, watch, waiting = 0, {}, [b'"tool_use"', b'<command-name>', b'"compact_boundary"', b'"human"'], {}
     with log.open('rb') as file:
         for line in file:
@@ -345,8 +360,7 @@ def finished_calls(log, failed=False):
                 call, output, begun = running.pop(task)
                 watch.remove(task)
                 ok = b'exit code 0' in line
-                if ok or failed:
-                    yield *call, False, ('' if ok else 'Exit code\n') + tail_of(output), begun, ok
+                yield *call, False, ('' if ok else 'Exit code\n') + tail_of(output), begun, ok
             try:
                 row = json.loads(line)
             except ValueError:
@@ -378,7 +392,7 @@ def finished_calls(log, failed=False):
                     if ok and call[0] in ('Bash', 'PowerShell') and (task := BACKGROUND.search(text[:2000])):
                         running[task[1].encode()] = call, task[2], when
                         watch.append(task[1].encode())
-                    elif ok or failed:
+                    else:
                         yield *call, any(part.get('type') == 'image' for part in parts), text, when, ok
 
 
@@ -770,9 +784,11 @@ def has_server(tool):
 def tool_run(tool, command, text):
     name = r'(?:ast-grep|sg(?=\s+(?:run|scan|-)))' if tool == 'ast-grep' else tool
     runs = re.findall(RUNNER + name + r'''(?:\.exe|\.cmd|\.ps1)?["']?(?=[\s;&]|$)([^\n;|&]*)''', HEREDOC.sub('', command))
+    if tool == 'cargo':
+        runs = [re.sub(r'\s-v+\s*$', '', rest) for rest in runs if CARGO_CHECK.match(rest) and not NO_CLIPPY.search(text)]
     if all(ONLY_HELP.search(rest) for rest in runs):
         return None
-    lost = rf'''(?i)\b{name}(?:\.\w+)?['"]?:? (?:(?:command )?not found|is not recognized|no such file)|no module named '?{name}\b|not the {name} command'''
+    lost = rf'''(?i)\b{name}(?:\.\w+)?['"]?:? (?:(?:command )?not found|is not recognized|no such file)|no module named '?{name}\b|not the {name} command|could not choose a version of {name} to run'''
     return 'not started' if re.search(lost, text) else 'run'
 
 

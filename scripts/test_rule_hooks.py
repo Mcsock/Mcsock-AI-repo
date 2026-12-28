@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import agy_hooks
 import claude_hooks as lean
 import codex_hooks
 import hook_audit
@@ -242,7 +243,7 @@ class RuleTests(unittest.TestCase):
 
     def test_language_tool_of_a_file(self):
         for name, tool in (('a.py', 'pyright'), ('a.TSX', 'tsc'), ('a.cjs', 'tsc'), ('a.h', 'clangd'), ('a.cpp', 'clangd'),
-                           ('a.ps1', None), ('a.rs', None), ('a.md', None), ('py', None)):
+                           ('a.rs', 'cargo'), ('a.ps1', None), ('Cargo.toml', None), ('a.md', None), ('py', None)):
             self.assertEqual(tool, rules.tool_of(rules.REPO / name), name)
         self.assertIsNone(rules.tool_of(Path(tempfile.gettempdir()).resolve() / 'a.py'))
 
@@ -253,6 +254,8 @@ class RuleTests(unittest.TestCase):
                         'for f in a b; do pyright $f.py; done', 'pyright --version; pyright a.py', 'pyright -v .venv a.py', 'cd x || pyright a.py', 'git ls-files | xargs -n 1 pyright', 'echo "$(pyright a.py | tail -1)"'),
             'tsc': ('npx tsc --noEmit', 'npx --yes -p typescript tsc --noEmit', 'pnpm exec tsc', 'yarn tsc -p .', './node_modules/.bin/tsc', 'tsc'),
             'clangd': ('clangd --check=a.c', 'clangd.exe --check=a.cpp --log=error'),
+            'cargo': ('cargo check', 'cargo clippy --all-targets -- -D warnings', 'cd x && cargo +nightly --locked check -q 2>&1 | tail -3', 'C:/x/.cargo/bin/cargo.exe check', 'cargo check -v',
+                      'cargo --color always check', 'cargo --version; cargo check'),
             'ast-grep': ("ast-grep run -p 'foo($A)' -l py .", "sg run -p 'foo'", "sg -p 'foo' -l ts", 'npx --package @ast-grep/cli ast-grep scan'),
         }.items():
             for command in commands:
@@ -260,11 +263,13 @@ class RuleTests(unittest.TestCase):
         for tool, command in (('pyright', 'pyright --version'), ('pyright', 'pyright --help'), ('pyright', 'echo pyright a.py'), ('pyright', 'which pyright'), ('pyright', 'pip install pyright'),
                               ('pyright', 'grep pyright a.py'), ('pyright', 'pyright-langserver --stdio'), ('pyright', 'cat pyright.json'), ('pyright', "git grep -nE 'tsc|pyright|clangd' -- a.md"), ('pyright', "rg '(pyright|tsc) x'"), ('ast-grep', 'grep -n "LSP\\|ast-grep" a.md'), ('pyright', "cat > a.sh <<'E'\npyright a.py\nE"),
                               ('tsc', 'tsc -v'), ('tsc', 'tsc -h'), ('tsc', 'npx tsc --version'), ('tsc', 'pyright a.py'), ('clangd', 'clangd --version'), ('ast-grep', 'ast-grep help'),
-                              ('ast-grep', 'sg docker -c ls'), ('ast-grep', 'ast-grep -V')):
+                              ('ast-grep', 'sg docker -c ls'), ('ast-grep', 'ast-grep -V'),
+                              ('cargo', 'cargo --version'), ('cargo', 'cargo check --help'), ('cargo', 'cargo help check'), ('cargo', 'cargo build'), ('cargo', 'cargo add check'), ('cargo', 'cargo run -- check'),
+                              ('cargo', 'cargo'), ('cargo', 'cargo clippy -h'), ('cargo', 'cargo check-all')):
             self.assertIsNone(rules.tool_run(tool, command, 'x'), command)
 
     def test_run_of_a_tool_is_found_fast(self):
-        for text in ('a' * 30_000, ' ' * 3_000, '\n' * 30_000, 'npx -a time ' * 400, 'uv run ' + '-a x ' * 2_000, 'do ' * 2_000, 'A=b ' * 2_000, 'python ' * 2_000, '| xargs -n 1 ' * 1_000, '"C:/' * 2_000):
+        for text in ('a' * 30_000, ' ' * 3_000, '\n' * 30_000, 'npx -a time ' * 400, 'uv run ' + '-a x ' * 2_000, 'do ' * 2_000, 'A=b ' * 2_000, 'python ' * 2_000, '| xargs -n 1 ' * 1_000, '"C:/' * 2_000, 'cargo ' + '-a x ' * 2_000, 'cargo ' + '+a ' * 2_000):
             for tool in rules.TOOLS:
                 begin = time.perf_counter()
                 rules.tool_run(tool, text, text)
@@ -276,6 +281,10 @@ class RuleTests(unittest.TestCase):
             ('pyright', 'pyright a.py', "pyright : The term 'pyright' is not recognized as the name of a cmdlet"), ('pyright', 'python -m pyright a.py', 'python.exe: No module named pyright'),
             ('tsc', 'npx tsc', '                This is not the tsc command you are looking for'), ('clangd', '/x/clangd --check=a.c', 'bash: /x/clangd: No such file or directory')):
             self.assertEqual('not started', rules.tool_run(tool, command, text), text)
+        for text in ('error: rustup could not choose a version of cargo to run, because one wasn\'t specified explicitly, and no default is configured.', '/usr/bin/bash: line 1: cargo: command not found'):
+            self.assertEqual('not started', rules.tool_run('cargo', 'cargo check', text), text)
+        for text in ("error: 'cargo-clippy.exe' is not installed for the toolchain 'stable-x86_64-pc-windows-msvc'.", 'error: no such command: `clippy`'):
+            self.assertIsNone(rules.tool_run('cargo', 'cargo clippy', text), text)
         self.assertEqual('run', rules.tool_run('pyright', 'pyright a.py; rg x', 'bash: rg: command not found\n1 error'))
 
     def test_words_of_a_change(self):
@@ -440,6 +449,33 @@ class RuleTests(unittest.TestCase):
             note = [{'type': 'user', 'message': {'content': f'<task-id>b12</task-id> done (exit code {code})'}}] if code is not None else []
             self.log.write_text(''.join(json.dumps(row) + '\n' for row in call + note), encoding='utf-8')
             self.assertEqual(wanted, [found[-1] for found in rules.finished_calls(self.log, True)])
+
+    def test_a_record_is_read_one_time_until_it_changes(self):
+        stamp = datetime.now(timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+        call = lambda key, failed: ''.join(json.dumps({'timestamp': stamp, 'message': {'content': [part]}}) + '\n' for part in (
+            {'type': 'tool_use', 'id': key, 'name': 'Read', 'input': {'file_path': key}}, {'type': 'tool_result', 'tool_use_id': key, 'content': 'x', 'is_error': failed}))
+        codex = lambda word: json.dumps({'type': 'session_meta', 'payload': {'type': 'item_completed', 'item': {'type': 'AgentMessage', 'content': [{'text': word}]}}}) + '\n'
+        agy = lambda word: json.dumps({'type': 'PLANNER_RESPONSE', 'content': word}) + '\n'
+        given = {'transcript_path': str(self.log)}
+        names = lambda failed=False: [found[1]['file_path'] for found in rules.finished_calls(self.log, failed)]
+        for add, look, wanted in ((lambda key: call(key, key == 't2'), lambda: (names(), names(True)), [(['t1'], ['t1']), (['t1'], ['t1', 't2']), (['t1', 't3'], ['t1', 't2', 't3'])]),
+                                  (codex, lambda: [text for _, text in codex_hooks.transcript(given)[2]], [['t1'], ['t1', 't2'], ['t1', 't2', 't3']]),
+                                  (agy, lambda: [row['content'] for row in agy_hooks.replies(given)], [['t1'], ['t1', 't2'], ['t1', 't2', 't3']])):
+            self.log.write_text('', encoding='utf-8')
+            look()
+            opened, real = [], io.open
+            with self.log.open('a', encoding='utf-8', newline='') as writer, patch.object(io, 'open', side_effect=lambda file, *more, **named: opened.append(file) or real(file, *more, **named)), \
+                    patch('builtins.open', side_effect=lambda file, *more, **named: opened.append(file) or real(file, *more, **named)):
+                for number, key in enumerate(('t1', 't2', 't3')):
+                    writer.write(add(key))
+                    writer.flush()
+                    self.assertEqual([wanted[number]] * 3, [look() for _ in range(3)])
+                    self.assertEqual(number + 1, len(opened), key)
+
+    def test_modules_that_only_some_runs_need(self):
+        code = f'import sys; sys.path.insert(0, {str(HERE)!r}); import agy_hooks; print(*sys.modules)'
+        done = subprocess.run([sys.executable, '-I', '-S', '-c', code], capture_output=True, text=True, check=True)
+        self.assertEqual(set(), {'shutil', 'subprocess', 'tempfile', 'ast'} & {*done.stdout.split()})
 
     def test_changes_that_git_shows(self):
         self.repo('a.py', 'b.py')

@@ -235,6 +235,72 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual({'GATE-NAMED', 'GATE-ICM'}, {*doctor.KINDS} - {*doctor.unseen([first], 'claude')})
         self.assertNotIn('GUARD-UPSTREAM', doctor.unseen([{**first, 'rule': 'upstream', 'missing': []}], 'claude'))
 
+    def test_projects_with_the_same_files_share_the_work_of_git(self):
+        box, real, begun = doctor.Box('claude', self.root), doctor.subprocess.run, []
+        box.live = {}
+        with patch.dict(doctor.SAVED, clear=True), patch.object(doctor.subprocess, 'run', side_effect=lambda command, *more, **named: begun.append(command) or real(command, *more, **named)):
+            one, two = (doctor.Claude(box, name, doctor.FILES) for name in ('one', 'two'))
+            self.assertEqual(3, len(begun))
+            other = doctor.Claude(box, 'other', {**doctor.FILES, 'a.py': 'x = 2\n'})
+            self.assertEqual(6, len(begun))
+        git = lambda a, *args: real(['git', *args], cwd=a.project, capture_output=True, text=True, check=True).stdout
+        self.assertEqual(['', '', ''], [git(a, 'status', '--porcelain') for a in (one, two, other)])
+        self.assertEqual(git(one, 'rev-parse', 'HEAD'), git(two, 'rev-parse', 'HEAD'))
+        two.put('a.py', 'x = 3\n')
+        two.git()
+        self.assertEqual(['1', '2'], [git(a, 'rev-list', '--count', 'HEAD').strip() for a in (one, two)])
+        self.assertEqual(('x = 1\n', 'x = 3\n', 'x = 2\n'), tuple(git(a, 'show', 'HEAD:a.py') for a in (one, two, other)))
+        self.assertEqual('', git(one, 'status', '--porcelain') + git(one, 'fsck'))
+
+    def mode(self, fast):
+        kept = {key: value for key, value in doctor.os.environ.items() if key != doctor.FAST}
+        return patch.dict('os.environ', {**kept, **({doctor.FAST: '1'} if fast else {})}, clear=True)
+
+    def test_fast_mode_gives_the_answers_of_a_real_start(self):
+        for agent in doctor.ALL:
+            box, found = doctor.Box(agent, self.root / agent), []
+            box.live = box.setup('install')
+            for name, fast in (('real', False), ('fast', True), ('again', True)):
+                with self.mode(fast), patch.object(doctor, 'warm', wraps=doctor.warm) as warm:
+                    a = doctor.AGENTS[agent](box, name, doctor.FILES)
+                    refused = a.ask_write('b.py', 'x = 1\n')
+                    a.shell('a.py', 'x = 2\n')
+                    found.append((refused, a.end('Xong.'), [line.partition(' ')[0] for line in a.trace]))
+                    self.assertEqual(warm.call_count, a.fired if fast else 0)
+            self.assertEqual([], box.problems)
+            self.assertTrue(found[0][0] and found[0][1], agent)
+            self.assertEqual([found[0]] * 2, found[1:], agent)
+
+    def test_fast_mode_keeps_the_events_apart(self):
+        script = self.root / 'my hook.py'
+        script.write_text('import os, sys, time\nfrom pathlib import Path\nprint(os.environ.get("MARK"), Path.cwd().name, sys.argv[1:], hasattr(os, "left"), "rule_hooks" in sys.modules, sys.stdin.read())\n'
+                          'sys.modules["rule_hooks"] = os.left = 1\ndel os.left\nask = os.environ.get("MARK")\nif ask == "stop":\n    sys.exit("no")\nif ask == "crash":\n    1 / 0\nif ask == "code":\n    sys.exit(3)\n'
+                          'if ask == "wait":\n    time.sleep(60)\n', encoding='utf-8')
+        item = {'command': f'"{Path(sys.executable).as_posix()}" -I -X utf8 "{script.as_posix()}" run', 'timeout': 5}
+        usual = {key: value for key, value in doctor.os.environ.items() if key != 'MARK'}
+        for name in ('a', 'b'):
+            (self.root / name).mkdir()
+        for mark, folder in (('x', 'a'), (None, 'b'), ('stop', 'a'), ('crash', 'b'), ('code', 'a'), ('é', 'b')):
+            given = item, 'giỏ'.encode(), {**usual, **({'MARK': mark} if mark else {})}, self.root / folder
+            with self.mode(False):
+                real = doctor.execute(*given)
+            with self.mode(True):
+                fast = doctor.execute(*given)
+            self.assertEqual((real.returncode, real.stdout), (fast.returncode, fast.stdout), mark)
+            self.assertEqual(real.stderr.splitlines()[-1:], fast.stderr.splitlines()[-1:], mark)
+        with self.mode(True):
+            with self.assertRaises(doctor.subprocess.TimeoutExpired):
+                doctor.execute({**item, 'timeout': 0.5}, b'', {**usual, 'MARK': 'wait'}, self.root)
+            self.assertEqual(0, doctor.execute(item, b'', usual, self.root).returncode)
+
+    def test_fast_mode_starts_real_programs_for_the_tests_that_measure(self):
+        seen = []
+        with self.mode(True), patch.object(doctor, 'tests_in', return_value=(['timed'], ['x'] * 8)), patch.object(doctor, 'coverage'), \
+                patch.object(doctor.subprocess, 'run', side_effect=lambda command, **named: seen.append((command[-1], doctor.FAST in named['env'])) or doctor.subprocess.CompletedProcess(command, 0, '', f'Ran {len(command) - 6} tests in 1s')):
+            rows = doctor.suites()
+        self.assertEqual({'PASS'}, {row[0] for row in rows if row})
+        self.assertEqual({('timed', False), ('x', True)}, {*seen})
+
 
 if __name__ == '__main__':
     unittest.main()

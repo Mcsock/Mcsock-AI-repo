@@ -38,12 +38,14 @@ if (-not (Test-Path -LiteralPath $pythonExe)) {
     throw "Python executable not found."
 }
 
-& $pythonExe -I $linksScript $repo @skipDirs
+& $pythonExe -I (Join-Path $source 'scripts\icm_links.py') $repo @skipDirs
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }
 
-$docs = @(git -C $repo ls-files -co --exclude-standard -- '*.md' | Where-Object {
+$known = @(git -C $repo ls-files -- '*.md')
+$new = @(git -C $repo status --porcelain=v2 -uall --no-renames | Where-Object { $_ -clike '[?] *.md' -or $_ -clike '[?] *.md"' } | ForEach-Object { $_.Substring(2) })
+$docs = @($known + $new | Where-Object {
     $_ -notmatch '^"?(skills|design|mcp-servers|tools)/[^/]+/|^anti-claudex/gemini-plugin-cc/|^\.claude/|^\.specify/templates/' -and
     (Test-Path -LiteralPath (Join-Path $repo $_))
 } | Sort-Object -Unique)

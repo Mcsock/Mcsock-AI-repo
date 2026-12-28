@@ -45,7 +45,7 @@ The prompt of the plugin starts with `<run_permissions>`. The hook uses this tex
 - The hook reminds only after a usual end of the turn (`NO_TOOL_CALL`). It does not remind after an error, a cancellation or a limit.
 - The hook reads the last reply from the transcript. If the reply is not there yet, the hook does not ask for `Nguồn:` and `Edge case:`.
 - The hook itself refuses an edit of an upstream file, because agy has no equivalent permission rules.
-- agy has no `LSP` tool. Thus a run of `pyright`, `tsc` or `clangd` always counts as the use of the language tool.
+- agy has no `LSP` tool. Thus a run of `pyright`, `tsc`, `clangd`, `cargo check` or `cargo clippy` always counts as the use of the language tool.
 - agy has no `Skill` tool. A load of a skill is a `read_file` call or a command that shows all the text of its `SKILL.md`. The refusal gives the path. The same rule applies to the entry file of an ICM table.
 - If a necessary skill is not installed, the hook answers `allow` with a reason, because agy has no system message for this event.
 - `error` stays empty when a shell command fails. Thus the hook reads the exit code in `Command exited with code N.`.

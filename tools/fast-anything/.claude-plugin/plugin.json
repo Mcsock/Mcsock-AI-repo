@@ -1,0 +1,16 @@
+{
+  "name": "fast-anything",
+  "version": "4.0.1",
+  "description": "Profile real workloads, check for memory leaks, reduce CPU or GPU costs and verify changes in private copies.",
+  "author": {
+    "name": "EL4CTEO"
+  },
+  "repository": "https://github.com/EL4CTEO/fast-anything",
+  "license": "MIT OR Apache-2.0",
+  "keywords": [
+    "profiling",
+    "optimization",
+    "benchmark",
+    "mcp"
+  ]
+}

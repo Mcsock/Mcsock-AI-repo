@@ -33,6 +33,7 @@ The files show the status. If there is no `plan.md`, only the spec is complete. 
 | [007-correct-hook-log](007-correct-hook-log/spec.md) | Complete. It corrects the hook log and its audit |
 | [008-examine-code-hooks](008-examine-code-hooks/spec.md) | Complete. It examines the six codes for code work and corrects five defects |
 | [009-require-code-tools](009-require-code-tools/spec.md) | Complete. It makes the hooks require the code tools before a code edit |
+| [010-faster-hooks](010-faster-hooks/spec.md) | Task T017 is open. It makes the hooks, the check of this repo, the hook doctor and the log report faster |
 
 ## Broken on purpose
 A Spec Kit step can use more than 8,000 tokens, also without its skill. The last phases need the constitution, the spec, the plan and the tasks together. Keep these files short.

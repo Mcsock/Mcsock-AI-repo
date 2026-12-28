@@ -11,7 +11,7 @@ description: Installers, sync, repo checks and hook code.
 
 | Script | Job | Guide |
 |---|---|---|
-| `check-icm.ps1`, `icm_structure.py` | Links, structure, start-up size and STE of the documents in this repo | [AGENTS.md](../AGENTS.md) |
+| `check-icm.ps1`, `icm_links.py`, `icm_structure.py` | Links, structure, start-up size and STE of the documents in this repo | [AGENTS.md](../AGENTS.md) |
 | `agent-doctor.ps1`, `agent_doctor.py`, `probe_tools.py` | Check, install, sync, roll back and probe the agents | [agent-doctor.md](../_shared/agent-doctor.md) |
 | `sync-personal-config.ps1` | Copy rules between this repo and the agents | [personal-config](../personal-config/CONTEXT.md) |
 | `sync-upstream.ps1` | Update the vendored repos | [agent-install.md](../_shared/agent-install.md) |
