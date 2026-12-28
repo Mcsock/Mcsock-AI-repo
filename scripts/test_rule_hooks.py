@@ -1,4 +1,4 @@
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 import io
 import json
@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unicodedata
 import unittest
 from unittest.mock import patch
@@ -31,6 +32,11 @@ class RuleTests(unittest.TestCase):
         self.project.mkdir()
         self.log = self.home / 'session.jsonl'
         self.log.touch()
+        usual = patch.dict(os.environ)
+        usual.start()
+        self.addCleanup(usual.stop)
+        for name in rules.MOVED.values():
+            os.environ.pop(name, None)
 
     def git(self, *args):
         return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=self.project, check=True, capture_output=True, text=True).stdout.strip()
@@ -591,6 +597,35 @@ class RuleTests(unittest.TestCase):
         with patch.object(rules, 'LOG', self.log):
             self.assertEqual('x', rules.logged('claude', 'Stop', {'session_id': 's'}, lambda: 'x'))
 
+    def answered(self, out, agent='claude', session='s', log=None, state=None):
+        given, said = SimpleNamespace(buffer=io.BytesIO(json.dumps({'session_id': session}).encode())), io.StringIO()
+        with patch.object(rules, 'LOG', log or self.log), patch.object(rules, 'STATE', state or self.home / 'state'), patch.object(sys, 'stdin', given), redirect_stderr(said):
+            return rules.answer(agent, lambda data: rules.logged(agent, 'PreToolUse', data, lambda: out)), said.getvalue()
+
+    def test_a_failed_log_write_is_told_once_for_each_session(self):
+        deny = codex_hooks.deny('Research comes first')
+        self.assertEqual(deny, self.answered(deny, log=self.home / 'good')[0])
+        out = self.answered(deny)[0]
+        self.assertIn(f'The claude rule hook could not write its log in {self.log}, so the audit misses this work: FileExistsError', out.pop('systemMessage'))
+        self.assertEqual(deny, out)
+        self.assertEqual(deny, self.answered(deny)[0])
+        self.assertIn('systemMessage', self.answered(None, session='t')[0])
+        self.assertTrue(self.answered({'systemMessage': 'Not installed'}, 'codex', 'u')[0]['systemMessage'].startswith('Not installed\nThe codex rule hook could not write its log'))
+        out, said = self.answered({'decision': 'deny'}, 'agy', 'v')
+        self.assertEqual({'decision': 'deny'}, out)
+        self.assertIn('The agy rule hook could not write its log', said)
+        self.assertEqual('', self.answered({'decision': 'deny'}, 'agy', 'v')[1])
+
+    def test_a_lost_mark_does_not_hide_a_lost_log(self):
+        for _ in range(2):
+            self.assertIn('systemMessage', self.answered(None, state=self.log)[0])
+
+    def test_a_failed_end_line_is_told_without_a_secret(self):
+        with patch.object(rules, 'append', side_effect=[None, OSError('tool --password hunter22 go')]):
+            said = self.answered(None, log=self.home / 'good')[0]['systemMessage']
+        self.assertIn('OSError', said)
+        self.assertNotIn('hunter22', said)
+
     def test_parallel_hooks_lose_no_line(self):
         code = ('import sys; sys.path.insert(0, sys.argv[1]); import rule_hooks\n'
                 'for number in range(60): rule_hooks.append(rule_hooks.Path(sys.argv[2]), {"id": number, "x": "y" * 300})')
@@ -616,6 +651,65 @@ class RuleTests(unittest.TestCase):
             self.assertEqual(wanted, self.suspects(*rows), rows)
         cut = {'id': 'c', 't': 0, 'agent': 'agy', 'session': 's', 'event': 'Stop'}
         self.assertEqual(['CUT'], [kind for _, kind, _ in hook_audit.suspects([cut])])
+
+    def test_a_loop_counts_each_step(self):
+        no = lambda *steps, **more: {'decision': 'refused', 'missing': [*steps], **more}
+        code, document = {'tool': 'Edit', 'code': ['a.py']}, {'tool': 'Edit'}
+        base = {'agent': 'claude', 'session': 's', 'event': 'PreToolUse', 'end': 1, 'decision': 'passed', 'action': 'a.md', 'turn': 'a'}
+        for rows, wanted in (((no('research', 'named'), no('named'), no('named')), ['named']),
+                             ((no('named', 'icm-architect'),) * 5, ['named, icm-architect']),
+                             ((no('named', 'asd-ste100'), no('named', 'asd-ste100'), no('asd-ste100')), ['asd-ste100']),
+                             ([row for turn in 'abc' for row in (no('named', turn=turn), {**document, 'turn': turn})], []),
+                             ([row for turn in 'abc' for row in (no('research', turn=turn), {**document, 'turn': turn})], ['research']),
+                             ((no('research'), no('research'), code, no('research')), []),
+                             (({**no(), 'rule': 'upstream'},) * 3, ['upstream'])):
+            found = hook_audit.suspects([{**base, 'id': str(number), 't': number, **row} for number, row in enumerate(rows)])
+            self.assertEqual([f'refused 3 times in a row by {steps}: a.md' for steps in wanted], [detail for _, kind, detail in found if kind == 'LOOP'], rows)
+
+    def printed(self, rows, *args):
+        folder, text = self.home / 'log', io.StringIO()
+        folder.mkdir(exist_ok=True)
+        base = {'t': int(time.time() * 1000), 'agent': 'claude', 'session': 's', 'event': 'PreToolUse', 'end': 1, 'cwd': str(self.project)}
+        (folder / 'a.jsonl').write_text(''.join(json.dumps({**base, 'id': str(number), **row}) + '\n' for number, row in enumerate(rows)), encoding='utf-8')
+        with patch.object(rules, 'LOG', folder), patch.object(hook_audit, 'HOME', self.home), redirect_stdout(text):
+            hook_audit.main(1, *args)
+        return text.getvalue()
+
+    def test_audit_counts_each_missing_step_in_each_format(self):
+        rows = [{'decision': 'refused', **row} for row in ({'missing': ['named', 'icm-architect', 'asd-ste100']}, {'rule': 'named', 'missing': ['named', 'asd-ste100']},
+                                                           {'rule': 'upstream'}, {'rule': 'steps', 'missing': ['read ponytail/SKILL.md']}, {'rule': 'request'})]
+        text = self.printed(rows)
+        for wanted in ('refused 5,', 'refused:named 2,', 'refused:asd-ste100 2,', 'refused:icm-architect 1,', 'refused:upstream 1,', 'refused:steps 1,', 'refused:request 1\n'):
+            self.assertIn(wanted, text)
+        self.assertNotIn('ponytail', text)
+
+    def test_audit_names_a_request_without_a_stop(self):
+        now, log = int(time.time() * 1000), str(self.log)
+        ask = {'event': 'UserPromptSubmit', 'decision': 'context', 'turn': 'a', 'transcript': log}
+        stop, edit = {'event': 'Stop', 'turn': 'a', 'git': 'ok'}, {'tool': 'Edit', 'code': ['a.py'], 'turn': 'a'}
+        for rows, wanted in (((ask,), ['NOSTOP']), (({**ask, 'event': 'PreInvocation'},), ['NOSTOP']), ((ask, stop), []), ((ask, ask, stop), []), ((ask, {**stop, 'child': 'c'}), ['NOSTOP']),
+                             (({**ask, 't': now},), []), (({**ask, 't': now - 2000}, {**ask, 't': now, 'turn': 'b'}), ['NOSTOP']), ((ask, {**stop, 'turn': 'b'}), ['NOSTOP']),
+                             (({**ask, 'transcript': None},), []), (({**ask, 'transcript': log + 'x'},), []), (({**ask, 'child': 'c'},), []), ((ask, edit), ['NOSTOP']),
+                             ((ask, {**ask, 'turn': 'b'}, {**edit, 'turn': 'b'}), ['NOSTOP'] * 2)):
+            self.assertEqual(wanted, self.suspects(*rows), rows)
+
+    def test_audit_does_not_name_an_interrupted_request(self):
+        mark, ask = '[Request interrupted by user for tool use]', {'event': 'UserPromptSubmit', 'turn': 'a', 'transcript': str(self.log)}
+        for row, wanted in (({'type': 'user', 'promptId': 'a', 'message': {'content': [{'type': 'text', 'text': mark}]}}, []), ({'type': 'user', 'promptId': 'a', 'message': {'content': mark}}, []),
+                            ({'type': 'user', 'promptId': 'b', 'message': {'content': mark}}, ['NOSTOP']), ({'type': 'user', 'promptId': 'a', 'message': None, 'x': mark}, ['NOSTOP']),
+                            ({'type': 'user', 'promptId': 'a', 'message': {'content': [None, {'type': 'tool_result', 'content': mark}]}}, ['NOSTOP']),
+                            ({'type': 'event_msg', 'payload': {'type': 'turn_aborted', 'turn_id': 'a'}}, []), ({'type': 'event_msg', 'payload': {'type': 'turn_aborted', 'turn_id': 'b'}}, ['NOSTOP'])):
+            self.log.write_text(json.dumps(row) + '\n', encoding='utf-8')
+            self.assertEqual(wanted, self.suspects(ask), row)
+
+    def test_a_project_filter_makes_no_false_suspect(self):
+        now = int(time.time() * 1000) - 7_200_000
+        ask = {'event': 'UserPromptSubmit', 'turn': 'a', 'transcript': str(self.log), 't': now}
+        stop = {'event': 'Stop', 'turn': 'a', 'cwd': str(self.home / 'other'), 't': now + 1}
+        self.assertNotIn('NOSTOP', self.printed([ask, stop], 'my project'))
+        self.assertIn('NOSTOP (1)', self.printed([ask, {**stop, 'turn': 'b'}], 'my project'))
+        self.assertNotIn('CRASH', self.printed([ask, {**stop, 'error': 'KeyError x'}], 'my project'))
+        self.assertIn('CRASH (1)', self.printed([ask, {**stop, 'error': 'KeyError x'}], 'other'))
 
     def test_audit_survives_damaged_rows(self):
         folder = self.home / 'log'
@@ -667,7 +761,7 @@ class RuleTests(unittest.TestCase):
                 self.row('codex', 'two', now, 'x1'), self.row('codex', 'parent', now, 'x2', child='two'),
                 self.row('agy', 'three', now, 'g1', action='C:\\w\\g.py'), self.row('agy', 'root', now, 'g2', child='three', action='c:/w/h.py'),
                 self.row('agy', 'three', now, 'g4', action='C:\\w\\h.py')]
-        begin = [{**self.row(agent, 'zero', now - 60_000, 'z'), 'event': 'SessionStart'} for agent in ('claude', 'codex', 'agy')]
+        begin = [{**self.row(agent, name, now - 60_000, 'z'), 'event': 'SessionStart'} for agent, *names in (('claude', 'zero', 'one', 'fork'), ('codex', 'zero', 'two'), ('agy', 'zero', 'three')) for name in names]
         return [*begin, *(row for row in rows if row['call'] not in left_out)]
 
     def test_audit_finds_edits_that_no_hook_logged(self):
@@ -676,6 +770,38 @@ class RuleTests(unittest.TestCase):
         found = self.compare(self.logged(now, 'c2', 'x2', 'g1'), now - 120_000)
         self.assertEqual({'claude': 'c2.py', 'codex': 'x2.py', 'agy': 'C:\\w\\g.py'}, {agent: items[0][1].split('first: ')[1] for agent, items in found.items()})
         self.assertEqual([['NOHOOK']] * 3, [[kind for kind, _ in items] for items in found.values()])
+
+    def test_audit_names_a_session_without_a_start(self):
+        now, cwd = self.sessions(), str(self.project)
+        quiet = lambda day: {'timestamp': f'2026-12-{day}T07:00:00.000Z', 'cwd': cwd, 'message': {'content': 'hi'}}
+        self.records('.claude/projects/p/quiet.jsonl', {'type': 'summary'}, quiet(27))
+        self.records('.claude/projects/p/older.jsonl', quiet(26), quiet(27))
+        self.records('.codex/sessions/rollout-guard.jsonl', {'timestamp': '2026-12-27T07:00:00.000Z', 'type': 'session_meta', 'payload': {'id': 'guard', 'cwd': cwd, 'source': {'subagent': {'other': 'guardian'}}}})
+        self.records('.gemini/antigravity-cli/brain/kid/.system_generated/logs/transcript.jsonl', {'created_at': '2026-12-27T07:00:00Z', 'type': 'USER_INPUT'})
+        rows = self.logged(now)
+        kid = {**self.row('agy', 'three', now, 'k', child='kid'), 'event': 'SessionStart'}
+        self.assertEqual({'claude': [('NOSTART', 'no SessionStart in the log, no log lines')], 'codex': [], 'agy': []}, self.compare([*rows, kid], now - 120_000))
+        self.assertEqual([('NOSTART', 'no SessionStart in the log, no log lines')], self.compare(rows, now - 120_000)['agy'])
+        late = [row for row in rows if not (row['event'] == 'SessionStart' and row['session'] == 'two')]
+        self.assertEqual([('NOSTART', 'no SessionStart in the log, 2 log lines')], self.compare(late, now - 120_000)['codex'])
+        self.assertEqual(['NOHOOK'], [kind for kind, _ in self.compare([row for row in late if row['call'] != 'x1'], now - 120_000)['codex']])
+        self.assertEqual([], self.compare([row for row in rows if row['agent'] != 'claude'], now + 1)['claude'])
+
+    def test_audit_reads_moved_and_usual_folders(self):
+        now = self.sessions()
+        shutil.copytree(self.home / '.claude', self.home / 'moved')
+        self.records('moved/projects/p/far.jsonl', {'timestamp': '2026-12-27T07:00:00.000Z', 'message': {'content': [{'type': 'tool_use', 'name': 'Edit', 'id': 'c9', 'input': {'file_path': 'far.py'}}]}})
+        self.records('moved-codex/sessions/rollout-far.jsonl', {'timestamp': '2026-12-27T07:00:00.000Z', 'type': 'session_meta', 'payload': {'id': 'far'}})
+        self.assertEqual([], self.compare(self.logged(now), now - 120_000)['claude'])
+        with patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.home / 'moved'), CODEX_HOME=str(self.home / 'moved-codex')):
+            found = self.compare(self.logged(now), now - 120_000)
+            self.assertEqual([('NOHOOK', '1 edits without a hook record, first: far.py')], found['claude'])
+            self.assertEqual(['NOSTART'], [kind for kind, _ in found['codex']])
+            with patch.object(hook_audit, 'HOME', self.home):
+                self.assertIn('claude: 4 edits in ', hook_audit.unlogged(self.logged(now), 'claude', now - 120_000, now + 1)[0])
+        with patch.dict(os.environ, CODEX_HOME=str(self.home / '.codex')):
+            late = [row for row in self.logged(now) if not (row['event'] == 'SessionStart' and row['session'] == 'two')]
+            self.assertEqual(['NOSTART'], [kind for kind, _ in self.compare(late, now - 120_000)['codex']])
 
     def test_audit_is_not_fooled_by_an_extra_or_unnamed_record(self):
         now = self.sessions()
@@ -745,8 +871,8 @@ class RuleTests(unittest.TestCase):
 
     def test_audit_shows_every_way_through_the_research_gate(self):
         edit = lambda turn, **more: {'agent': 'agy', 'session': 's', 'turn': turn, 'event': 'PreToolUse', 'end': 1, 'decision': 'passed', **more}
-        no = {'decision': 'refused', 'rule': 'research'}
-        rows = [edit('a', **no), edit('a', **no), edit('a', research='claim'), edit('b', **no), edit('c', research='delegated')]
+        no, first = {'decision': 'refused', 'missing': ['research', 'named']}, {'decision': 'refused', 'rule': 'research', 'missing': ['research']}
+        rows = [edit('a', **no), edit('a', **first), edit('a', research='claim'), edit('b', **no), edit('c', research='delegated')]
         self.assertIn('edits refused 3, let through by a lookup 0, by `Nguồn cũ` 1, delegated 1; requests with a refusal 2', '\n'.join(hook_audit.outcomes(rows, 'agy')))
 
 

@@ -30,6 +30,7 @@ The files show the status. If there is no `plan.md`, only the spec is complete. 
 | [004-enforce-icm-load](004-enforce-icm-load/spec.md) | Complete. It replaces the part of spec 002 about `icm-architect` |
 | [005-independent-hook-doctor](005-independent-hook-doctor/spec.md) | Complete. It makes the hook doctor independent of the suites of the hooks |
 | [006-fix-icm-defects](006-fix-icm-defects/spec.md) | Complete. It adds the structure check, the new step limit and the use of `LSP` |
+| [007-correct-hook-log](007-correct-hook-log/spec.md) | Complete. It corrects the hook log and its audit |
 
 ## Broken on purpose
 A Spec Kit step can use more than 8,000 tokens, also without its skill. The last phases need the constitution, the spec, the plan and the tasks together. Keep these files short.

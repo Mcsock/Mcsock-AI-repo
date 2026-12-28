@@ -22,7 +22,7 @@ REPO = Path(__file__).resolve().parent.parent
 SKILLS = placed('.claude/skills')
 STATE = Path.home() / '.local/state/mcsock-agent/hooks'
 LOG = STATE.with_name('log')
-FACTS, CLOCK = {}, {}
+FACTS, CLOCK, LOST = {}, {}, {}
 SETTINGS = placed('.claude/settings.json')
 SHELVES = ('skills', 'design', 'mcp-servers', 'tools')
 CODE_SKILLS = ('karpathy-guidelines', 'ponytail')
@@ -190,8 +190,8 @@ def logged(agent, event, data, work, version=None):
         try:
             LOG.mkdir(parents=True, exist_ok=True)
             append(path, {**head, **row})
-        except Exception:
-            return
+        except Exception as error:
+            LOST[session] = error
 
     try:
         about = {'agent': agent, 'event': event, 'session': session, 'cwd': data.get('cwd'), 'action': action(data),
@@ -224,7 +224,28 @@ def logged(agent, event, data, work, version=None):
         write({'end': 1, 'ms': round((time.perf_counter() - clock) * 1000), 'decision': decision, **FACTS, **({'reason': hide(reason)[:800]} if reason else {})})
 
 
+def log_lost(agent, out):
+    for session, error in LOST.items():
+        told = mark(session, 'log lost')
+        try:
+            if told.exists():
+                continue
+            set_mark(told)
+        except OSError:
+            pass
+        said = f'The {agent} rule hook could not write its log in {LOG}, so the audit misses this work: {type(error).__name__}: {hide(str(error))[:200]}'
+        print(said, file=sys.stderr)
+        if agent != 'agy':
+            out = {**(out or {}), 'systemMessage': '\n'.join(filter(None, ((out or {}).get('systemMessage'), said)))}
+    return out
+
+
 def answer(agent, handle, event=None, version=None):
+    LOST.clear()
+    return log_lost(agent, reply(agent, handle, event, version))
+
+
+def reply(agent, handle, event, version):
     try:
         data = json.loads(sys.stdin.buffer.read())
         if not isinstance(data, dict):

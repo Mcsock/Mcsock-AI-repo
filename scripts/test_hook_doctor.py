@@ -222,11 +222,18 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual('SKIP', doctor.differences('claude', {('tool', 'Write'): {'content'}}, {})[0])
 
     def test_codes_that_no_real_session_showed(self):
-        rows = [{'agent': 'claude', 'event': 'PreToolUse', 'decision': 'refused', 'missing': ['asd-ste100']}, {'agent': 'agy', 'event': 'Stop', 'decision': 'reminded', 'left': ['tests']}]
+        rows = [{'agent': 'claude', 'event': 'PreToolUse', 'decision': 'refused', 'missing': ['asd-ste100']}, {'agent': 'agy', 'event': 'Stop', 'decision': 'reminded', 'files': [], 'left': ['tests']}]
         self.assertNotIn('GATE-STE', doctor.unseen(rows, 'claude'))
         self.assertIn('GATE-ICM', doctor.unseen(rows, 'claude'))
         self.assertNotIn('STOP-TEST', doctor.unseen(rows, 'agy'))
         self.assertIn('GATE-STE', doctor.unseen(rows, 'agy'))
+
+    def test_the_older_hook_set_does_not_count_as_seen(self):
+        old = [{'agent': 'claude', 'event': 'PreToolUse', 'decision': 'refused', 'rule': 'steps', 'missing': ['ponytail']}, {'agent': 'claude', 'event': 'Stop', 'decision': 'reminded', 'left': ['tests']}]
+        self.assertEqual([*doctor.KINDS], doctor.unseen(old, 'claude'))
+        first = {'agent': 'claude', 'event': 'PreToolUse', 'decision': 'refused', 'rule': 'named', 'missing': ['named', 'icm-architect']}
+        self.assertEqual({'GATE-NAMED', 'GATE-ICM'}, {*doctor.KINDS} - {*doctor.unseen([first], 'claude')})
+        self.assertNotIn('GUARD-UPSTREAM', doctor.unseen([{**first, 'rule': 'upstream', 'missing': []}], 'claude'))
 
 
 if __name__ == '__main__':

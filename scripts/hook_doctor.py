@@ -1542,6 +1542,27 @@ def safe_log_content(a):
         assert word not in text, f'expected a log without private text, got {word[:12]!r} in it'
 
 
+@case('If the hook cannot write the log, it MUST tell the user one time for each session', home='repo')
+def safe_log_failed_write(a):
+    before = a.ask_write('a.py', 'x = 1\n')
+    refused(before)
+    folder = a.box.home / '.local/state/mcsock-agent/log'
+    shutil.rmtree(folder)
+    folder.write_text('', encoding='utf-8')
+    a.trace.clear()
+    a.ask_write('a.py', 'x = 1\n')
+    assert json.dumps(before)[1:-1] in a.trace[0] or before in a.trace[0], f'expected the same refusal without a log, got {a.trace[0][-300:]}'
+    assert a.box.agent == 'agy' or '"systemMessage"' in a.trace[0], f'expected a message for the user, got {a.trace[0][-300:]}'
+    again = a.ask_write('a.py', 'x = 1\n')
+    assert again == before, f'expected the same refusal without a second message, got {again}'
+    assert len(a.problems) == 1, f'expected one message in stderr for the session, got {a.problems}'
+    a.new_session()
+    a.ask_write('a.py', 'x = 1\n')
+    assert len(a.problems) == 2, f'expected one message in stderr for each session, got {a.problems}'
+    assert all('exit 0' in text and 'the audit misses this work' in text for text in a.problems), f'expected only the message about the log, got {a.problems}'
+    a.problems.clear()
+
+
 @case('the hook MUST immediately give the correct name and the way to load it', 'It MUST NOT give the content of the skill')
 def start_named_skill(a):
     a.request('dùng skill ponytail cho việc này')
@@ -1975,6 +1996,8 @@ BREAKS = [
     (('stop_named_line',), CORE, 'left = [name for name in unloaded if not rules.declared(said, name)]', 'left = unloaded'),
     (('stop_named_run_from_claude',), AGY, 'lean.items_in = lambda data: []', 'pass'),
     (('safe_log_content',), RULES, 'def hide(text):\n', 'def hide(text):\n    return text\n', ('codex', 'agy')),
+    (('safe_log_failed_write',), RULES, 'LOST[session] = error', 'return'),
+    (('safe_log_failed_write',), RULES, 'set_mark(told)', 'pass'),
 ]
 
 
@@ -2016,8 +2039,8 @@ def unseen(rows, agent):
     gate, stop = set(), set()
     for row in rows:
         if row.get('agent') == agent and row.get('decision') == 'refused':
-            gate.update(row.get('missing') or [], [row.get('rule')])
-        elif row.get('agent') == agent and row.get('decision') == 'reminded':
+            gate.update(hook_audit.steps(row))
+        elif row.get('agent') == agent and row.get('decision') == 'reminded' and 'files' in row:
             stop.update(row.get('left') or [])
     return [name for name, marks in KINDS.items() if not marks & (stop if name.startswith('STOP') else gate | stop & {'upstream'})]
 

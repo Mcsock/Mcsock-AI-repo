@@ -372,7 +372,7 @@ def gate(data, edits):
         if not missing:
             break
     if missing:
-        rules.FACTS.update(rule=missing[0], missing=missing)
+        rules.FACTS['missing'] = missing
         shown = [step for step in missing if step != 'named' or not any(item['name'] in missing for item in items)]
         return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
                                        'permissionDecisionReason': '\n'.join(reason(data, step) for step in shown)}}

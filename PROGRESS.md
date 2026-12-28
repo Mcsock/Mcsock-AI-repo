@@ -14,7 +14,7 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - A call of `LSP` counts for a plugin with a language server (constitution 8.0.0). The research check is fast after long output. The Claude hooks and the doctor use `CLAUDE_CONFIG_DIR`.
 - `pyright` finds 188 errors in `scripts/`: 2 real defects and 186 that are noise. The two defects are corrected and have a test. The number did not change, because `pyright` does not understand the two corrections.
 - `GATE-ICM` refused a new `CONTEXT.md` in a real session of Codex and of Antigravity on 2026-12-28 ([evidence](specs/006-fix-icm-defects/research.md)).
-- The hook code is live for the three agents. The owner approved the six Codex hooks on 2026-12-28, and `LIVE-TRUST` passes. The global rules on this computer are the same as `personal-config/`.
+- The hook code is live for the three agents. The owner approved the six Codex hooks of spec 007 on 2026-12-28, and `LIVE-TRUST` passes. The global rules on this computer are the same as `personal-config/`.
 - `GATE-STE` and `STOP-STE` ([spec 003](specs/003-enforce-ste-documents/spec.md)) are live for the three agents. An agent must load `asd-ste100` before it adds text to a document. The tests pass, and each new behavior has a test that fails without it.
 - `GATE-ICM` and `STOP-ICM-LOAD` ([spec 004](specs/004-enforce-icm-load/spec.md)) are live for the three agents. An agent must load `icm-architect` before it creates a structure file, for example a `CONTEXT.md` or a document in a new folder. The same functions serve the two skills. The tests pass, and each new behavior has a test that fails without it.
 - At the end of the turn, the hook now also sees an `.md` file that the agent moved and committed in the same turn. Before this fix, it did not see that file.
@@ -25,8 +25,13 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - Stop now also checks work that another Stop hook (for example `/goal`) continues. Before this fix, that work had no check. The tests pass for the three agents.
 - The code tools are installed: `pyright`, `typescript-language-server`, `clangd`, `ast-grep` and `fast-anything`. The three LSP plugins of Anthropic are on in Claude Code. In a sample project, each language server found an error on purpose and the uses of a function. The rules for bug fixes now use them ([installation](_shared/agent-install.md#code-tools)).
 - The owner increased the size limit of the global rule files from 8,000 bytes to 32 KiB, the default limit of Codex. The limit is in `test_profiles_and_budget`. The test measures each file alone. Codex adds the sizes of all its `AGENTS.md` files.
+- The hook log and its audit are correct ([spec 007](specs/007-correct-hook-log/spec.md), constitution 9.0.0). A refusal names each missing step, and the audit counts each step. LOOP counts each step separately. The audit finds a missing SessionStart (`NOSTART`) and a request without a Stop (`NOSTOP`). It also reads `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. If the hook cannot write the log, it tells the user one time for each session. No rule changed its decision. Old log files stay readable. On the real log, the counts are equal to a direct count of the log lines.
 
 ## Open uncertainties
+- The message about a failed log write was tested with simulated events, not in a real session. Antigravity shows it only in stderr.
+- We know no record of an interruption in Antigravity. Thus an interrupted request there shows as `NOSTOP`.
+- `GATE-SKILL` has no refusal in a real session of Claude Code with the current hook set. In Antigravity, it has one.
+- Nobody marked the 20 items of [the checklist](specs/007-correct-hook-log/checklists/log-and-audit.md) for the requirements of spec 007. They are for a reviewer.
 - In a chat of the desktop app, we saw `pyright-lsp` and `typescript-lsp`. We did not see `clangd-lsp` there.
 - Nobody marked the 19 items of [the checklist](specs/006-fix-icm-defects/checklists/check-and-hooks.md) for the requirements of spec 006. They are for a reviewer.
 - If a shell command changes a file, the language server can still use the old text. Run `pyright` for the final result.
@@ -44,13 +49,12 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - Antigravity hooks: a passed test, a run that Claude started and the Antigravity app were not seen in a real session.
 
 ## Known defects
-- A failed log write shows no message. The audit does not find each missing Stop or SessionStart.
-- Agent Doctor, `sync-personal-config.ps1` and `hook_audit.py` use only the usual config folders.
+- Agent Doctor and `sync-personal-config.ps1` use only the usual config folders.
 
 ## Next actions
 1. Do the steps "Real session" of [the quickstart](specs/002-load-named-skills/quickstart.md) for each agent.
-2. Do the work in [todo.md](todo.md): the hook log and the check of `demolab`.
+2. Do the work in [todo.md](todo.md): the check of `demolab` and the examination of the important hooks.
 3. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.
 
-Known audit entries from 2026-12-27: EARLY 12, UNREAD 1 (`codex-hook-test`), NOBASE 1.
+Known audit entries on 2026-12-28: EARLY 3, UNREAD 1 (`local ai`), OPEN 10, NOSTART 1 (Antigravity session `66c07e17`).
 Sample projects, not committed, are next to this repo: `../hook-sample`, `../hook-sample-agy`, `../hook-sample-codex-a`, `../hook-sample-codex-b`.

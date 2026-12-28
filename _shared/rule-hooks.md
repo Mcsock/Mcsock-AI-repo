@@ -137,15 +137,15 @@ python -X utf8 scripts/hook_doctor.py
 
 The hooks of the three agents write to `~/.local/state/mcsock-agent/log/`. There is one file for each day, agent and session. Each run writes two lines with the same `id`:
 - The start line has the project folder, tool, short action, call id and transcript path.
-- The end line has `decision`, `rule`, evidence, `ms` and `error`.
+- The end line has `decision`, evidence, `ms` and `error`. A refusal names each missing step in `missing`. Only a refusal for an upstream file has `rule: upstream`.
 
-The evidence shows the code files, the missing steps (`missing`), the skills that are not installed (`absent`) and the snapshot. For named items, it shows the names in the request (`named`) and the names that did not start (`unloaded`). At Stop, it shows the changed files, the tests and the open items. It shows `linter: failed` if the linter did not run.
+The evidence shows the code files, the skills that are not installed (`absent`) and the snapshot. For named items, it shows the names in the request (`named`) and the names that did not start (`unloaded`). At Stop, it shows the changed files, the tests and the open items. It shows `linter: failed` if the linter did not run.
 
 Do this review after you work in other projects:
 
 1. Run [hook_audit.py](../scripts/hook_audit.py) with the number of days. You can add a part of a project path.
-2. Make sure that the data is complete. Read the lines below "Edits in the session records". They compare the edits in the session files with the log. The correct result is `0 without a hook record`. Find the reason for each NOHOOK, EARLY, UNREAD and NOSTOP. The audit does not include edits from the last minute.
-3. Read the result of each rule: reminded, open, settled, or not checked again because the turn was interrupted. These numbers do not show if a reminder was correct. The hook doctor names the codes that never refused or reminded in a real session.
+2. Make sure that the data is complete. Read the lines below "Edits in the session records". They compare the edits in the session files with the log. The correct result is `0 without a hook record`. Find the reason for each NOHOOK, NOSTART, EARLY, UNREAD and NOSTOP. The audit does not include edits from the last minute.
+3. Read the line of each project. `refused` is the number of refusals, and `refused:<step>` is the number of refusals that name this step. Thus the sum of the steps can be larger. Then read the result of each rule: reminded, open, settled, or not checked again because the turn was interrupted. These numbers do not show if a reminder was correct. The hook doctor names the codes that never refused or reminded in a real session.
 4. Before you remove a rule, read its reminders (`reason` in the log) with the transcript. Count the incorrect reminders.
 5. For each suspect, open the transcript that its log line names. Then select one result: real error, false reminder or justified.
 6. For a real error or a hook defect, write a test that fails. Then correct the hook.
@@ -154,20 +154,24 @@ Do this review after you work in other projects:
 |---|---|
 | CRASH, CUT | The hook failed and showed a warning (CRASH), or it did not finish (CUT). The call passed without a check |
 | NOHOOK | A session on this computer has edits that are not in the log. The hooks were off or did not run, or a log file is lost |
+| NOSTART | The session started after the installation of the hooks, but the log has no SessionStart for it |
 | EARLY | The edits are older than the first log line of that agent. They are from before the installation, or older log files are gone |
 | UNREAD | The log has edits of a session, but no session file shows them. The file was moved or removed, or its format changed |
-| NOSTOP | Code changed, but there was no Stop for one hour. The turn was interrupted, or the Stop hook did not run |
+| NOSTOP | A request has no Stop, and a later request came or the session was quiet for one hour. If the session file shows an interruption, the audit does not name the request. If code changed, it always names the turn |
 | BLIND, NOBASE | The hook had no transcript, no Git state or no snapshot for its check |
 | OPEN | The turn ended after a reminder, and items were still open |
-| LOOP | The hook refused three times in sequence. This can be a false refusal |
+| LOOP | The same step was missing in three refusals, and no code edit passed between them. For `named`, the three refusals are in one request. This can be a false refusal |
 | SLOW | A check took more than 3 seconds, or Stop took more than 20 seconds |
 
 - The log stays on this computer for 60 days. Claude Code keeps its session files for a minimum of 30 days by default. Do the review in that time.
-- The audit does not find a missing SessionStart. It does not find a missing Stop in a turn without code edits. It does not find a session that has no file and no log line.
-- The audit reads only the default folders of the agents, not `CODEX_HOME` or `CLAUDE_CONFIG_DIR`.
+- The audit does not find a session that has no file and no log line. It does not examine the start of a subagent.
+- NOSTOP can be incorrect in three cases. The agent waited more than one hour for an answer, the API failed, or the owner interrupted Antigravity. The audit knows no record of an interruption in Antigravity.
+- In Antigravity, the hook identifies a request by its text. If the same text comes again, a missing Stop can stay hidden.
+- The audit reads the usual folders of the agents. It also reads `CLAUDE_CONFIG_DIR` and `CODEX_HOME`, if they have a value when you run it.
+- The audit also reads log lines from before 2026-12-28. Their `rule` shows only the first missing step, and the audit uses `missing`. The labels `steps` and `request` come from the older hook set.
 - The log has no file content, heredoc text or tool output. It does not include the comments that a refusal quotes.
 - The hook hides tokens, passwords, URL queries and similar values by pattern. A secret with an unusual format can stay in the log.
-- The log takes approximately 2 ms for each call. A failed log write does not change the decision of a hook.
+- The log takes approximately 2 ms for each call. A failed log write does not change the decision of a hook. The hook tells the user one time for each session. Antigravity shows this message only in stderr.
 
 ## Limits
 
@@ -186,7 +190,7 @@ Named items:
 - A skill that is not in an ICM table has no short forms. For `game-recon`, "recon" does not count.
 - A short form of a new repo can be a usual phrase. If the hook then reminds incorrectly, add that phrase to `COMMON`.
 - The hook ignores a name in a path, a link, a code block or pasted text with tags.
-- The hook uses `CLAUDE_CONFIG_DIR` and `CODEX_HOME` if they have a value. Its state and its log stay in the home folder. `hook_audit.py` reads only the usual folders.
+- The hook uses `CLAUDE_CONFIG_DIR` and `CODEX_HOME` if they have a value. Its state and its log stay in the home folder. `hook_audit.py` reads the usual folders and these two.
 - The hook does not know a plugin that only the desktop app supplies. For an item in the table of `mcp-servers/`, it still sees a call of the server.
 - If one call does not show all of an entry file, write the `Chưa nạp:` line.
 

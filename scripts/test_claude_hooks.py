@@ -554,7 +554,7 @@ class ClaudeTests(unittest.TestCase):
         a.load('ponytail')
         a.skim()
         self.assertIsNotNone(a.ask(*calls[0]), 'a failed, partial or different load does not count')
-        self.assertEqual([[STE]] * 5, [row['missing'] for row in self.rows(a) if row.get('rule') == STE])
+        self.assertEqual([[STE]] * 5, [row['missing'] for row in self.rows(a) if STE in row.get('missing', [])])
         a.load()
         for call in calls:
             self.assertIsNone(a.ask(*call), call)
@@ -612,7 +612,7 @@ class ClaudeTests(unittest.TestCase):
         a.load('ponytail')
         a.skim(ICM)
         self.assertIsNotNone(a.ask(*calls[0]), 'a failed, partial or different load and a line do not count')
-        self.assertEqual([[ICM]] * 7, [row['missing'] for row in self.rows(a) if row.get('rule') == ICM])
+        self.assertEqual([[ICM]] * 7, [row['missing'] for row in self.rows(a) if ICM in row.get('missing', [])])
         a.load(ICM)
         for call in calls:
             self.assertIsNone(a.ask(*call), call)
@@ -1184,7 +1184,7 @@ class ClaudeTests(unittest.TestCase):
         self.assertRaisesRegex(AssertionError, 'disableAllHooks', box.setup, 'check')
 
     def test_safe_log(self):
-        a = self.player()
+        a = self.fresh()
         a.start('startup')
         a.request('a prompt with secretword')
         a.ask_write('b.py', 'x = 1  # secretword\n')
@@ -1197,6 +1197,7 @@ class ClaudeTests(unittest.TestCase):
         self.assertEqual((a.fired, begun), (len(begun), ended))
         self.assertNotIn('secretword', text)
         self.assertEqual({'refused', 'reminded'}, {row['decision'] for row in rows if 'end' in row} - {'passed', 'context'})
+        self.assertEqual([(['research', *doctor.SKILLS], None)], [(row.get('missing'), row.get('rule')) for row in rows if row.get('decision') == 'refused'])
 
     def audit(self, a):
         done = subprocess.run([sys.executable, '-B', '-X', 'utf8', str(doctor.HERE / 'hook_audit.py'), '1', a.project.name],

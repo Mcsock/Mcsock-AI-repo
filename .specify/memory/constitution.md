@@ -108,7 +108,7 @@ In this section, a change to a file MUST count if it comes from a file edit tool
 - **SAFE-OUTPUT**: Each run MUST end with exit code 0. It MUST print the correct JSON for that agent, or nothing. If the hook fails, the error MUST show in a warning or in stderr.
 - **SAFE-INPUT**: Incorrect input MUST NOT cause a refusal. The hook MUST write it to the log as an error.
 - **SAFE-SPEED**: The check before an edit MUST take less than 3 seconds when the computer does no other work.
-- **SAFE-LOG**: Each run MUST have a start line and an end line in the log. The hook MUST hide tokens and passwords with a known format in a command. Quoted comments, file content and chat content MUST NOT go into the log.
+- **SAFE-LOG**: Each run MUST have a start line and an end line in the log. If the hook cannot write the log, it MUST tell the user one time for each session. The hook MUST hide tokens and passwords with a known format in a command. Quoted comments, file content and chat content MUST NOT go into the log.
 - **SAFE-INSTALL**: Install and uninstall MUST NOT change other hooks and settings of the user.
 
 ### V. The live hooks are the tested hooks
@@ -155,4 +155,4 @@ This constitution has priority over the hook guides and the hook code. If they d
 - **Version**: MAJOR if you remove a code or change its meaning. MINOR if you add a code or a section. PATCH if you change only the words.
 - **Compliance**: Each change to hook code MUST include the result of the doctor. Do not make a rule weaker to get a pass.
 
-**Version**: 8.0.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-28
+**Version**: 9.0.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-28

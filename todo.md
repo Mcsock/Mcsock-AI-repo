@@ -2,13 +2,6 @@
 
 This file lists the open work that the owner asked to record on 2026-12-27. When an item is complete, delete it and record the result in [PROGRESS.md](PROGRESS.md).
 
-## Hook log: do Spec Kit again
-
-- [ ] Start a new feature with `/speckit-specify`. Then do all the phases to `/speckit-converge`.
-  - Defect: if an edit has more than one missing step, `rule` in the log shows only the first one. Thus a refusal by `GATE-ICM` can have the label `named`. The field `missing` is correct. The code is in `scripts/claude_hooks.py`, at `rules.FACTS.update(rule=missing[0], missing=missing)`.
-  - Also find the effect on `scripts/hook_audit.py` and `scripts/hook_doctor.py`, because they read `rule`.
-  - In `/speckit-clarify`, ask the owner if the feature must include the log defects in [PROGRESS.md](PROGRESS.md#known-defects).
-
 ## Possible new repo: demolab
 
 - [ ] Examine [google-gemini/demolab](https://github.com/google-gemini/demolab) and tell the owner if this repo must include it. GitHub describes it as "Skills, prompts, and scripts used to build and reproduce Gemini model demos". Its license is Apache-2.0.
@@ -19,7 +12,7 @@ This file lists the open work that the owner asked to record on 2026-12-27. When
 
 ## Important hooks: examine them with Spec Kit
 
-The owner asked for this on 2026-12-28. The hooks operate well, thus make only small corrections. Correct a defect only with evidence, and use Spec Kit for the correction. Start after the hook log is complete, because the log gives the evidence.
+The owner asked for this on 2026-12-28. The hooks operate well, thus make only small corrections. Correct a defect only with evidence, and use Spec Kit for the correction. The hook log is complete ([spec 007](specs/007-correct-hook-log/spec.md)), and it gives the evidence.
 
 - [ ] Start a new feature with `/speckit-specify`. Then do all the phases to `/speckit-converge`.
   - First priority: the codes that load `karpathy-guidelines` and `ponytail`. These are `GATE-SKILL` and `START-SKILL`. Spec 002 changed them, but no spec examined them fully.
