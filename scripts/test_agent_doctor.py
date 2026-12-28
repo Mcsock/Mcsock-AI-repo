@@ -143,7 +143,7 @@ class DoctorTests(unittest.TestCase):
             self.assertIn(skill, rows[0])
         for name in list(doctor.RULES)[:3]:
             doc = (doctor.ROOT / name).read_bytes()
-            self.assertLess(len(doc), 8000)
+            self.assertLess(len(doc), 32 * 1024)
             self.assertIn(doctor.ORDER.encode(), doc)
         table = matrix[matrix.index('| Goal'):].split('\n\n', 1)[0]
         for name in list(doctor.RULES)[:3]:

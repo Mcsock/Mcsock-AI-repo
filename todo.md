@@ -31,6 +31,7 @@ The defects come from an audit of commit `7fb9aedfe`.
 - [ ] Start a new feature with `/speckit-specify`. Then do all the phases to `/speckit-converge`.
   - Defect: if an edit has more than one missing step, `rule` in the log shows only the first one. Thus a refusal by `GATE-ICM` can have the label `named`. The field `missing` is correct. The code is in `scripts/claude_hooks.py`, at `rules.FACTS.update(rule=missing[0], missing=missing)`.
   - Also find the effect on `scripts/hook_audit.py` and `scripts/hook_doctor.py`, because they read `rule`.
+  - Another defect: a call of the `LSP` tool does not count as a load of `pyright-lsp`, `typescript-lsp` or `clangd-lsp`. If the owner names one of them, `GATE-NAMED` refuses the edit until the agent writes the `Chưa nạp:` line. The code is in `scripts/rule_hooks.py`, at the kind `plugin`.
   - In `/speckit-clarify`, ask the owner if the feature must include the log defects in [PROGRESS.md](PROGRESS.md#known-defects).
 
 ## Possible new repo: demolab
@@ -40,15 +41,3 @@ The defects come from an audit of commit `7fb9aedfe`.
   - Find its size, its dependencies and the date of its last change.
   - Examine its skills with `skillspector` before an installation.
   - If the answer is yes, find the correct shelf. Then use the steps to add a vendored repo.
-
-## Possible new code tools
-
-The owner did not decide on these tools yet. Ask the owner before you install one. No tool is installed.
-
-- [ ] Language servers for Claude Code. The [plugins](https://code.claude.com/docs/en/plugins/code-intelligence.md) of Anthropic show errors after each edit and find symbols. A plugin does not include its server.
-  - `pyright-lsp` for Python: install `pyright` with npm.
-  - `typescript-lsp` for JavaScript and TypeScript: install `typescript-language-server` and `typescript` with npm.
-  - `clangd-lsp` for C and C++: install `clangd`.
-  - Add an error on purpose and make sure that Claude sees it in the desktop app. The guide tells only that the plugins operate in terminal sessions.
-- [ ] [ast-grep](https://github.com/ast-grep/ast-grep): a CLI that finds and changes code by its structure. The three agents can use it. The npm package is `@ast-grep/cli`.
-- [ ] [fast-anything](https://github.com/EL4CTEO/fast-anything): a CLI that finds slow code and measures a change. The npm package is `@el4cteo/fast-anything`. The project started in November 2026. Thus examine it again before an installation.

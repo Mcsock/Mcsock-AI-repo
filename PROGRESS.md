@@ -19,8 +19,12 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - Our documents obey ASD-STE100. `check-icm.ps1` runs the linter of the `asd-ste100` skill on them.
 - The hook doctor ([spec 005](specs/005-independent-hook-doctor/spec.md)) now has its own cases. They come from the constitution, not from the suites. Its option `--prove` breaks the hook code on purpose, and the cases find each break. The cases include a Git worktree of this repo, a clone and a different project. They found defects there, and the hook code is now corrected. The cases show no open defect in `GATE-STE`, `STOP-STE`, `GATE-ICM` and `STOP-ICM-LOAD` for the three agents.
 - Stop now also checks work that another Stop hook (for example `/goal`) continues. Before this fix, that work had no check. The tests pass for the three agents.
+- The code tools are installed: `pyright`, `typescript-language-server`, `clangd`, `ast-grep` and `fast-anything`. The three LSP plugins of Anthropic are on in Claude Code. In a sample project, each language server found an error on purpose and the uses of a function. The rules for bug fixes now use them ([installation](_shared/agent-install.md#code-tools)).
+- The owner increased the size limit of the global rule files from 8,000 bytes to 32 KiB, the default limit of Codex. The limit is in `test_profiles_and_budget`. The test measures each file alone. Codex adds the sizes of all its `AGENTS.md` files.
 
 ## Open uncertainties
+- In a chat of the desktop app, we saw only `pyright-lsp`. We did not see `typescript-lsp` or `clangd-lsp` there.
+- `pyright` finds 188 old type errors in `scripts/`. Nobody examined them.
 - No test on a second computer. CLIs, MCP servers and Antigravity plugins need a manual installation there.
 - No test of the REA 7.0.0 migration. No byte comparison of the vendored repos with upstream.
 - No test with the real `agy` of `/gemini:rescue` through its subagent, the Gemini adversarial review or the Gemini review gate.
@@ -42,7 +46,7 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 
 ## Next actions
 1. Do the steps "Real session" of [the quickstart](specs/002-load-named-skills/quickstart.md) for each agent.
-2. Do the work in [todo.md](todo.md): the ICM defects, the hook log, the check of `demolab` and the possible code tools.
+2. Do the work in [todo.md](todo.md): the ICM defects, the hook log and the check of `demolab`.
 3. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.
 
 Known audit entries from 2026-12-27: EARLY 12, UNREAD 1 (`codex-hook-test`), NOBASE 1.

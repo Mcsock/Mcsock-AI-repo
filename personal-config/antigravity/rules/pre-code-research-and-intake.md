@@ -35,6 +35,15 @@ description: "Resolve material gaps before implementation."
 - After the change, run `scripts/ste-lint.py` of that skill on the file. The result must be zero hard violations.
 - This rule does not apply to quotes, marketing text or a document for which the user names another language or style.
 
+### Bug fixes
+- These rules apply to Python, JavaScript, TypeScript, C and C++.
+- Before the edit, find the definition of the symbol and each place that uses it.
+- After the last edit, run the type checker on each changed file. Do this before you run the tests.
+- Use `pyright <file>` for Python, `tsc --noEmit` for a TypeScript project and `clangd --check=<file>` for C and C++.
+- Correct the errors that your edit caused. Do not correct old errors, unless the request names them.
+- If the type checker is missing, tell the user one time and continue.
+- A clean type check does not show that the bug is gone. Reproduce the bug and run the tests.
+
 ### Large projects
 - A project is large if it has 50 code files, 5,000 lines of code or a `graphify-out/` folder.
 - Use `graphify` only in a large project. Run `graphify query` before a broad search.

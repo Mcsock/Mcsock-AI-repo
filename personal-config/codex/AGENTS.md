@@ -42,6 +42,15 @@ Do not load it for the standard source tree of a framework. Do not load it for a
 - After the change, run `scripts/ste-lint.py` of that skill on the file. The result must be zero hard violations.
 - This rule does not apply to quotes, marketing text or a document for which the user names another language or style.
 
+### Bug fixes
+- These rules apply to Python, JavaScript, TypeScript, C and C++.
+- Before the edit, find the definition of the symbol and each place that uses it.
+- After the last edit, run the type checker on each changed file. Do this before you run the tests.
+- Use `pyright <file>` for Python, `tsc --noEmit` for a TypeScript project and `clangd --check=<file>` for C and C++.
+- Correct the errors that your edit caused. Do not correct old errors, unless the request names them.
+- If the type checker is missing, tell the user one time and continue.
+- A clean type check does not show that the bug is gone. Reproduce the bug and run the tests.
+
 ### Large projects
 - A project is large if it has 50 code files, 5,000 lines of code or a `graphify-out/` folder.
 - Use `graphify` only in a large project. Run `graphify query` before a broad search.
@@ -66,10 +75,10 @@ Do not load it for the standard source tree of a framework. Do not load it for a
 
 | Goal | Use first | Verify |
 |---|---|---|
-| Quick fix | karpathy-guidelines, no-gold-plating, focused search | Reproduce and rerun the smallest check |
+| Quick fix | karpathy-guidelines, no-gold-plating, LSP or a type checker, focused search | Reproduce and rerun the smallest check |
 | Design | ui-ux-pro-max, one design guide, browser tools | Inspect the affected states and viewport sizes |
 | Backend | tdd, Context7 for unfamiliar APIs, graphify in large projects | Run targeted tests and review the diff |
-| Code performance | diagnosing-bugs, profiler for the project stack | Reproduce the slowdown and test the affected code path |
+| Code performance | diagnosing-bugs, `fast-anything` or the profiler for the project stack | Reproduce the slowdown and test the affected code path |
 | Game & RE | game-recon for asset work, format-specific tools | Check a copy and verify the original stays intact |
 | Research | research, first-party sources, relevant community evidence | Separate verified facts from hypotheses |
 | Desktop automation | agent-desktop-windows or chrome-devtools for browser tasks | Observe current state and confirm the result |
@@ -84,6 +93,7 @@ Reference budgets for each step: 500–1,500 for a question, 2,000–4,000 for a
 - Packs for tools and process: web-desktop-tools (browser audits, desktop, CLIs), dev-extra (TDD, research, planning, review).
 - Design assets are in `<MCSOCK_REPO>/design/`.
 - If these CLIs are in `~/.local/bin`, use them first: `rea`, `adb`, `apktool`, `rizin`, `objdump`, `graphify`, `um`, `specify`, `skillspector`, `agent-reach`, `cli-hub`.
+- To change the same code pattern in many places, use `ast-grep`. Read the matches before you apply the change with `-U`.
 - The `rea` MCP server is disabled. Use `rea.cmd`. Ask the user before you enable the server.
 
 ## 4. No Comments in Code

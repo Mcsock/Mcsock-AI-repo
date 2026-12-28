@@ -33,11 +33,36 @@ This does not install CLI tools or MCP servers. `-Check` shows which ones are mi
 - Claude Code hooks: run `python scripts/claude_hooks.py install`. Then start a new chat. If an update changes the tools or events that the hooks use, run it again. Read [rule-hooks.md](rule-hooks.md).
 - Agent Doctor does not install or check the hooks.
 - To use Codex or Gemini from Claude Code, install the CLIs and plugins. Read [anti-claudex](../anti-claudex/CONTEXT.md). Agent Doctor does not install them.
+- Code tools: read [Code tools](#code-tools).
 - For large projects, run `uv tool install graphifyy`. If it is missing, the hook only tells you.
 - To upgrade `graphifyy` after a `uv` installation, run `uv tool upgrade graphifyy`. After a `pip` installation, run `py -m pip install --user --upgrade graphifyy`.
 - To make the Antigravity, Codex and `~/.agents` installations smaller, run `scripts/optimize-agent-budget.ps1 -DryRun`. Read the result. Then run it without `-DryRun`.
 - For the config templates, run `scripts/sync-personal-config.ps1 -Mode Apply -IncludeTemplates -DryRun`. Read the result. Then run it without `-DryRun`. `-Mode Apply` replaces the rule files.
 - For one project only, copy the skill folder to its `.claude/skills/` or `.agents/skills/`.
+
+## Code tools
+The rules for bug fixes use these tools. Agent Doctor does not install or check them.
+
+```powershell
+npm install -g pyright typescript-language-server typescript@6 @ast-grep/cli @el4cteo/fast-anything
+winget install --id LLVM.clangd --exact --scope user
+```
+
+- Keep `typescript` at version 6. Version 7 has no `tsserver.js`, and `typescript-language-server` needs that file.
+- Get `fast-anything` only from npm. An issue of that project warns about malware on a website with almost the same name.
+
+Then add the plugins of Anthropic in Claude Code:
+
+```powershell
+claude plugin marketplace add anthropics/claude-plugins-official
+claude plugin install pyright-lsp@claude-plugins-official
+claude plugin install typescript-lsp@claude-plugins-official
+claude plugin install clangd-lsp@claude-plugins-official
+```
+
+Close the app fully and start it again. If you do not, it does not find `clangd` in `PATH`. Then start a new chat.
+
+To test a plugin, add a type error in a sample project. Claude must see the error after a subsequent tool call. Do not use a temporary folder of Claude, because language servers do not open files there.
 
 ## Upstream sync
 ```powershell

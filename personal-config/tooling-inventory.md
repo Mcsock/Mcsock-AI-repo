@@ -20,6 +20,11 @@ Non-secret reference for the full setup of CLI wrappers, MCP wiring, plugins and
 - Agent tools & CLIs: `agent-reach.exe`, `auto-ontology-mcp.exe`, `cli-hub.exe`, `graphify.cmd` (`graphify.exe` when installed with `uv`), `skillspector.exe`, `specify.exe`, `um.exe`
 - Python tooling: `uv.exe`, `uvw.exe`, `uvx.exe`
 
+Code tools that are not in that folder ([installation](../_shared/agent-install.md#code-tools)):
+- From npm: `pyright`, `typescript-language-server`, `typescript` 6, `ast-grep`, `fast-anything`
+- From WinGet: `clangd`
+- Claude Code plugins that use the language servers: `pyright-lsp`, `typescript-lsp`, `clangd-lsp`
+
 ## 3. Shared & Optional MCP Servers
 
 Core baseline configured across Codex ([codex/config.template.toml](codex/config.template.toml)) and Antigravity ([antigravity/mcp_config.template.json](antigravity/mcp_config.template.json)):

@@ -26,10 +26,10 @@ Do not load it for the standard source tree of a framework. Do not load it for a
 
 | Goal | Use first | Verify |
 |---|---|---|
-| Quick fix | karpathy-guidelines, no-gold-plating, focused search | Reproduce and rerun the smallest check |
+| Quick fix | karpathy-guidelines, no-gold-plating, LSP or a type checker, focused search | Reproduce and rerun the smallest check |
 | Design | ui-ux-pro-max, one design guide, browser tools | Inspect the affected states and viewport sizes |
 | Backend | tdd, Context7 for unfamiliar APIs, graphify in large projects | Run targeted tests and review the diff |
-| Code performance | diagnosing-bugs, profiler for the project stack | Reproduce the slowdown and test the affected code path |
+| Code performance | diagnosing-bugs, `fast-anything` or the profiler for the project stack | Reproduce the slowdown and test the affected code path |
 | Game & RE | game-recon for asset work, format-specific tools | Check a copy and verify the original stays intact |
 | Research | research, first-party sources, relevant community evidence | Separate verified facts from hypotheses |
 | Desktop automation | agent-desktop-windows or chrome-devtools for browser tasks | Observe current state and confirm the result |
@@ -44,6 +44,7 @@ Reference budgets for each step: 500–1,500 for a question, 2,000–4,000 for a
 - Packs for tools and process: web-desktop-tools (browser audits, desktop, CLIs), dev-extra (TDD, research, planning, review).
 - Design assets are in `<MCSOCK_REPO>/design/`.
 - If these CLIs are in `~/.local/bin`, use them before a large optional MCP server: `rea`, `adb`, `apktool`, `rizin`, `objdump`, `graphify`, `um`, `specify`, `skillspector`, `agent-reach`, `cli-hub`, `agent-desktop`, `ctx7`, `wrangler`, `firebase`, `gcloud`, `android`.
+- To change the same code pattern in many places, use `ast-grep`. Read the matches before you apply the change with `-U`.
 - If you need the MCP server of a disabled plugin, write `` `[<Name>](customization://<dir>)` ``.
 
 ## 6. Verification & Checkpoints
