@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -16,11 +17,13 @@ READER = re.compile(r'(?i)(?:^|[;&|(\n])[ \t]*(?:cat|sed|head|tail|rg|grep|Get-C
 LIBRARY = re.compile(rules.LIBRARY.pattern + r'|[\\/](?:(?:mini|ana)conda|miniforge)\d*[\\/](?:envs[\\/][^\\/]+[\\/])?lib[\\/]', re.I)
 CLONE = re.compile(rules.CALL + r'(?:gh(?:\.exe)?\s+repo\s+(?:view|clone)|git\s+clone)\s')
 CLAIM = re.compile(r'(?i)(?:nguồn cũ|prior source)\W{0,4}:?([^\n]+)')
-SOURCE = re.compile(r'''https?://[^\s)>\]`"'*]+|[\w.:~@-]*[\\/][\w.\\/:@-]+''')
+SOURCE = re.compile(r'''https?://[^\s)>\]`"'*]+|(?<![\w.:~@-])[\w.:~@-]*[\\/][\w.\\/:~@-]+''')
 CLOSING = {'`Nguồn:` (what was reused or checked, and from where)': re.compile(r'(?i)\b(?:nguồn(?: cũ)?|sources?)\W{0,4}(?::|\n)'),
            '`Edge case:` (which ones are known, and which test covers them)': re.compile(r'(?i)\bedge[ -]?cases?\W{0,4}(?::|\n)')}
 HOW = 'Load it with the `Skill` tool (skill: {skill})'
 LIMIT = 9_500
+LONGEST = 1_000
+NO_SERVER = 'No LSP server available'
 WHERE = ('installed library source or a repo already on this computer, Context7 or official docs, GitHub repos and issues (`gh search`), '
          'then Stack Overflow or other community sources')
 STEPS = f'''The user's standing rules for code work. Hooks check them.
@@ -125,7 +128,7 @@ def way(item, text):
         return f'not installed here, unless your own list of skills shows it. If you cannot start it, write the line `Chưa nạp: {name}, <reason>` now'
     if rules.AGENT == 'claude' and re.match(rf'\s*/{re.escape(name)}(?!\S)', text):
         return 'the command of the user already loads it, follow it'
-    return ', or '.join(words for kind, words in (('skill', how(name, item['file'])), ('plugin', 'start a command, a skill or an agent of this plugin'),
+    return ', or '.join(words for kind, words in (('skill', how(name, item['file'])), ('plugin', 'start a command, a skill or an agent of this plugin' + (f', or call the `LSP` tool on a file of this type: {" ".join(item["lsp"])}' if item.get('lsp') else '')),
                                                   ('entry', how(item['skill'], item['file']) if item.get('skill') else f'read all of {item["file"]} in one call, a part does not count' + (
                                                       f', or load the skill of this family that fits the step ({", ".join(item["family"])})' if item.get('family') else '')),
                                                   ('cli', f'run the command `{name}`'), ('mcp', 'call a tool of this MCP server'),
@@ -153,12 +156,16 @@ def prompt(data):
     return told(items, text)
 
 
-def reference(word, cwd):
+def normal(word, cwd):
+    return Path(os.path.normpath(rules.absolute(word, cwd)))
+
+
+def reference(word, cwd, place=rules.resolve):
     word = word.strip('"\'')
     if not re.search(r'[\\/]', word):
         return False
     try:
-        path = rules.resolve(word, cwd)
+        path = place(word, cwd)
     except (OSError, RuntimeError, ValueError):
         return False
     return path.name.lower() != 'skill.md' and bool(LIBRARY.search(f'{path}/') or rules.upstream(path / 'x'))
@@ -167,15 +174,15 @@ def reference(word, cwd):
 def looked_up(name, given, cwd, text):
     if rules.does(name, given, 'research'):
         return True
-    words = [str(given.get('file_path') or given.get('path') or '')] if name in ('Read', 'Grep') else []
+    shown, folder, words = (), rules.resolve('.', cwd), [str(given.get('file_path') or given.get('path') or '')] if name in ('Read', 'Grep') else []
     if name in ('Bash', 'PowerShell'):
         command = rules.HEREDOC.sub('', str(given.get('command', '')))
         if CLONE.search(command):
             return True
         words = [word for hit in READER.finditer(command) for word in hit[1].split()]
         if any(word.strip('"\'').startswith('$') for word in words):
-            words += SOURCE.findall(text)
-    return any(reference(word, cwd) for word in words)
+            shown = {word for word in SOURCE.findall(text) if len(word) <= LONGEST}
+    return any(reference(word, cwd) for word in words) or any(reference(word, folder, normal) for word in shown)
 
 
 def logs(data):
@@ -224,7 +231,7 @@ def loaded(data, skill):
 def used(data, item, since):
     entry = Path(item['file']) if 'entry' in item['kinds'] and item['here'] and not item.get('skill') else None
     whole = rules.plain(rules.file_text(entry)) if entry else ''
-    return any(any(rules.same(skill, skill_of(name, given)) for skill in (item.get('skill') or item['name'], *item.get('family', ()))) or when >= since and rules.operated(item, name, given)
+    return any(any(rules.same(skill, skill_of(name, given)) for skill in (item.get('skill') or item['name'], *item.get('family', ()))) or when >= since and rules.operated(item, name, given) and not text.startswith(NO_SERVER)
                or whole and name in ('Read', 'Bash', 'PowerShell') and entry.name in str(given) and whole in rules.plain(text)
                for log in logs(data) for name, given, _, _, text, when, _ in rules.finished_calls(log))
 

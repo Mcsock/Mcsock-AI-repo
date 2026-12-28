@@ -37,6 +37,29 @@ class DoctorTests(unittest.TestCase):
         with patch.object(doctor, 'run_tests', side_effect=AssertionError('1 failed')), patch.object(doctor, 'tests_in', return_value=([], ['x'])):
             self.assertEqual({'FAIL'}, {row[0] for row in doctor.suites()})
 
+    def test_a_suite_that_cannot_be_imported_fails_alone(self):
+        for name, text in (('suite_import', 'import no_such_module\n'), ('suite_syntax', 'def broken(:\n')):
+            (self.root / f'{name}.py').write_text(text, encoding='utf-8')
+        real, swap = doctor.tests_in, {'test_rule_hooks.py': 'suite_import.py', 'test_agy_hooks.py': 'suite_syntax.py'}
+        with patch.object(sys, 'path', [str(self.root), *sys.path]), patch.object(doctor, 'tests_in', side_effect=lambda script: real(swap[script]) if script in swap else ([], ['x'])), \
+                patch.object(doctor, 'run_tests', return_value=''), patch.object(doctor, 'coverage'):
+            rows = doctor.suites()
+        self.assertEqual({'test_rule_hooks.py': 'no_such_module', 'test_agy_hooks.py': 'invalid syntax'}, {row[2]: word for row in rows for word in ('no_such_module', 'invalid syntax') if row[0] == 'FAIL' and word in row[3]})
+        self.assertEqual({'test_hook_doctor.py', 'test_claude_hooks.py', 'test_codex_hooks.py'}, {row[2] for row in rows if row[0] == 'PASS'})
+
+    def test_config_folder_that_the_owner_moved(self):
+        for agent, name in (('claude', 'CLAUDE_CONFIG_DIR'), ('codex', 'CODEX_HOME')):
+            with patch.dict('os.environ', {name: str(self.root)}):
+                self.assertEqual(self.root, doctor.home_of(agent))
+                self.assertNotIn(name, doctor.Box(agent, self.root / agent).env)
+            with patch.dict('os.environ', {name: ''}):
+                self.assertEqual(Path.home() / f'.{agent}', doctor.home_of(agent))
+        file = self.root / 'projects/p/one.jsonl'
+        file.parent.mkdir(parents=True)
+        file.touch()
+        with patch.dict('os.environ', {'CLAUDE_CONFIG_DIR': str(self.root)}):
+            self.assertEqual([file], doctor.session_files('claude'))
+
     def test_live_settings_that_differ_are_found(self):
         for agent in ('claude', *ALL):
             box = doctor.Box(agent, self.root / agent)

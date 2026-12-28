@@ -2,36 +2,11 @@
 
 This file lists the open work that the owner asked to record on 2026-12-27. When an item is complete, delete it and record the result in [PROGRESS.md](PROGRESS.md).
 
-## ICM: three main defects
-
-The defects come from an audit of commit `7fb9aedfe`.
-
-- [ ] **`scripts/check-icm.ps1` accepts an incorrect structure.** Make it fail for each defect below. Add a test for each one.
-  - `anti-claudex/CONTEXT.md` has no `## Check`.
-  - A new folder has no `CONTEXT.md`.
-  - A guide has no row in `_shared/CONTEXT.md`.
-  - A feature has no row in `specs/CONTEXT.md`.
-  - The constitution or `_shared/rule-hooks.md` is longer than 8,000 tokens.
-  - A vendored repo is not in `scripts/sync-upstream.ps1`.
-  - `AGENTS.md` has no row for the MCP servers.
-  - An anchor in a link does not exist.
-  - The number of vendored repos in a document is incorrect.
-  - `CLAUDE.md` is a second copy of `AGENTS.md`.
-- [ ] **Many steps are longer than the limit of 8,000 tokens.** The two skills for a new document use approximately 7,500 tokens. The routes to `graphify`, `rea`, `rembg` and `auto-ontology` are also too long. Proposal: do not count the mandatory skills, and write down each exception. The owner must approve the new limit.
-- [ ] **The global rules use `links.py`, but it cannot pass at the root of this repo.** It stops with an error at a folder with the name `sitemap.md` in `tools/agent-desktop/`. Without that folder, it finds 139 broken links in the vendored repos. For this repo, tell the three agents to use `check-icm.ps1`.
-
-## ICM: smaller work
-
-- [ ] Write the steps to add a vendored repo. Include `scripts/sync-upstream.ps1`.
-- [ ] Add two routes to `_shared/design-guide.md`: a small change to a page, and work on one image.
-- [ ] Make sure that `GATE-ICM` refuses an edit in a real session of Codex and of Antigravity. It did this in Claude Code on 2026-12-27.
-
 ## Hook log: do Spec Kit again
 
 - [ ] Start a new feature with `/speckit-specify`. Then do all the phases to `/speckit-converge`.
   - Defect: if an edit has more than one missing step, `rule` in the log shows only the first one. Thus a refusal by `GATE-ICM` can have the label `named`. The field `missing` is correct. The code is in `scripts/claude_hooks.py`, at `rules.FACTS.update(rule=missing[0], missing=missing)`.
   - Also find the effect on `scripts/hook_audit.py` and `scripts/hook_doctor.py`, because they read `rule`.
-  - Another defect: a call of the `LSP` tool does not count as a load of `pyright-lsp`, `typescript-lsp` or `clangd-lsp`. If the owner names one of them, `GATE-NAMED` refuses the edit until the agent writes the `Chưa nạp:` line. The code is in `scripts/rule_hooks.py`, at the kind `plugin`.
   - In `/speckit-clarify`, ask the owner if the feature must include the log defects in [PROGRESS.md](PROGRESS.md#known-defects).
 
 ## Possible new repo: demolab

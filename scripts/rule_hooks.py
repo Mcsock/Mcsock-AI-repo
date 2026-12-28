@@ -9,12 +9,21 @@ import re
 import sys
 import time
 
+MOVED = {'.claude': 'CLAUDE_CONFIG_DIR', '.codex': 'CODEX_HOME'}
+
+
+def placed(name):
+    folder, _, rest = name.partition('/')
+    moved = os.environ.get(MOVED.get(folder, ''))
+    return Path(moved) / rest if moved else Path.home() / name
+
+
 REPO = Path(__file__).resolve().parent.parent
-SKILLS = Path.home() / '.claude/skills'
+SKILLS = placed('.claude/skills')
 STATE = Path.home() / '.local/state/mcsock-agent/hooks'
 LOG = STATE.with_name('log')
 FACTS, CLOCK = {}, {}
-SETTINGS = Path.home() / '.claude/settings.json'
+SETTINGS = placed('.claude/settings.json')
 SHELVES = ('skills', 'design', 'mcp-servers', 'tools')
 CODE_SKILLS = ('karpathy-guidelines', 'ponytail')
 SLASH = {'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'go', 'rs', 'java', 'kt', 'c', 'h', 'cpp', 'hpp', 'cs', 'swift', 'php',
@@ -382,19 +391,27 @@ def section(config, *keys):
     return config
 
 
+def languages(folder, row):
+    found = [section(row, 'entryDeclarations').get('lspServers')]
+    if folder:
+        found += [read_config(folder / '.lsp.json'), read_config(folder / '.claude-plugin/plugin.json').get('lspServers')]
+    found = [part for item in found for part in (item if isinstance(item, list) else [item])]
+    found = [read_config(folder / part) if folder and isinstance(part, str) else part for part in found]
+    return sorted({end.lower() for part in found if isinstance(part, dict) for name in part for end in section(part, name, 'extensionToLanguage')})
+
+
 def plugins():
-    home = Path.home()
     if AGENT == 'agy':
-        return [(folder.name, folder) for folder in (home / '.gemini/config/plugins').glob('*/')]
+        return [(folder.name, folder, []) for folder in (Path.home() / '.gemini/config/plugins').glob('*/')]
     if AGENT == 'codex':
         cache = SKILLS.parent / 'plugins/cache'
         folders = [(name.partition('@'), row) for name, row in section(read_config(SKILLS.parent / 'config.toml'), 'plugins').items()]
-        return [(name, max((cache / market / name).glob('*/'), key=lambda folder: folder.stat().st_mtime, default=None))
+        return [(name, max((cache / market / name).glob('*/'), key=lambda folder: folder.stat().st_mtime, default=None), [])
                 for (name, _, market), row in folders if not (isinstance(row, dict) and row.get('enabled') is False)]
     off = {name for name, on in section(read_config(SETTINGS), 'enabledPlugins').items() if on is False}
-    rows = [(name.partition('@')[0], row[0].get('installPath')) for name, row in section(read_config(home / '.claude/plugins/installed_plugins.json'), 'plugins').items()
+    rows = [(name.partition('@')[0], row[0]) for name, row in section(read_config(placed('.claude/plugins/installed_plugins.json')), 'plugins').items()
             if name not in off and isinstance(row, list) and row and isinstance(row[0], dict)]
-    return [(name, Path(path) if path else None) for name, path in rows]
+    return [(name, folder, languages(folder, row)) for name, row in rows for folder in [Path(row['installPath']) if row.get('installPath') else None]]
 
 
 def servers(cwd, root, installed_plugins):
@@ -403,8 +420,8 @@ def servers(cwd, root, installed_plugins):
         return section(read_config(SKILLS.parent / 'config.toml'), 'mcp_servers')
     if AGENT == 'agy':
         return section(read_config(home / '.gemini/config/mcp_config.json'), 'mcpServers')
-    config = read_config(home / '.claude.json')
-    files = [root / '.mcp.json', *(folder / '.mcp.json' for _, folder in installed_plugins if folder)]
+    config = read_config(placed('.claude/.claude.json') if os.environ.get('CLAUDE_CONFIG_DIR') else home / '.claude.json')
+    files = [root / '.mcp.json', *(folder / '.mcp.json' for _, folder, _ in installed_plugins if folder)]
     return [name for found in (section(config, 'mcpServers'), section(config, 'projects', cwd.as_posix(), 'mcpServers'), section(config, 'projects', str(cwd), 'mcpServers'),
                                *(section(read_config(file), 'mcpServers') for file in files)) for name in found]
 
@@ -444,12 +461,14 @@ def catalog(cwd):
     for agent, folders in FOLDERS.items():
         for folder in folders:
             for base in dict.fromkeys((home, root, cwd)):
-                add_skills(base / folder, folder in FOLDERS[AGENT])
-    for base in dict.fromkeys((home, root)):
-        for file in (base / '.claude/commands').glob('**/*.md'):
+                add_skills(placed(folder) if base == home else base / folder, folder in FOLDERS[AGENT])
+    for folder in (placed('.claude/commands'), root / '.claude/commands'):
+        for file in folder.glob('**/*.md'):
             add(file.stem, 'skill', AGENT == 'claude', file)
-    for name, folder in (extra := plugins()):
+    for name, folder, ends in (extra := plugins()):
         add(name, 'plugin')
+        if ends:
+            found[name.lower()]['lsp'] = ends
         if folder:
             add_skills(folder / 'skills', True, f'{name}:')
             for file in (folder / 'commands').glob('*.md'):
@@ -594,6 +613,8 @@ def operated(item, tool, given):
     if 'plugin' in kinds and (str(given.get('skill') if tool == 'Skill' else given.get('subagent_type') if tool == 'Agent' else '').lstrip('/').startswith(f'{name}:')
                               or called.startswith((f'mcp__plugin_{key}_', f'mcp__codex_apps__{key}_', f'mcp__{key}__'))):
         return True
+    if tool == 'LSP' and Path(str(given.get('filePath', ''))).suffix.lower() in item.get('lsp', ()):
+        return True
     if 'mcp' in kinds and called.startswith(f'mcp__{key}_' if AGENT == 'agy' else f'mcp__{key}__'):
         return True
     return 'cli' in kinds and tool in ('Bash', 'PowerShell') and bool(re.search(
@@ -633,12 +654,16 @@ def spec_note(feature):
             'if present, before coding and again after compaction, and tick finished tasks in tasks.md')
 
 
-def resolve(raw, cwd):
+def absolute(raw, cwd):
     raw = re.sub(r'^/([a-zA-Z])(?=/|$)', r'\1:', raw.strip('\'"'))
     if re.match(r'/tmp(?:/|$)', raw):
         import tempfile
         raw = tempfile.gettempdir() + raw[4:]
-    return (Path(cwd or '.') / Path(raw).expanduser()).resolve()
+    return Path(cwd or '.') / Path(raw).expanduser()
+
+
+def resolve(raw, cwd):
+    return absolute(raw, cwd).resolve()
 
 
 def expand(text, known):
@@ -681,6 +706,8 @@ def design_doc(path):
 def shared_git(root):
     try:
         folder = root / '.git'
+        if not folder.exists():
+            return None
         if folder.is_file():
             folder = root / folder.read_text(encoding='utf-8').removeprefix('gitdir:').strip()
             folder /= (folder / 'commondir').read_text(encoding='utf-8').strip()
@@ -702,7 +729,8 @@ def in_repo(path):
 
 
 def upstream(path):
-    name = in_repo(path)
+    shelved = any(folder.name in SHELVES and checkout(folder.parent, REPO) == folder.parent for folder in path.parents)
+    name = in_repo(path) if shelved else None
     return bool(name) and len(name.parts) > 2 and name.parts[0] in SHELVES
 
 

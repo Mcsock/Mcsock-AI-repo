@@ -257,6 +257,14 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(set(doctor.CLI), set(names) - probes.NPM_NAMES)
         for name in probes.MANIFESTS:
             self.assertTrue(probes.expected(name))
+        with tempfile.TemporaryDirectory() as folder, patch.object(probes, 'ROOT', Path(folder)), patch.object(probes, 'exercise', return_value='1.0.0'), \
+                patch.object(probes, 'LOCAL', self.home):
+            (self.home / 'cli-hub.exe').touch()
+            path = Path(folder) / probes.MANIFESTS['cli-hub.exe']
+            path.parent.mkdir(parents=True)
+            path.write_text('setup(version=VERSION)', encoding='utf-8')
+            status, _, detail = probes.probe('cli-hub.exe')
+            self.assertEqual(('FAIL', 'no version in setup.py'), (status, detail))
         with patch.object(probes, 'LOCAL', self.home):
             self.assertEqual(probes.probe('adb.cmd')[0], 'FAIL')
             (self.home / 'adb.cmd').touch()

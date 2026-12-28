@@ -33,5 +33,10 @@ The hooks read the names and the entries from this table. Each vendored repo of 
 | `excalidraw` | [open](excalidraw/AGENTS.md) | Diagrams |
 | `rembg` | [open](rembg/README.md) | Background removal |
 
+## Broken on purpose
+The route to this entry is longer than 8,000 tokens, because the upstream file is long:
+
+- `rembg`: the README contains the full manual. Read the section about the command line or the library.
+
 ## Check
 `scripts/check-icm.ps1` exits 0.

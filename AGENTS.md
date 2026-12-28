@@ -23,7 +23,7 @@ This repo holds 34 vendored AI repos in `skills/`, `design/`, `mcp-servers/` and
 
 ## Invariants
 
-1. Use one row for each step. Load less than 8,000 tokens for a step.
+1. Use one row for each step. The files of a step must have less than 8,000 tokens. Mandatory skills do not count. Record each exception under `## Broken on purpose` in the nearest `CONTEXT.md`.
 2. An upstream folder is a vendored repo, for example `skills/spec-kit/`. Do not edit files in it. Do not change its name.
 3. If a skill is not installed, find its path in [skills.json](personal-config/skills.json).
 

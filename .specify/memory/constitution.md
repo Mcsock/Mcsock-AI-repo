@@ -59,7 +59,7 @@ A document is an `.md` file in a Git project. An agent MUST write each document 
 A load is a call that completes without an error. If the agent reads a `SKILL.md`, a template or a document and then does the steps by hand, this MUST NOT count. The only exceptions are the entry file of an ICM table, as this section tells, and the differences in section VI.
 
 - Skill: the agent starts it with the `Skill` tool, or the owner types its `/` command. The load is valid for the full session.
-- Plugin: the agent starts a command, a skill or an agent of that plugin in this request.
+- Plugin: the agent starts a command, a skill or an agent of that plugin in this request. A call of the `LSP` tool in this request also counts. A language server of that plugin must handle that type of file, and the call must find a server.
 - Tool: the agent runs that CLI, or calls a tool of that MCP server, in this request.
 - Item of an ICM table: this applies if no installed skill has the name of the item.
   - If the entry file in the table is the `SKILL.md` of an installed skill, the agent loads that skill.
@@ -125,6 +125,7 @@ Only the owner can approve a Codex hook. Thus, if one of these two codes does no
 | Claude | Permission rules in `.claude/settings.json` do GUARD-UPSTREAM, not the hook | Codex and agy have no equivalent permission rules |
 | Codex, agy | If the hook cannot read the transcript, the five GATE codes let the edit pass and write `blind` to the log | The hook does not refuse without data |
 | Codex, agy | A full read of the `SKILL.md` of an installed skill counts as a load | There is no `Skill` tool |
+| Codex, agy | A call of `LSP` never counts as a load of a plugin | There is no `LSP` tool |
 | Codex | STOP-TEST does not know about a test in the background | The `Stop` event of Codex has no such list |
 | agy | GATE-SKILL does not need a new load after compaction | There is no compaction event |
 | agy | There is no START-SKILL. GATE-SKILL applies to a subagent as to the main session | The hook cannot identify a subagent |
@@ -154,4 +155,4 @@ This constitution has priority over the hook guides and the hook code. If they d
 - **Version**: MAJOR if you remove a code or change its meaning. MINOR if you add a code or a section. PATCH if you change only the words.
 - **Compliance**: Each change to hook code MUST include the result of the doctor. Do not make a rule weaker to get a pass.
 
-**Version**: 7.0.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-27
+**Version**: 8.0.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-28

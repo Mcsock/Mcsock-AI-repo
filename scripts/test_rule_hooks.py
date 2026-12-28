@@ -226,11 +226,69 @@ class RuleTests(unittest.TestCase):
                 (item('context7', 'entry', 'server'), 'mcp__plugin_context7_context7__query-docs', {}, True), (item('map-server', 'entry', 'server'), 'mcp__map-server__find', {}, True),
                 (item('map-server', 'entry'), 'mcp__map-server__find', {}, False), (item('graphify', 'skill', 'cli'), 'Bash', {'command': 'cd x && graphify query "a"'}, True), (item('um', 'cli'), 'PowerShell', {'command': '& "C:/x/um.exe" fal'}, True), (item('ctx7', 'cli'), 'Bash', {'command': 'npx -y ctx7 docs'}, True),
                 (item('graphify', 'cli'), 'Bash', {'command': 'echo graphify'}, False), (item('graphify', 'cli'), 'Bash', {'command': 'cat > a <<E\ngraphify query\nE'}, False), (item('graphify', 'skill'), 'Bash', {'command': 'graphify query'}, False),
+                ({**item('py-lsp', 'plugin'), 'lsp': ['.py', '.c']}, 'LSP', {'operation': 'hover', 'filePath': 'C:\\a b\\x.PY'}, True), ({**item('py-lsp', 'plugin'), 'lsp': ['.py']}, 'LSP', {'filePath': 'x.ts'}, False),
+                ({**item('py-lsp', 'plugin'), 'lsp': ['.py']}, 'Read', {'filePath': 'x.py'}, False), (item('codex', 'plugin'), 'LSP', {'filePath': 'x.py'}, False), ({**item('py-lsp', 'plugin'), 'lsp': ['.py']}, 'LSP', {}, False),
                 (item('um', 'cli'), 'Bash', {'command': 'umount x'}, False), (item('um', 'cli'), 'Bash', {'command': 'um-x'}, False)):
             with patch.object(rules, 'AGENT', 'claude'):
                 self.assertEqual(counts, bool(rules.operated(found, tool, given)), (found, tool, given))
         for one, other, equal in (('ponytail', 'ponytail', True), ('codex:review', 'review', True), ('review', 'codex:review', True), ('codex:review', 'gemini:review', False), ('icm-architect', 'icm', False)):
             self.assertEqual(equal, rules.same(one, other), (one, other))
+
+    def test_language_servers_of_a_plugin(self):
+        self.computer()
+        server = lambda *ends: {'server': {'command': 'x', 'extensionToLanguage': dict.fromkeys(ends, 'x')}}
+        listed, rows = self.home / '.claude/plugins/installed_plugins.json', {}
+        for name, file, config, record in (
+                ('file', '.lsp.json', server('.go'), {}), ('inline', '.claude-plugin/plugin.json', {'name': 'x', 'lspServers': server('.PY', '.pyi')}, {}), ('empty', '.claude-plugin/plugin.json', {'name': 'x'}, {}),
+                ('path', '.claude-plugin/plugin.json', {'lspServers': ['./deep/lsp.json', server('.rs')]}, {}), ('record', 'README.md', {}, {'entryDeclarations': {'lspServers': server('.c')}}),
+                ('broken', '.claude-plugin/plugin.json', {'lspServers': [5, './none.json', {'server': None, 'other': {'extensionToLanguage': 5}}]}, {'entryDeclarations': None})):
+            folder = self.home / 'cache' / name
+            (folder / file).parent.mkdir(parents=True, exist_ok=True)
+            (folder / file).write_text(json.dumps(config), encoding='utf-8')
+            rows[f'{name}@m'] = [{'installPath': str(folder), **record}]
+        (self.home / 'cache/path/deep').mkdir()
+        (self.home / 'cache/path/deep/lsp.json').write_text(json.dumps(server('.lua')), encoding='utf-8')
+        listed.write_text(json.dumps({'plugins': rows}), encoding='utf-8')
+        with patch.object(Path, 'home', return_value=self.home), self.of('claude'):
+            found = rules.catalog(self.project)
+        self.assertEqual({'file': ['.go'], 'inline': ['.py', '.pyi'], 'empty': None, 'path': ['.lua', '.rs'], 'record': ['.c'], 'broken': None}, {name.partition('@')[0]: found[name.partition('@')[0]].get('lsp') for name in rows})
+
+    def test_moved_config_folder(self):
+        self.computer()
+        for name in ('.claude/skills/moved-skill/SKILL.md', '.claude/commands/moved-command.md', '.codex/skills/moved-codex/SKILL.md'):
+            place = self.home / 'moved' / name
+            place.parent.mkdir(parents=True)
+            place.write_text('x', encoding='utf-8')
+        moved = self.home / 'moved/.claude'
+        for name, config in (('plugins/installed_plugins.json', {'plugins': {'moved-plugin@m': [{}]}}), ('settings.json', {}), ('.claude.json', {'mcpServers': {'moved-server': {}}})):
+            (moved / name).parent.mkdir(exist_ok=True)
+            (moved / name).write_text(json.dumps(config), encoding='utf-8')
+        code = 'import json, sys; from pathlib import Path; Path.home = classmethod(lambda _: Path(sys.argv[1])); sys.path.insert(0, sys.argv[2]); import rule_hooks as rules; ' \
+               'print(json.dumps([str(rules.SKILLS), str(rules.SETTINGS), str(rules.STATE), [name for name, item in rules.catalog(Path(sys.argv[3])).items() if item["here"]], [*rules.catalog(Path(sys.argv[3]))]]))'
+        for given, claude in (({'CLAUDE_CONFIG_DIR': str(moved), 'CODEX_HOME': str(self.home / 'moved/.codex')}, moved), ({'CLAUDE_CONFIG_DIR': '', 'CODEX_HOME': ''}, self.home / '.claude'), ({}, self.home / '.claude')):
+            env = {name: value for name, value in os.environ.items() if name not in ('CLAUDE_CONFIG_DIR', 'CODEX_HOME')} | given
+            done = subprocess.run([sys.executable, '-c', code, str(self.home), str(HERE), str(self.project)], env=env, capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual('', done.stderr)
+            skills, settings, state, here, known = json.loads(done.stdout)
+            self.assertEqual([str(claude / 'skills'), str(claude / 'settings.json'), str(self.home / '.local/state/mcsock-agent/hooks')], [skills, settings, state])
+            new, old = {'moved-skill', 'moved-command', 'moved-plugin', 'moved-server'}, {'speckit-specify', 'ship', 'codex:review', 'atlas'}
+            self.assertEqual((new, set()) if claude == moved else (set(), old), (new & {*here}, old & {*here}), given)
+            self.assertEqual((claude == moved, claude != moved), ('moved-codex' in known, 'imagegen' in known), given)
+            self.assertIn('shop-rules', here)
+
+    def test_research_in_long_output(self):
+        found = lambda text, cwd=self.project: lean.looked_up('Bash', {'command': 'cat "$f"'}, str(cwd), text)
+        paths = [f'src/m{number}/file{number}.py:{number}: x' for number in range(10_000)]
+        for name, text, cwd in (('word', 'x' * 1_000_000, self.project), ('one path', 'a/' * 500_000, self.project), ('deep', 'a/' * 400, self.project), ('paths', '\n'.join(paths), self.project),
+                                ('paths in a folder with the name of a shelf', '\n'.join(paths), self.home / 'tools')):
+            begun = time.perf_counter()
+            self.assertFalse(found(text, cwd), name)
+            self.assertLess(time.perf_counter() - begun, 3, name)
+        library, tools = 'C:\\Python312\\Lib\\_pydecimal.py', (rules.REPO / 'tools').as_posix()
+        for text, cwd, counts in (('\n'.join([*paths, library]), self.project, True), ('x' * 100_000 + f' {library}', self.project, True), (f'({tools}/graphify/a.py:3)', self.project, True), ('graphify/a.py', tools, True),
+                                  ('../tools/graphify/a.py', rules.REPO / 'scripts', True), (f'/c/{tools[3:]}/graphify/a.py', self.project, tools[:3].lower() == 'c:/'), ('../../a.py', f'{tools}/graphify', False),
+                                  (f'{tools}/graphify/skills/x/SKILL.md', self.project, False), ('tools/graphify/a.py', self.project, False)):
+            self.assertEqual(counts, found(text, Path(cwd)), text[-60:])
 
     def test_what_counts_as_research(self):
         yes = (('WebFetch', {'url': 'https://a.b'}), ('mcp__plugin_context7_context7__query-docs', {'query': 'x'}), ('Agent', {'subagent_type': 'web-fetch'}),

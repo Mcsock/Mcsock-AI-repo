@@ -9,8 +9,12 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - A request after a note of the app in tags is now a new request. Before this fix, the hook kept the names and the research of the earlier request. This occurred in linked sessions of the desktop app.
 - If such an item is not an installed skill, the agent must read its full entry file. A call of the server with that name also counts. One read in a real Claude Code session was found in its transcript.
 - The global rules in `personal-config/` and the hook guides describe the new behavior. All tasks of spec 002 are complete.
-- `check-icm.ps1` fails if a vendored repo has no row in the table of its folder.
-- This new code is live for the three agents. The Codex copy is also live. The owner approved the six hooks on 2026-12-27, and `LIVE-TRUST` passes. The global rules on this computer are the same as `personal-config/`.
+- `check-icm.ps1` now fails for each structure defect of [spec 006](specs/006-fix-icm-defects/spec.md), for example a missing contract, a missing row, a wrong anchor or a wrong number. Each rule has a test. The repo passes.
+- The files of a step must have less than 8,000 tokens. The mandatory skills do not count (decision of the owner). Three long routes are recorded exceptions: `graphify`, `rea` and `rembg`. The global rules tell the agents to run the check of the workspace first, and `links.py` only without such a check.
+- A call of `LSP` counts for a plugin with a language server (constitution 8.0.0). The research check is fast after long output. The Claude hooks and the doctor use `CLAUDE_CONFIG_DIR`.
+- `pyright` finds 188 errors in `scripts/`: 2 real defects and 186 that are noise. The two defects are corrected and have a test. The number did not change, because `pyright` does not understand the two corrections.
+- `GATE-ICM` refused a new `CONTEXT.md` in a real session of Codex and of Antigravity on 2026-12-28 ([evidence](specs/006-fix-icm-defects/research.md)).
+- The hook code is live for the three agents. The owner approved the six Codex hooks on 2026-12-28, and `LIVE-TRUST` passes. The global rules on this computer are the same as `personal-config/`.
 - `GATE-STE` and `STOP-STE` ([spec 003](specs/003-enforce-ste-documents/spec.md)) are live for the three agents. An agent must load `asd-ste100` before it adds text to a document. The tests pass, and each new behavior has a test that fails without it.
 - `GATE-ICM` and `STOP-ICM-LOAD` ([spec 004](specs/004-enforce-icm-load/spec.md)) are live for the three agents. An agent must load `icm-architect` before it creates a structure file, for example a `CONTEXT.md` or a document in a new folder. The same functions serve the two skills. The tests pass, and each new behavior has a test that fails without it.
 - At the end of the turn, the hook now also sees an `.md` file that the agent moved and committed in the same turn. Before this fix, it did not see that file.
@@ -23,13 +27,14 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - The owner increased the size limit of the global rule files from 8,000 bytes to 32 KiB, the default limit of Codex. The limit is in `test_profiles_and_budget`. The test measures each file alone. Codex adds the sizes of all its `AGENTS.md` files.
 
 ## Open uncertainties
-- In a chat of the desktop app, we saw only `pyright-lsp`. We did not see `typescript-lsp` or `clangd-lsp` there.
-- `pyright` finds 188 old type errors in `scripts/`. Nobody examined them.
+- In a chat of the desktop app, we saw `pyright-lsp` and `typescript-lsp`. We did not see `clangd-lsp` there.
+- Nobody marked the 19 items of [the checklist](specs/006-fix-icm-defects/checklists/check-and-hooks.md) for the requirements of spec 006. They are for a reviewer.
+- If a shell command changes a file, the language server can still use the old text. Run `pyright` for the final result.
 - No test on a second computer. CLIs, MCP servers and Antigravity plugins need a manual installation there.
 - No test of the REA 7.0.0 migration. No byte comparison of the vendored repos with upstream.
 - No test with the real `agy` of `/gemini:rescue` through its subagent, the Gemini adversarial review or the Gemini review gate.
 - No test of the Gemini plugin on macOS or Linux.
-- The codes of spec 002, and the four codes for `asd-ste100` and `icm-architect`, were tested with simulated events. In the log of real sessions, only START-NAMED of Claude Code operated.
+- The codes of spec 002, and the four codes for `asd-ste100` and `icm-architect`, were tested with simulated events. In the log of real sessions, we saw START-NAMED, GATE-NAMED and GATE-ICM.
 - The constitution does not tell what STOP-STE and STOP-ICM-LOAD do if the skill is not installed. The hook then gives no reminder about the load. It still finds Vietnamese text.
 - The constitution does not settle four more points. They are in R7 of [the research](specs/005-independent-hook-doctor/research.md).
 - GATE-ICM also applies to an uncommitted file that is on the disk, because the constitution uses the commit. Thus a new session needs the skill also to mark a task in an uncommitted `tasks.md`. We do not know if the owner wants this.
@@ -39,14 +44,12 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - Antigravity hooks: a passed test, a run that Claude started and the Antigravity app were not seen in a real session.
 
 ## Known defects
-- Claude Code: a very long word after `cat "$f"` can stop the research check by timeout. Then the edit passes.
 - A failed log write shows no message. The audit does not find each missing Stop or SessionStart.
-- The hooks do not read `CODEX_HOME` or `CLAUDE_CONFIG_DIR`.
-- The hooks find Vietnamese text in a document. They do not find other languages.
+- Agent Doctor, `sync-personal-config.ps1` and `hook_audit.py` use only the usual config folders.
 
 ## Next actions
 1. Do the steps "Real session" of [the quickstart](specs/002-load-named-skills/quickstart.md) for each agent.
-2. Do the work in [todo.md](todo.md): the ICM defects, the hook log and the check of `demolab`.
+2. Do the work in [todo.md](todo.md): the hook log and the check of `demolab`.
 3. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.
 
 Known audit entries from 2026-12-27: EARLY 12, UNREAD 1 (`codex-hook-test`), NOBASE 1.

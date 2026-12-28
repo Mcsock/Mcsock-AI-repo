@@ -28,7 +28,7 @@ ICM when applicable -> Global Rules -> Task Router -> Verification
 | Research | research, first-party sources, relevant community evidence | Separate verified facts from hypotheses |
 | Desktop automation | agent-desktop-windows or chrome-devtools for browser tasks | Observe current state and confirm the result |
 
-Reference budgets for each step: 500–1,500 for a question, 2,000–4,000 for a small edit, 8,000 maximum for complex work. Divide a broad investigation into phases.
+Reference budgets for each step: 500–1,500 for a question, 2,000–4,000 for a small edit, 8,000 maximum for complex work. The mandatory skills do not count: `karpathy-guidelines`, `ponytail`, `icm-architect`, `asd-ste100` and the `speckit-*` skill of the phase. If a workspace with ICM always needs more for a step, write the reason in the nearest `CONTEXT.md` under `## Broken on purpose`. Divide a broad investigation into phases.
 
 ## Extra picks by project
 

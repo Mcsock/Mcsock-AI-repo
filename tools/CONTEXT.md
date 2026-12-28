@@ -24,5 +24,10 @@ The hooks read the names and the entries from this table. Each vendored repo of 
 | `agent-desktop` | [open](agent-desktop/skills/agent-desktop/SKILL.md) | `agent-desktop snapshot -i` |
 | `agent-reach` | [open](agent-reach/agent_reach/skill/SKILL.md) | `agent-reach channels`, `agent-reach read <url>` |
 
+## Broken on purpose
+The route to this entry is longer than 8,000 tokens, because the upstream file is long:
+
+- `graphify`: read only the section of the command that you need. If the skill is installed, load it.
+
 ## Check
 `scripts/check-icm.ps1` exits 0.

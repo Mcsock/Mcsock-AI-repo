@@ -65,7 +65,9 @@ def expected(name):
     path = ROOT / MANIFESTS[name]
     text = path.read_text(encoding='utf-8-sig')
     if path.name == 'setup.py':
-        return re.search(r'version="([^"]+)"', text).group(1)
+        match = re.search(r'version="([^"]+)"', text)
+        require(match, 'no version in setup.py')
+        return match.group(1)
     if path.suffix == '.json':
         return json.loads(text)['version']
     config = tomllib.loads(text)

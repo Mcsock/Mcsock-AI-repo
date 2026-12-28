@@ -75,34 +75,10 @@ if ($agentsTokens -gt 650) {
     throw "AGENTS.md exceeds 650-token cap ($agentsTokens tokens)"
 }
 
-$requiredContracts = @(
-    'CONTEXT.md',
-    'skills\CONTEXT.md',
-    'design\CONTEXT.md',
-    'mcp-servers\CONTEXT.md',
-    'tools\CONTEXT.md',
-    'personal-config\CONTEXT.md',
-    '_shared\CONTEXT.md',
-    '_tools\CONTEXT.md',
-    'scripts\CONTEXT.md',
-    'specs\CONTEXT.md'
-)
-foreach ($rel in $requiredContracts) {
-    $full = Join-Path $repo $rel
-    if (-not (Test-Path -LiteralPath $full)) {
-        throw "Missing contract: $rel"
-    }
-    $raw = Get-Content -LiteralPath $full -Raw -Encoding UTF8
-    $trimmed = $raw.TrimStart([char]0xFEFF)
-    if (-not $trimmed.StartsWith('---')) {
-        throw "$rel is missing YAML frontmatter"
-    }
-    if ($raw -notmatch '(?m)^## Inputs\b') {
-        throw "$rel is missing '## Inputs' section"
-    }
-    if ($raw -notmatch '(?m)^## Check\b') {
-        throw "$rel is missing '## Check' section"
-    }
+$structure = & $pythonExe -I (Join-Path $source 'scripts\icm_structure.py') $repo @($docs | ForEach-Object { Join-Path $repo $_ })
+if ($LASTEXITCODE -ne 0) {
+    $structure
+    exit 1
 }
 
 $designTrackFiles = @(
@@ -130,7 +106,7 @@ if ($backendTokens -ge 4500) {
 }
 
 Write-Output "[PASS] AGENTS.md: $agentsLines lines, $agentsTokens est. tokens"
-Write-Output "[PASS] Contracts validated: $($requiredContracts.Count)/$($requiredContracts.Count) (frontmatter + Inputs + Check)"
+Write-Output $structure
 Write-Output "[PASS] ASD-STE100: $($docs.Count) documents, 0 hard violations"
 Write-Output "[PASS] Cold-start Design Track: $designTokens est. tokens (< 4500)"
 Write-Output "[PASS] Cold-start Backend Track: $backendTokens est. tokens (< 4500)"

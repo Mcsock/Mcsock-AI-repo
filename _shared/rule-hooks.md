@@ -58,7 +58,7 @@ Some names are also common words, agents or software libraries, for example `res
 
 Accepted use of a named item:
 - Skill: one load in the session.
-- Plugin: a command, a skill, an agent or an MCP tool of that plugin in this request.
+- Plugin: a command, a skill, an agent or an MCP tool of that plugin in this request. For a plugin with a language server, a call of `LSP` on a file of its type also counts. The call must find a server.
 - CLI or MCP server: a command of that CLI or a call of that server in this request.
 - Item of an ICM table without an installed skill of that name: a read of the full entry file in one call. It is valid for the session. If the entry file belongs to an installed skill, the agent loads that skill. A load of a skill of the same family also counts, for example `speckit-plan` for `spec-kit`. A call of the MCP server with that name also counts.
 
@@ -87,7 +87,7 @@ Items that Stop reminds about:
 - A document has new text, but the session did not load `asd-ste100`.
 - The linter of `asd-ste100` finds a hard violation in a changed line of a document.
 - A changed line of a document has Vietnamese text.
-- In this repo: `check-icm.ps1` fails after a change to an `.md` or `.json` file. It also fails if a vendored repo has no row in the table of its folder. In a worktree, the hook runs the script of the main folder with `-Root <worktree>`. It does not run a script of the worktree, because the owner possibly did not examine that branch.
+- In this repo: `check-icm.ps1` fails after a change to an `.md` or `.json` file. It also fails if the structure is not correct, for example a missing row, a wrong number or a route that is too long. [icm_structure.py](../scripts/icm_structure.py) contains these rules. In a worktree, the hook runs the script of the main folder with `-Root <worktree>`. It does not run a script of the worktree, because the owner possibly did not examine that branch.
 
 ## Use
 
@@ -186,6 +186,7 @@ Named items:
 - A skill that is not in an ICM table has no short forms. For `game-recon`, "recon" does not count.
 - A short form of a new repo can be a usual phrase. If the hook then reminds incorrectly, add that phrase to `COMMON`.
 - The hook ignores a name in a path, a link, a code block or pasted text with tags.
+- The hook uses `CLAUDE_CONFIG_DIR` and `CODEX_HOME` if they have a value. Its state and its log stay in the home folder. `hook_audit.py` reads only the usual folders.
 - The hook does not know a plugin that only the desktop app supplies. For an item in the table of `mcp-servers/`, it still sees a call of the server.
 - If one call does not show all of an entry file, write the `Chưa nạp:` line.
 
@@ -200,7 +201,7 @@ Structure files:
 Documents:
 - A document is an `.md` file. In this repo, the hook ignores `.claude/`, `.specify/templates/` and `anti-claudex/gemini-plugin-cc/`. A different Git project in one of these folders is not this repo, thus its documents count. An upstream folder stays upstream, also if it has its own `.git`.
 - A hook shows that the agent loaded the skill. It does not show that the text is correct in all details.
-- The Vietnamese check looks for words with letters that are special to Vietnamese. It ignores code, quotes, link targets, words that start with a capital letter and the fixed labels, for example `Nguồn:`. It does not find other languages or Vietnamese without marks.
+- The Vietnamese check looks for words with letters that are special to Vietnamese. It ignores code, quotes, link targets, words that start with a capital letter and the fixed labels, for example `Nguồn:`. It does not find other languages or Vietnamese without marks. The owner permits this limit, because the documents use only English and Vietnamese.
 - If the user asks for a document in another language, the hook still reminds one time. Then tell the user this in the reply.
 - The linter reports a long sentence at its first line. If you change only a subsequent line of that sentence, Stop does not report it.
 - Stop does not check a file larger than 400 KB. It checks a maximum of 60 changed documents. If more than 200 documents have changes before the request, it does not check the remaining ones.

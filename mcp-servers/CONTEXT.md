@@ -43,5 +43,10 @@ Design / Figma add-on (`figma-context-mcp`):
 }
 ```
 
+## Broken on purpose
+The route to this entry is longer than 8,000 tokens, because the upstream file is long:
+
+- `rea`: the skill is one file. Load no other guide in that step.
+
 ## Check
 `scripts/check-icm.ps1` exits 0.

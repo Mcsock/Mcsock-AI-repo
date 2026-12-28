@@ -105,6 +105,7 @@ def equip(box):
     files = {'.local/bin/pagerctl.exe': 'x\n', f'{plugin}/skills/page-out/SKILL.md': 'Send the page to the person on duty.\n'}
     if box.agent == 'claude':
         files['.claude/plugins/installed_plugins.json'] = json.dumps({'version': 2, 'plugins': {'pager@market': [{'scope': 'user', 'installPath': str(home / plugin)}]}})
+        files[f'{plugin}/.lsp.json'] = json.dumps({'pager': {'command': 'x', 'extensionToLanguage': {'.pager': 'pager'}}})
         files['.claude.json'] = json.dumps({'mcpServers': {'atlas': {'command': 'x'}}})
     elif box.agent == 'codex':
         files['.codex/config.toml'] = '[mcp_servers.atlas]\ncommand = "x"\n\n[plugins."pager@market"]\nenabled = true\n'
@@ -127,7 +128,7 @@ class Box:
             skill.parent.mkdir(parents=True)
             skill.write_text('x\n', encoding='utf-8')
         equip(self)
-        drop = {'CODEX_HOME', 'SPECIFY_FEATURE_DIRECTORY', 'USERPROFILE', 'HOME', 'TEMP', 'TMP', 'TMPDIR'}
+        drop = {'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'SPECIFY_FEATURE_DIRECTORY', 'USERPROFILE', 'HOME', 'TEMP', 'TMP', 'TMPDIR'}
         self.env = {key: value for key, value in os.environ.items() if key.upper() not in drop and not key.upper().startswith('GIT_')}
         self.env.update(dict.fromkeys(('USERPROFILE', 'HOME'), str(self.home)), **dict.fromkeys(('TEMP', 'TMP', 'TMPDIR'), str(self.temp)))
 
@@ -640,9 +641,8 @@ def live_match(agent, box):
 
 
 def home_of(agent):
-    if agent == 'codex' and os.environ.get('CODEX_HOME'):
-        return Path(os.environ['CODEX_HOME'])
-    return Path.home() / Path(CONFIG[agent]).parent
+    moved = os.environ.get({'claude': 'CLAUDE_CONFIG_DIR', 'codex': 'CODEX_HOME'}.get(agent, ''))
+    return Path(moved) if moved else Path.home() / Path(CONFIG[agent]).parent
 
 
 def untrusted(hooks, commands):
@@ -1670,6 +1670,17 @@ def gate_named_plugin(a):
     passes(a.adds('data.txt', 'x\n'))
 
 
+@case('A call of the `LSP` tool in this request also counts. A language server of that plugin must handle that type of file, and the call must find a server', agents=('claude',))
+def gate_named_language_server(a):
+    call = lambda name, text: a.finish('LSP', {'operation': 'documentSymbol', 'filePath': str(a.project / name), 'line': 1, 'character': 1}, text, True)
+    a.request('dùng plugin pager cho việc này')
+    for name, text in (('a.ts', 'Document symbols:'), ('a.pager', 'No LSP server available for file type: .pager')):
+        call(name, text)
+        refused(a.adds('data.txt', 'x\n'), 'pager')
+    call('a.pager', 'Document symbols:')
+    passes(a.adds('data.txt', 'x\n'))
+
+
 @case('Tool: the agent runs that CLI, or calls a tool of that MCP server, in this request')
 def gate_named_tool(a):
     for number, (text, use) in enumerate((('hỏi atlas', a.calls_server), ('chạy pagerctl', lambda: a.runs('pagerctl --list')))):
@@ -1948,6 +1959,9 @@ BREAKS = [
     (('gate_named_line',), CORE, 'all(any(rules.declared(reply, name) for reply in said) for name in left)', 'False'),
     (('gate_named_tool',), RULES, 'def operated(item, tool, given):\n', 'def operated(item, tool, given):\n    return False\n'),
     (('gate_named_plugin',), RULES, 'def operated(item, tool, given):\n', 'def operated(item, tool, given):\n    return False\n', ('claude',)),
+    (('gate_named_language_server',), RULES, "if tool == 'LSP' and Path", "if tool == 'none' and Path", ('claude',)),
+    (('gate_named_language_server',), RULES, "in item.get('lsp', ())", "in item.get('lsp', ()) or tool == 'LSP'", ('claude',)),
+    (('gate_named_language_server',), CORE, ' and not text.startswith(NO_SERVER)', '', ('claude',)),
     (('gate_named_plugin',), CODEX, "or 'plugin' in item['kinds'] and any(", 'or False and any(', ('codex', 'agy')),
     (('start_named_table', 'gate_named_table', 'gate_named_table_skill', 'gate_named_table_server'), RULES, 'in tables().items():', 'in ():'),
     (('start_named_common_words',), RULES, 'manim motion npm', 'manim npm'),
@@ -2056,9 +2070,9 @@ def differences(agent, sent, real):
 
 
 def session_files(agent, days=14):
-    folder, pattern = {'claude': ('.claude/projects', '*/*.jsonl'), 'codex': ('.codex/sessions', '**/*.jsonl'),
-                       'agy': ('.gemini/antigravity-cli/brain', '*/.system_generated/logs/transcript.jsonl')}[agent]
-    return [file for file in (Path.home() / folder).glob(pattern) if time.time() - file.stat().st_mtime < days * 86_400]
+    folder, pattern = {'claude': (home_of('claude') / 'projects', '*/*.jsonl'), 'codex': (home_of('codex') / 'sessions', '**/*.jsonl'),
+                       'agy': (Path.home() / '.gemini/antigravity-cli/brain', '*/.system_generated/logs/transcript.jsonl')}[agent]
+    return [file for file in folder.glob(pattern) if time.time() - file.stat().st_mtime < days * 86_400]
 
 
 def compare_events(folder):
@@ -2097,8 +2111,11 @@ def coverage(script):
 
 
 def tests_in(script):
-    timed, others = [], []
-    for group in unittest.defaultTestLoader.loadTestsFromName(Path(script).stem):
+    timed, others, loader = [], [], unittest.TestLoader()
+    groups = loader.loadTestsFromName(Path(script).stem)
+    if loader.errors:
+        raise ImportError(str(loader.errors[0]).strip().splitlines()[-1])
+    for group in groups:
         for test in group:
             code = inspect.getsource(getattr(test, test._testMethodName))
             (timed if 'perf_counter' in code else others).append(f'{type(test).__name__}.{test._testMethodName}')
@@ -2106,14 +2123,18 @@ def tests_in(script):
 
 
 def suites():
-    alone, together, known = [], [], []
+    alone, together, known, broken = [], [], [], []
     for script, shares in (('test_rule_hooks.py', 1), ('test_hook_doctor.py', 4), ('test_claude_hooks.py', 8), ('test_codex_hooks.py', 8), ('test_agy_hooks.py', 8)):
-        timed, others = tests_in(script)
+        try:
+            timed, others = tests_in(script)
+        except Exception as error:
+            broken.append(('FAIL', 'TESTS', script, f'{type(error).__name__}: {error}'))
+            continue
         if any(name.endswith(COVERAGE) for name in others):
             known, others = [*known, script], [name for name in others if not name.endswith(COVERAGE)]
         alone += [(script, timed)] if timed else []
         together += [(script, others[start::shares]) for start in range(shares)]
-    results = [attempt('tests', script, lambda: run_tests(script, names)) for script, names in alone]
+    results = broken + [attempt('tests', script, lambda: run_tests(script, names)) for script, names in alone]
     with ThreadPoolExecutor(WORKERS) as pool:
         return results + list(pool.map(lambda part: attempt('tests', part[0], lambda: run_tests(*part)), together)) + list(pool.map(coverage, known))
 

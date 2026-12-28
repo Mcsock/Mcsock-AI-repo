@@ -438,6 +438,37 @@ class ClaudeTests(unittest.TestCase):
         a.calls_server(ok=False)
         self.assertIsNotNone(a.ask_write('data.txt', 'x'), 'a failed call does not count')
 
+    def test_gate_named_language_server(self):
+        if self.agent != 'claude':
+            self.skipTest('no LSP tool')
+        a = self.fresh(self.make('language'))
+        plugin = next(a.box.home.glob('**/pager/**/skills/page-out')).parent.parent
+        (plugin / '.lsp.json').write_text(json.dumps({'py': {'command': 'x', 'extensionToLanguage': {'.py': 'python'}}}), encoding='utf-8')
+        call = lambda name: ('LSP', {'operation': 'documentSymbol', 'filePath': str(a.project / name), 'line': 1, 'character': 1})
+        a.finish(*call('a.py'), 'Document symbols:', True)
+        a.stop()
+        a.request('dùng plugin pager')
+        self.assertIn('`LSP` tool on a file of this type: .py', str(a.heard))
+        for name, text, ok in (('a.ts', 'Document symbols:', True), ('a.py', 'No LSP server available for file type: .py', True), ('a.py', 'Error', False)):
+            a.finish(*call(name), text, ok)
+            self.assertIsNotNone(a.ask_write('data.txt', 'x'), (name, text))
+        a.finish(*call('a.py'), 'Document symbols:', True)
+        self.assertIsNone(a.ask_write('data.txt', 'x'))
+        a.change('data.txt', 'x\n')
+        self.assertIsNone(a.stop())
+
+    def test_install_in_a_moved_config_folder(self):
+        if self.agent != 'claude':
+            self.skipTest('CODEX_HOME has its own test, and agy has no variable')
+        box = doctor.Box(self.agent, self.root / 'moved', doctor.HERE)
+        moved, usual = box.home / 'moved', box.home / '.claude/settings.json'
+        before = usual.read_bytes() if usual.is_file() else None
+        for mode in ('install', 'check'):
+            done = subprocess.run([sys.executable, str(doctor.HERE / 'claude_hooks.py'), mode], env={**box.env, 'CLAUDE_CONFIG_DIR': str(moved)}, capture_output=True, text=True)
+            self.assertEqual(0, done.returncode, done.stderr)
+        self.assertIn('claude_hooks.py', (moved / 'settings.json').read_text(encoding='utf-8'))
+        self.assertEqual(before, usual.read_bytes() if usual.is_file() else None)
+
     def test_gate_named_needs_one_item(self):
         a = self.fresh()
         a.request('dùng skill ponytail và karpathy-guidelines')

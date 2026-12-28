@@ -29,9 +29,10 @@ The files show the status. If there is no `plan.md`, only the spec is complete. 
 | [003-enforce-ste-documents](003-enforce-ste-documents/spec.md) | Complete |
 | [004-enforce-icm-load](004-enforce-icm-load/spec.md) | Complete. It replaces the part of spec 002 about `icm-architect` |
 | [005-independent-hook-doctor](005-independent-hook-doctor/spec.md) | Complete. It makes the hook doctor independent of the suites of the hooks |
+| [006-fix-icm-defects](006-fix-icm-defects/spec.md) | Complete. It adds the structure check, the new step limit and the use of `LSP` |
 
 ## Broken on purpose
-A Spec Kit step can use more than 8,000 tokens. The upstream skill uses 2,000 to 5,700 tokens. The step also needs the constitution and the spec. Keep the constitution and the spec short. Do not change the skill.
+A Spec Kit step can use more than 8,000 tokens, also without its skill. The last phases need the constitution, the spec, the plan and the tasks together. Keep these files short.
 
 Spec Kit makes the files in `.specify/` and `.claude/skills/speckit-*`. Do not edit them by hand. Only the constitution is ours. To update the other files, run `specify init --here --force --non-interactive --integration claude --script ps --ignore-agent-tools`.
 

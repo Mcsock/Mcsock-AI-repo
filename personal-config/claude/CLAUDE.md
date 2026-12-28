@@ -8,7 +8,7 @@ Load `icm-architect` with the `Skill` tool before you do one of these tasks:
 - Create a `CONTEXT.md` or an `AGENTS.md`.
 - Create a folder for Markdown documents.
 
-Then obey its steps. After the change, run `python -I ~/.claude/skills/icm-architect/scripts/links.py <workspace folder>`. The result must be zero broken links.
+Then obey its steps. After the change, run the check of the workspace, for example `scripts/check-icm.ps1`. If the workspace has no check, run `python -I ~/.claude/skills/icm-architect/scripts/links.py <workspace folder>`. The result must be zero broken links.
 
 Do not load it for the standard source tree of a framework. Do not load it for a task on one file, unless the list above names that task.
 
@@ -81,7 +81,7 @@ Do not load it for the standard source tree of a framework. Do not load it for a
 | Research | research, first-party sources, relevant community evidence | Separate verified facts from hypotheses |
 | Desktop automation | agent-desktop-windows or chrome-devtools for browser tasks | Observe current state and confirm the result |
 
-Reference budgets for each step: 500–1,500 for a question, 2,000–4,000 for a small edit, 8,000 maximum for complex work. Divide a broad investigation into phases.
+Reference budgets for each step: 500–1,500 for a question, 2,000–4,000 for a small edit, 8,000 maximum for complex work. The mandatory skills do not count: `karpathy-guidelines`, `ponytail`, `icm-architect`, `asd-ste100` and the `speckit-*` skill of the phase. If a workspace with ICM always needs more for a step, write the reason in the nearest `CONTEXT.md` under `## Broken on purpose`. Divide a broad investigation into phases.
 
 ### Skills & CLIs
 - Load a skill with the `Skill` tool, and only when the step needs it.

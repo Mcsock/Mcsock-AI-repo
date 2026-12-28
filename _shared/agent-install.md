@@ -27,6 +27,8 @@ This installs:
 
 This does not install CLI tools or MCP servers. `-Check` shows which ones are missing. If you move the repo, run `-Sync` again.
 
+If you moved the config folder of an agent, set `CLAUDE_CONFIG_DIR` or `CODEX_HOME` before you install its hooks. The hooks use that folder. Agent Doctor and `sync-personal-config.ps1` use only the usual folders. Then copy the rules and the skills by hand.
+
 ## Optional
 - Codex hooks: run `python -I -B -X utf8 scripts/codex_hooks.py install`. Then the owner approves all six entries in `/hooks`. Codex does not run a hook that is not approved. Thus approve them again after each installation. To check or remove them, read [Codex hooks](codex-hooks.md).
 - Antigravity CLI hooks: run `python -I scripts/agy_hooks.py install`. They need no approval. Read [Antigravity hooks](agy-hooks.md).
@@ -78,6 +80,17 @@ powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -Sync
 ```
 - `-Rollback` restores the last backup.
 - `-Check` compares the installed `graphify` with the repo version. It finds installations from `uv` and `pip install --user`. It does not find a custom `UV_TOOL_DIR` or a `pip` installation for all users.
+
+## Add a vendored repo
+1. Get the approval of the owner.
+2. Clone the repo to a temporary folder. Read its license.
+3. Run `skillspector scan <clone> --recursive --no-llm`. Read each finding.
+4. Select the shelf: `skills`, `design`, `mcp-servers` or `tools`. Add a line with `Cat`, `Name`, `Url` and `Prune` to `scripts/sync-upstream.ps1`.
+5. Run `scripts/sync-upstream.ps1 -Only <name>`. Make sure that the license file is in the new folder.
+6. Add a row to the table in the `CONTEXT.md` of the shelf.
+7. Correct the numbers in that `CONTEXT.md`, in `README.md` and in `AGENTS.md`.
+8. If the name is a usual word, add it to `COMMON` in `scripts/rule_hooks.py`.
+9. Run `scripts/check-icm.ps1`. If the route is too long, record it under `## Broken on purpose` in the shelf.
 
 ## Check
 `scripts/agent-doctor.ps1 -Check` exits 0 and shows `0 differences`.
