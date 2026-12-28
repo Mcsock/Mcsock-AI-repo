@@ -11,6 +11,10 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - The Rust tools are installed: Rust 1.101.0 with `clippy` and `rust-analyzer`, the CLI `rust-anything` 6.4.1 and the plugin `rust-analyzer-lsp`. In a sample project, `rust-analyzer` and `cargo check` found an error on purpose. `GATE-LANGUAGE` and `STOP-LANGUAGE` now include `.rs` files (constitution 10.0.0).
 - `rust-anything` is in `tools/`. `skillspector` found nothing dangerous in its skill and its plugin.
 - `fast-anything` (commit `3663054`) and the skills of `ast-grep` (commit `eeaf83b`) are in `tools/`. The owner approved them on 2026-12-28. The registry has 18 core skills. In a temporary clone with all files in Git, `check-icm.ps1` and `test_agent_doctor.py` pass.
+- [demolab](https://github.com/google-gemini/demolab) (commit `19edd06`) is not in this repo. This is a decision of the owner on 2026-12-28.
+  - `gemini-frontend-design` and `deep-research` do almost the same work as `hallmark`, `impeccable` and `research`.
+  - `nano-banana-parallax` and the image part of `research-visuals` need a Gemini API key. The environment variables of this computer have no such key.
+  - `skillspector` gave a high risk to these two skills. We read each finding, and all of them were false. It did not examine `gemini-frontend-design` and `nano-banana-parallax` completely.
 - Results on the final code of spec 010: doctor 413 passed and 0 failed, `--prove` 569 passed, and all hook test files pass. `pyright` finds 198 errors. The 3 new ones are not defects.
 - The hook code now has a hook for each code of the [constitution](.specify/memory/constitution.md). [Spec 002](specs/002-load-named-skills/spec.md) added START-NAMED, GATE-SKILL, GATE-NAMED and STOP-NAMED for the three agents. START-SKILL now applies only to subagents that can write code. The tests pass, and each new behavior has a test that fails without it.
 - The hooks also find the names in the tables of `skills/`, `design/`, `mcp-servers/` and `tools/` (constitution 6.0.0). This applies in each project, also if the item is not installed. The hooks find 35 of the 35 names for the three agents. A library name, for example `motion`, needs `/` before it, or the word skill, tool or plugin next to it.
@@ -89,8 +93,7 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 ## Next actions
 0. After a pull of spec 010 on another computer, run `scripts/agent-doctor.ps1 -Sync -Install`. It installs the six new skills.
 1. Do the steps "Real session" of [the quickstart](specs/002-load-named-skills/quickstart.md) for each agent.
-2. Do the work in [todo.md](todo.md): the check of `demolab`.
-3. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.
+2. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.
 
 Known audit entries on 2026-12-28: EARLY 3, UNREAD 1 (`local ai`), OPEN 10, NOSTART 1 (Antigravity session `66c07e17`).
 The sample projects next to this repo are gone. Make new ones for a test in a real session.
