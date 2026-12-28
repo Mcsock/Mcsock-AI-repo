@@ -63,7 +63,7 @@ Live check on 2026-12-27 with agy 1.6.4. There were three real turns with the le
 - No test at the end of the turn: the hook reminded exactly one time. The turn then ended, and the reply had `Nguồn:` and `Edge case:`.
 - With a subagent, the events had the sequence that this page describes.
 
-Not seen in a real session: the refusal for a code skill, a named item, a document or a structure file. Also a passed test that the hook records, because the `-p` mode does not permit shell commands. Runs from Claude were tested only with simulated events.
+Not seen in a real session: the refusal for a named item. Also a passed test that the hook records, because the `-p` mode does not permit shell commands. Runs from Claude were tested only with simulated events.
 
 ```powershell
 python -X utf8 scripts/hook_doctor.py

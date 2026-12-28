@@ -236,6 +236,7 @@ class ClaudeTests(unittest.TestCase):
         edits = [a.writing('b.py', 'x = 1\n'), *(call for call in a.others() if call[0] != 'PowerShell')]
         for edit in edits:
             self.assertIn('Nguồn cũ', a.ask(*edit), edit[0])
+        self.assertIn('in the same message as the edit', a.ask(*edits[0]) or '')
         self.assertIsNotNone(a.ask(*edits[0]), 'the same call must stay refused')
         a.lookup(ok=False)
         a.read(a.project / 'a.py')

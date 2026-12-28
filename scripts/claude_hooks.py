@@ -15,6 +15,7 @@ LINTED = re.compile(r':\d+:\d+ [a-z-]+: ')
 AUTOMATIC = re.compile(r'\s*<(?!cross-session|pasted_content)[a-z]')
 READER = re.compile(r'(?i)(?:^|[;&|(\n])[ \t]*(?:cat|sed|head|tail|rg|grep|Get-Content|gc|Select-String)\s+([^\n;|]+)')
 LIBRARY = re.compile(rules.LIBRARY.pattern + r'|[\\/](?:(?:mini|ana)conda|miniforge)\d*[\\/](?:envs[\\/][^\\/]+[\\/])?lib[\\/]', re.I)
+VARIABLE = re.compile(r'\$(?:\([^(].*|\{?(?:env:)?\w+\}?)', re.I)
 CLONE = re.compile(rules.CALL + r'(?:gh(?:\.exe)?\s+repo\s+(?:view|clone)|git\s+clone)\s')
 CLAIM = re.compile(r'(?i)(?:nguồn cũ|prior source)\W{0,4}:?([^\n]+)')
 SOURCE = re.compile(r'''https?://[^\s)>\]`"'*]+|(?<![\w.:~@-])[\w.:~@-]*[\\/][\w.\\/:~@-]+''')
@@ -168,7 +169,7 @@ def reference(word, cwd, place=rules.resolve):
         path = place(word, cwd)
     except (OSError, RuntimeError, ValueError):
         return False
-    return path.name.lower() != 'skill.md' and bool(LIBRARY.search(f'{path}/') or rules.upstream(path / 'x'))
+    return path.name.lower() != 'skill.md' and bool(LIBRARY.search(f'{path}/') or rules.upstream(path / 'x') and (rules.upstream(path) or path.is_dir()))
 
 
 def looked_up(name, given, cwd, text):
@@ -179,9 +180,11 @@ def looked_up(name, given, cwd, text):
         command = rules.HEREDOC.sub('', str(given.get('command', '')))
         if CLONE.search(command):
             return True
-        words = [word for hit in READER.finditer(command) for word in hit[1].split()]
-        if any(word.strip('"\'').startswith('$') for word in words):
-            shown = {word for word in SOURCE.findall(text) if len(word) <= LONGEST}
+        known, named = rules.variables(command), [word for hit in READER.finditer(command) for word in re.sub('["\']', '', hit[1]).split()]
+        words = [rules.expand(word, known) for word in named]
+        ends = tuple(rules.plain_path(VARIABLE.split(word)[-1]) for word, full in zip(named, words) if full.startswith('$'))
+        if ends:
+            shown = {word for word in SOURCE.findall(text) if len(word) <= LONGEST and rules.plain_path(word.rstrip(':')).endswith(ends)}
     return any(reference(word, cwd) for word in words) or any(reference(word, folder, normal) for word in shown)
 
 
@@ -322,7 +325,8 @@ STEPS_BEFORE = {
     'research': (
         'Research comes before code, and nothing was looked up for this request yet. The same call stays refused until it is done. '
         f'Find something to reuse and the known edge cases in {WHERE}. If this request only continues earlier work, write a line '
-        '`Nguồn cũ: <link or file>` that names a source you looked up earlier in this session, then send the edit again.'),
+        '`Nguồn cũ: <link or file>` that names a source you looked up earlier in this session, then send the edit again. '
+        'The hook cannot see that line yet if it is in the same message as the edit. Then send the same edit again.'),
     rules.ICM: 'This `.md` file is not in the current commit, and it is a routing file, is in a new folder or is in the repo of these rules' + NOT_LOADED,
     rules.STE: 'A document must be in English that obeys ASD-STE100' + NOT_LOADED,
     **dict.fromkeys(rules.CODE_SKILLS, 'Code needs the skill {skill}, and this session did not load it, or a compaction removed it. The same call stays refused until it is loaded. '

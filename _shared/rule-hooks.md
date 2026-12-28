@@ -70,7 +70,7 @@ A structure file is an `.md` file that is not in the current commit. One of thes
 A file that Git ignores, an upstream file, a deleted file and a file outside a Git project do not count.
 
 These edits of a document do not need `asd-ste100`:
-- An edit that only removes text or changes a checkbox.
+- An edit that only removes text or changes a checkbox. A new punctuation mark is new text.
 - An edit of a file that Git ignores, of an upstream file or of a file outside a Git project.
 
 If one of these four skills is not installed, the edit passes without it. The hook tells the owner one time for each session and writes `absent` to the log.
@@ -180,8 +180,10 @@ Research:
 - These are not research: the code of the project, a `SKILL.md`, a search that failed and a search that was denied. A search by a subagent is research.
 - A small edit also needs research or `Nguồn cũ`.
 - YAML, TOML, HTML and CSS are code. Markdown and JSON are not code. The hook ignores files in the temporary folder.
-- Claude Code writes the transcript with a delay. The hook waits half a second and reads it again. If the hook does not see a new `Nguồn cũ` line, send the edit again.
-- A command can read a library file through a shell variable (`grep x "$f"`). It is research only if the output shows the path.
+- Claude Code writes a message to the transcript only when the full message is complete. In two measurements, this took 11 seconds and more than 20 seconds. Thus the hook cannot see a line `Nguồn cũ:` or `Chưa nạp:` in the same message as the edit. The hook waits half a second and reads again. A longer wait is not possible, because the check must take less than 3 seconds. Send the same edit again.
+- A command can read a library file through a shell variable. If the command sets the variable, the hook uses that value. If not, it is research only if the output shows a library path with the same end. For `grep x "$f"`, each library path in the output is sufficient.
+- A file directly in a shelf folder is not research, for example `tools/CONTEXT.md`. A file in a vendored repo is.
+- Claude Code does not show a failed search if a pipe hides its exit code. Then the hook counts it.
 
 Named items:
 - A hook shows that an item started. It does not show that the agent obeyed it.
@@ -219,7 +221,7 @@ Changes:
 - A message that has only text in tags is automatic, for example the end of a background task. It is not a new request. Text outside the tags makes it a new request.
 - After an interruption, the snapshot stays. Stop still checks the earlier changes, but not those that a reminder already named.
 - If an edit makes a file the same as its last commit, Stop does not see a change.
-- Stop cannot know who made a change. It also counts edits by the user or by another session. If this occurs, tell the user in the reply.
+- Stop cannot know who made a change. It also counts edits by the user or by another session. If this occurs, tell the user in the reply. The time of the change does not help, because two sessions can run commands at the same time ([evidence](../specs/008-examine-code-hooks/research.md#r7-files-that-another-session-changed-l2)).
 - The snapshot contains hashes, sizes and times. For a changed document, it contains one checksum for each word. It contains no source text. In this repo, it takes approximately 0.4 seconds.
 
 Tests and comments:

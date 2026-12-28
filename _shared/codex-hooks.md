@@ -62,4 +62,4 @@ Live check on 2026-12-27 with Codex 0.180.0. The owner approved the six hooks. T
 - Tests not permitted: the hook reminded exactly one time. Codex gave the reason and ended the turn.
 - `hook_audit.py` showed no suspects for the first four turns.
 
-Not seen in a real session: the refusal for a code skill, a named item, a document or a structure file. Also a subagent, compaction and the Codex Desktop app.
+Not seen in a real session: the refusal for a code skill or a named item. Also a subagent, compaction and the Codex Desktop app.

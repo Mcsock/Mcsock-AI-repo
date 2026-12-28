@@ -55,12 +55,13 @@ LOOP = re.compile(r'\bfor\s+(\w+)\s+in\s([^\n;]{0,400})[;\n]\s*do\b(.*?)\bdone\b
 LABEL = re.compile(r'(?m)^\S{1,200}?:[ \t]*(?=(?:Ran \d+ tests?|OK|FAILED|[1-9]\d* (?:passed|failed))\b)')
 TEST_LIST = re.compile(r'(?<![\w./\\-])pip\d?\s+\w|\s--(?:collect-only|co|version|help|list(?:Tests)?)(?![\w-])|\s-h(?![\w-])')
 NOT_A_RUN = re.compile(r'[ \t]*(?:git|printf|pip\d?|write-output|write-host)\b', re.I)
-TEST_FAILED = re.compile(r'(?im)\b[1-9]\d* (?:failed|failures?|errors?)\b|(?<!expected )\b(?:failures|errors)=[1-9]|^[ \t]*(?:--- )?FAIL(?:ED)?\b'
+TEST_FAILED = re.compile(r'(?im)\b[1-9]\d* (?:failed|failures?|errors?(?! of\b))\b|(?<!expected )\b(?:failures|errors)=[1-9]|^[ \t]*(?:--- )?FAIL(?:ED)?\b'
                          r'|\bresult: FAILED\b|^npm (?:ERR!|error)|^Ran 0 tests\b|\bcollected 0 items\b|^No tests? (?:found|files)'
                          r'|^(?:[^a-z\s]\s*)?fail [1-9]|\bno tests ran\b')
 NOT_STARTED = re.compile(r'(?m)^Traceback |command not found|is not recognized')
 TEST_PASSED = re.compile(r'(?im)\b[1-9]\d* (?:tests? )?(?:passed|passing|pass|ok)\b|^[ \t]*OK\b|^ok\s|\btest result: ok\b|^[ \t]*PASS\b|\bpass [1-9]'
                          r'|^[ \t]*Ran [1-9]\d* tests? in [\d.]+s[ \t]+OK\b|\bBUILD SUCCESS|\bPassed!|\bbad 0\b')
+ICM_PASSED = re.compile(r'\[PASS\] Cold-start Backend Track: \d')
 BACKGROUND = re.compile(r'background (?:with ID: |\(ID: )(\w+)\)?.*?Output is being written to: (.+?\.output)', re.S)
 HARMLESS = re.compile(r"""(?i)[ \t\r]*(?:$|(?:cd|ls|dir|pwd|cat|head|tail|rg|grep|wc|which|where|type|echo|sort|uniq(?=(?:\s+-\w+)*\s*$)|cut|jq|stat|date|true|sleep|test
     |Get-(?:Content|ChildItem|Item|Location|Command|Date)|Select-(?:String|Object)|Test-Path|Set-Location|Format-\w+|Measure-Object|sed\s+-n
@@ -96,7 +97,7 @@ BOOT = ('import os, sys; path, mode = sys.argv[1:]; found = os.path.isfile(path)
 ICM, STE = DOCUMENT_SKILLS = 'icm-architect', 'asd-ste100'
 ROUTING = 'CONTEXT.md', 'AGENTS.md'
 UNCHECKED = re.compile(r'anti-claudex/gemini-plugin-cc/|\.claude/|\.specify/templates/')
-WORD = re.compile(r'\w+|[^\w\s]')
+PIECE = re.compile(r'\w+|[^\w\s]')
 CHECKBOX = re.compile(r'\[[ xX]\]')
 VIETNAMESE = re.compile('[\u1ea0-\u1ef9ăđơư]')
 NOT_PROSE = re.compile(r'^[ \t>]*(`{3,}|~{3,}).*?(?:^[ \t>]*\1|\Z)|^[ \t]*>[^\n]*|\]\([^)\n]*\)|\b(?:Nguồn(?: cũ)?|Chưa nạp)(?=\W{0,4}:)'
@@ -305,7 +306,7 @@ def test_result(command, text, ok=True):
     if not ok:
         return None if shown else False
     if together:
-        passed, wanted = sum(bool(TEST_PASSED.search(line)) for line in text.splitlines()), suites(command)
+        passed, wanted = sum(bool(TEST_PASSED.search(line) or ICM_PASSED.search(line)) for line in text.splitlines()), suites(command)
         return True if wanted and passed >= max(wanted, len(re.findall(r'(?m)^Ran \d+ tests?', text))) else None
     return True if shown or not re.search(r'(?<!\|)\|(?!\|)|>', NO_FILE.sub('', command)) else None
 
@@ -888,7 +889,7 @@ def added_comments(session, root, base, changed):
 
 def words(text):
     import zlib
-    return [zlib.crc32(word.encode('utf-8', 'replace')) for word in WORD.findall(CHECKBOX.sub('[]', text))]
+    return [zlib.crc32(word.encode('utf-8', 'replace')) for word in PIECE.findall(CHECKBOX.sub('[]', text))]
 
 
 def adds(old, new):

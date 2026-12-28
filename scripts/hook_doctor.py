@@ -1419,6 +1419,18 @@ def gate_research_found(a):
     refused(a.edits('a.py', 'x = 3', 'x = 4'))
 
 
+@case('The hook MUST refuse an edit of a code file if the agent did no research for this request', 'The code of the project itself is not research', home='repo')
+def gate_research_own_files(a):
+    a.prepares()
+    a.read(a.project / 'skills/CONTEXT.md')
+    refused(a.edits('a.py', 'x = 1', 'x = 2'), 'Nguồn cũ')
+    for command in ('cat > $S/a.py', 'S=/tmp/w; cat $S/json/decoder.py'):
+        a.finish(*a.shelling(command), '  File "C:/Python312/Lib/json/decoder.py", line 3', True)
+        refused(a.edits('a.py', 'x = 1', 'x = 2'), 'Nguồn cũ')
+    a.read(a.project / 'skills/vendor/README.md')
+    passes(a.edits('a.py', 'x = 1', 'x = 2'))
+
+
 @case('A file edit tool MUST NOT change an upstream folder', agents=('codex', 'agy'), home='repo')
 def guard_upstream_edit(a):
     a.fetch(LINK)
@@ -1951,6 +1963,9 @@ BREAKS = [
     (('stop_ste_ignored_file', 'stop_icm_load_usual_files'), RULES, "'--no-renames', '-uall')", "'--no-renames', '-uall', '--ignored').replace(b'! ', b'? ')"),
     (('gate_research_none', 'gate_research_found'), CORE, "missing.append('research')", 'pass'),
     (('gate_research_found',), CORE, ' and not rules.untagged(text).strip()', ''),
+    (('gate_research_own_files',), CORE, ' and (rules.upstream(path) or path.is_dir())', ''),
+    (('gate_research_own_files',), CORE, "and rules.plain_path(word.rstrip(':')).endswith(ends)", ''),
+    (('gate_research_own_files',), CORE, 'words = [rules.expand(word, known) for word in named]', 'words = named'),
     (('stop_test_result',), CORE, 'if not tested:', 'if False:'),
     (('stop_comment_new',), CORE, 'if found := rules.added_comments(session, root, turn, code):', 'if found := []:'),
     (('stop_source_missing',), CORE, "if not researched(data, turn['since']):", 'if False:'),

@@ -296,6 +296,18 @@ class RuleTests(unittest.TestCase):
                                   (f'{tools}/graphify/skills/x/SKILL.md', self.project, False), ('tools/graphify/a.py', self.project, False)):
             self.assertEqual(counts, found(text, Path(cwd)), text[-60:])
 
+    def test_only_a_named_library_is_research(self):
+        tools, library = (rules.REPO / 'tools').as_posix(), 'C:/Python312/Lib'
+        shell = lambda command: ('Bash', {'command': command})
+        error = f'  File "{library}/json/decoder.py", line 3'
+        for call, text, counts in ((('Read', {'file_path': f'{tools}/CONTEXT.md'}), '', False), (shell('cat tools/CONTEXT.md'), '', False), (('Grep', {'path': tools}), '', False),
+                                   (('Read', {'file_path': f'{tools}/graphify/README.md'}), '', True), (('Grep', {'path': f'{tools}/graphify'}), '', True), (shell('cat tools/graphify/README.md'), '', True),
+                                   (shell('S=/tmp/w; cat > $S/a.py'), error, False), (shell('S=/tmp/w; cat $S/json/decoder.py'), error, False), (shell(f'S={library}; cat $S/json/decoder.py'), '', True),
+                                   (shell(f'cat > $S/a.py <<E\n{library}/a.py\nE\npython $S/a.py'), error, False), (shell('cat $S/a.py'), error, False),
+                                   (shell('cat $S/json/decoder.py'), error, True), (shell('S=$(python -c "x"); cat "$S/json/decoder.py"'), error, True), (shell('cat "$f"'), error, True),
+                                   (shell('L=$(grep -n x a.py); sed -n "$L,$((L+2))p" a.py'), error, False), (shell('cat $(python -c "x")'), error, True)):
+            self.assertEqual(counts, lean.looked_up(*call, str(rules.REPO), text), call)
+
     def test_what_counts_as_research(self):
         yes = (('WebFetch', {'url': 'https://a.b'}), ('mcp__plugin_context7_context7__query-docs', {'query': 'x'}), ('Agent', {'subagent_type': 'web-fetch'}),
                ('Bash', {'command': 'gh search repos hooks'}), ('Bash', {'command': 'cd x && yt-dlp --dump-json u'}), ('PowerShell', {'command': 'agent-reach read u'}),
@@ -350,6 +362,21 @@ class RuleTests(unittest.TestCase):
                 (loop, 'a.txt:OK\nb.txt:OK\n', True), (loop, 'a.txt:OK\n', None), (loop, 'a: Ran 5 tests in 1.2s OK \nb: Ran 5 tests in 1.2s OK \n', True), (loop, 'a: Ran 5 tests in 1.2s OK \nb: Ran 5 tests in 1.2s \n', None), ('$P = "python"; & $P scripts/test_a.py', '', True), ('& python scripts/test_a.py', '', True),
                 ('pytest a & pytest b & wait', '3 passed in 1s\n2 passed in 1s\n', True), ('pytest a & pytest b & wait', '3 passed in 1s\n', None)):
             self.assertIs(wanted, rules.test_result(line, text), (line, text))
+
+    def test_structure_check_next_to_a_suite(self):
+        check = 'powershell -ExecutionPolicy Bypass -File scripts/check-icm.ps1'
+        script = (rules.REPO / 'scripts/check-icm.ps1').read_text(encoding='utf-8')
+        shown = [re.sub(r'\$\w+', '7', line) for line in re.findall(r'(?m)^Write-Output "(\[PASS\][^"]*)"', script)]
+        self.assertRegex(script, r'\nWrite-Output "\[PASS\][^\n]*\n\s*exit 0\s*$')
+        both, suite = f'(python test_a.py | tail -3) & ({check} | tail -4) & wait', 'Ran 33 tests in 9.1s\n\nOK\n'
+        for command, text, wanted in ((both, suite + '\n'.join(shown), True), (both, suite + f'C:/t/icm.txt:{shown[-1]}', True), (both, suite + '\n'.join(shown[:-1]), None), (both, '\n'.join(shown), None),
+                                      (both, suite + 'Write-Output "[PASS] Cold-start Backend Track: $tokens"', None), (both, 'FAILED (errors=1)\n' + shown[-1], False), (f'{check} | tail -4', '\n'.join(shown), None)):
+            self.assertIs(wanted, rules.test_result(command, text), (command, text))
+
+    def test_a_document_is_not_a_failure(self):
+        for text, wanted in (('4 passed\n## R7. The 188 errors of the type checker', True), ('4 passed, 2 errors in 1.2s', False), ('4 passed\n1 error', False), ('4 passed\n3 failures of 7', False),
+                             ('4 passed\n1 failed of 5', False)):
+            self.assertIs(wanted, rules.test_result('node --test a.js; cat PROGRESS.md', text), text)
 
     def test_background_run_counts_when_it_ends(self):
         output = self.home / 'job.output'
@@ -509,7 +536,8 @@ class RuleTests(unittest.TestCase):
         old = '- [ ] T1 Do the *first* step.\n- [X] T2 Stop, then go.\n'
         for new, adds in ((old, False), (old.replace('[ ]', '[x]').replace('[X]', '[ ]'), False), ('- [ ] T1 Do the step.\n', False), ('', False),
                           (old.replace('\n', '\r\n  '), False), (old + 'x', True), (old.replace('Stop, then go', 'Go, then stop'), True),
-                          (old.replace('first', 'second'), True), (old.replace('[ ] T1', '[x] T1 done'), True)):
+                          (old.replace('first', 'second'), True), (old.replace('[ ] T1', '[x] T1 done'), True),
+                          (old.replace('then go.', 'then go!'), True), (old.replace(', then', '; then'), True), (old.replace('Stop, then', 'Stop then'), False)):
             self.assertEqual(adds, rules.adds(rules.words(old), rules.words(new)), new)
         self.assertTrue(rules.adds([], rules.words('\ud83d broken')))
 
