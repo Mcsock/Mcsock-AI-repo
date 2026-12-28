@@ -89,11 +89,11 @@ We measured the earlier and the new version in the same conditions on 2026-12-28
 | Same edit again, refused | 2.4 s | 0.9 s | No goal |
 | Report of the log for 7 days | 1.8 s | 0.9 s | SC-005: met |
 | Full hook doctor | 450 s | 374 s | SC-006: met |
-| Hook doctor with `--fast` | No such mode | 249 s | SC-007: not met |
+| Hook doctor with `--fast` | No such mode | 249 s | SC-007: met after a change of the goal |
 
 - SC-003: All tests pass, and no expected result changed. The doctor has 412 passed results and 1 that waits for the owner, as before. `--prove` has 569 passed results, as before.
 - SC-004: 915 answers from 33 sessions of Claude Code, 25 of Codex and 47 of Antigravity are equal. The text of the log report is equal for 7 and 14 days.
-- SC-007: The fast mode takes 67% of the time of the full run, and the goal was less than 50%. The other time is Git. In a sample of 93 cases, Git used more than half of the time of the hooks.
+- SC-007: The fast mode takes 67% of the time of the full run, and the first goal was less than 50%. The owner accepted this time on 2026-12-28. The other time is Git. In a sample of 93 cases, Git used more than half of the time of the hooks.
 - For the first two rows and the edits, both versions used the same documents. A broken link stops the check early, and then the earlier version looks faster than it is.
 - The full doctor ran one time before and one time after the change.
 - The times of the edits do not include the start of the program, approximately 0.1 s.

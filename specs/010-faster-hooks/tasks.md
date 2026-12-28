@@ -61,4 +61,4 @@ User Story 1 alone removes the longest wait. Complete it first, then User Story 
 
 ## Phase 6: Convergence
 
-- [ ] T017 Get the decision of the owner about the time of `--fast` in `scripts/hook_doctor.py` per SC-007 (partial). It takes 67% of the time of the full run. The owner can accept this, or ask for fewer Git starts
+- [X] T017 Get the decision of the owner about the time of `--fast` in `scripts/hook_doctor.py` per SC-007 (partial). It takes 67% of the time of the full run. The owner accepted this on 2026-12-28

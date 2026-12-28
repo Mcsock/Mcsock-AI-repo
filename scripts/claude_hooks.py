@@ -269,11 +269,11 @@ def research_done(data):
     return found
 
 
-def skill_loaded(data, skill):
+def skill_loaded(data, skill, search=True):
     passed = rules.mark(data.get('session_id'), f'loaded|{skill}')
     if passed.exists():
         return True
-    if (found := loaded(data, skill)) == 'load':
+    if (found := loaded(data, skill) if search else False) == 'load':
         rules.set_mark(passed)
     return found
 
@@ -355,12 +355,13 @@ def adds_text(path, given):
     return rules.adds(rules.words(str(old or '')), rules.words(str(new or '')))
 
 
-def skills_for(path, given):
+def skills_for(data, path, given):
     root = rules.git_root(path)
     if not root or path.suffix.lower() != '.md' or given.get('gone'):
         return []
-    found = [skill for skill, applies in ((rules.ICM, rules.structure_files(root, 'HEAD', [path.relative_to(root).as_posix()])),
-                                          (rules.STE, rules.is_document(path) and adds_text(path, given))) if applies]
+    left = [skill for skill in rules.DOCUMENT_SKILLS if not (rules.installed(skill) and skill_loaded(data, skill, search=False) and logs(data))]
+    found = [skill for skill, applies in ((rules.ICM, rules.ICM in left and rules.structure_files(root, 'HEAD', [path.relative_to(root).as_posix()])),
+                                          (rules.STE, rules.STE in left and rules.is_document(path) and adds_text(path, given))) if applies]
     return found if found and rules.git(root, 'check-ignore', '-q', str(path)) is None else []
 
 
@@ -421,7 +422,7 @@ def pre(data):
 def gate(data, edits):
     paths = [(rules.resolve(given['file_path'], data.get('cwd')), given) for given in edits if given['file_path']]
     paths = [(path, given) for path, given in paths if not rules.upstream(path)]
-    missing, needed = [], {skill for path, given in paths for skill in skills_for(path, given)}
+    missing, needed = [], {skill for path, given in paths for skill in skills_for(data, path, given)}
     if code := [path for path, _ in paths if rules.is_code(path)]:
         rules.FACTS['code'] = code
         missing.append('research')
@@ -550,6 +551,9 @@ def open_problems(data, root, turn, state):
     others = [name for name in state[1] if not rules.watched(root, name) and (turn['files'].get(name) or [0])[0] != rules.stamp(root / name)]
     foreign = [name for name in others if rules.upstream(root / name)]
     rules.FACTS['files'] = [*code, *others][:60]
+    notes = rules.changed_code(root, turn, state, lambda root, name: rules.language(root / name) == 'md' and not rules.upstream(root / name))
+    if len(notes) <= 60:
+        rules.committed(root, turn['head'], [*[name for name in code if name not in turn['files']][:60], *(path for name in notes for path in (name, f'{name.rpartition("/")[0]}/'))])
     if code:
         tested = test_time(data, turn['since']) >= max(when for when, _ in code.values())
         rules.FACTS['tested'] = tested

@@ -122,27 +122,32 @@ python -X utf8 scripts/hook_audit.py 14 my-project
 
 ## Hook doctor
 
-[hook_doctor.py](../scripts/hook_doctor.py) makes sure that the hooks of the three agents obey the [constitution](../.specify/memory/constitution.md). Run it after each change to hook code:
+[hook_doctor.py](../scripts/hook_doctor.py) makes sure that the hooks of the three agents obey the [constitution](../.specify/memory/constitution.md). Use the check that fits the step:
 
-```powershell
-python -X utf8 scripts/hook_doctor.py
-```
+| Step | Command | Time |
+|---|---|---|
+| During a change of one or more rules | `python -X utf8 scripts/hook_doctor.py --only GATE-STE STOP-STE` | Approximately 60 seconds or less for one rule |
+| One time after the last change, before a commit | `python -X utf8 scripts/hook_doctor.py` | Approximately 7 minutes |
+
+- The run without an option does all checks: the cases, the breaks, all Python tests in `scripts/` and `check-icm.ps1`. Do not run a part of it before or after it on the same code. Such a run gives no new information.
+- If the full run fails, correct the error. Use the command in the failure or `--only` until it passes. Then do the full run again.
 
 - For each agent, it installs the current source in a temporary home folder. Then it checks install, uninstall, incorrect input and speed. It also checks the live installation. It does not write to the real settings, state or log.
 - It plays its own cases. Each case quotes the constitution and compares the answer of the hook with that rule. The cases do not use the hook test suites. Thus they also find an error that a hook and its suite have in common.
 - A failure shows the expected result, the actual result, the rule and a command that repeats it.
-- It runs all hook test suites in parallel. [test_claude_hooks.py](../scripts/test_claude_hooks.py) has one or more tests for each code. The Codex and Antigravity suites run the same tests with their own events, commands and tool filters.
+- It runs all hook test suites in parallel. The hooks of the tests and breaks run in Python programs that stay open. The hooks of the cases, and the tests that measure time, start as separate programs. [test_claude_hooks.py](../scripts/test_claude_hooks.py) has one or more tests for each code. The Codex and Antigravity suites run the same tests with their own events, commands and tool filters.
 - `LIVE-MATCH` compares the hooks on this computer with the source. `LIVE-TRUST` asks Codex (`codex app-server`) if the six hooks are trusted and on.
 - `SKIP` means that the agent is not on this computer.
 - `GAP` means that the constitution has the code, but no hook does it. It is not a pass. The list is `NO_HOOK` in the doctor. When a hook does the code, the doctor reports the old list as a failure. At this time, the list is empty.
 - `WAIT` is only for Codex. It means that the installation is old or that the owner did not approve a hook. Only the owner can correct this. The doctor shows the necessary action. `WAIT` does not change the exit code.
 - The exit code is 0 with no `FAIL` and no `GAP`. It is 1 with a `FAIL`. It is 2 with a `GAP` and no `FAIL`.
 - `No case for` names a rule of the constitution that no case checks.
-- The full run takes approximately six minutes. It takes more time on battery power. Most of the time is the start of programs: Python, Git and PowerShell.
-- `--fast` plays the same cases and runs the same tests in approximately four minutes. The hooks run in Python programs that stay open. Thus it does not examine the start of a hook. Use it while you change hook code. Before a commit, run the doctor without an option.
+- The full run takes more time on battery power. Most of the time is the start of programs: Python, Git and PowerShell.
+- `--only <rule>` plays the cases of the rule, runs its tests and makes its breaks. It finds them by their names. Thus it does not find an effect on a different rule, and it does not run a test without the name of a rule.
+- `--fast` plays all cases and runs all hook tests, and its cases also use the open programs. It does not make the breaks. It does not run `test_agent_doctor.py`, `test_icm_structure.py` and `check-icm.ps1`. Use it for a change of a function that many rules use. It does not examine the start of a hook. Thus it does not replace the full run.
 - `--quick` does not run the suites. It is not a test run.
 - `--case <name> <agent>` plays one case and shows each event and answer. A name that is not correct shows the list of names.
-- `--prove` takes approximately three minutes. It breaks a copy of the hook code, one behavior at a time. Each case that `BREAKS` names must find that break. Run it after you change a case or hook code. If a break does not fit the new code, correct `BREAKS`.
+- A break is a defect that the doctor puts into a copy of the hook code. Each case that `BREAKS` names must find it. `--prove` makes only the breaks. If a break does not fit the new code, correct `BREAKS`.
 - Each code in the constitution must have a test, and each tested code must be in the constitution. If not, the doctor fails. The codes in `NO_HOOK` give `GAP`.
 - To add a case, first read the rule in the constitution. Do not get the expected result from the hook code. Then add a break to `BREAKS`.
 - It needs Git, Python 3.12 or later and a temporary folder outside this repo. Do not use `-O`.

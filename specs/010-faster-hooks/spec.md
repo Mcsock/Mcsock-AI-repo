@@ -125,7 +125,7 @@ The owner or the agent changed a hook and runs the hook doctor. The wait becomes
 - **SC-004**: For the recorded sessions of this computer, the earlier and the new version give equal results.
 - **SC-005**: The report of the hook log for 7 days takes less than 70% of the earlier time.
 - **SC-006**: The full hook doctor takes less than 400 seconds. Before, it took 450 seconds. The number of cases and tests does not become smaller.
-- **SC-007**: The fast mode takes less than half of the time of the full run and gives the same result for each case and test.
+- **SC-007**: The fast mode takes 70% or less of the time of the full run and gives the same result for each case and test. The first goal was less than 50%. The owner accepted the measured 67% on 2026-12-28.
 
 ## Assumptions
 

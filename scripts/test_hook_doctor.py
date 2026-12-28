@@ -19,6 +19,9 @@ class DoctorTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+        usual = patch.dict('os.environ')
+        usual.start()
+        self.addCleanup(usual.stop)
 
     def test_every_agent_plays_every_rule(self):
         rules = {name for name in dir(base.ClaudeTests) if name.startswith('test_')}
@@ -210,6 +213,13 @@ class DoctorTests(unittest.TestCase):
         self.assertIn('does not find this break', lost[3])
         self.assertIn('does not fit', old[3])
 
+    def test_a_break_that_stops_the_installation_is_a_failure(self):
+        broken = ('gate_ste_added_text', 'gate_icm_this_repo'), 'claude_hooks.py', "if __name__ == '__main__':", "if __name__ == '__main__':\n    sys.exit('no')", ('claude',)
+        with patch.object(doctor, 'BREAKS', [broken]):
+            rows = doctor.prove(self.root / 'prove')
+        self.assertEqual([('FAIL', 'GATE-STE')], [row[:2] for row in rows])
+        self.assertIn('stops the installation', rows[0][3])
+
     def test_simulated_fields_are_compared_with_real_ones(self):
         real = {('tool', 'Write'): {'file_path', 'content', 'secret-looking'}}
         seen = lambda sent: doctor.differences('claude', sent, real)
@@ -255,6 +265,98 @@ class DoctorTests(unittest.TestCase):
     def mode(self, fast):
         kept = {key: value for key, value in doctor.os.environ.items() if key != doctor.FAST}
         return patch.dict('os.environ', {**kept, **({doctor.FAST: '1'} if fast else {})}, clear=True)
+
+    def shown(self, args):
+        text = io.StringIO()
+        with contextlib.redirect_stdout(text):
+            return doctor.main(args), text.getvalue()
+
+    def test_only_the_checks_of_the_named_rules_run(self):
+        played, tested = [], []
+
+        def play(name, agent, homes, tell=None):
+            played.append((homes.source == doctor.HERE, name, agent))
+            return 'PASS' if homes.source == doctor.HERE else 'FAIL', doctor.code_of(name), agent, ''
+
+        for given, codes, parts, others in ((['STOP-ICM'], {'STOP-ICM'}, ('stop_icm',), 'stop_icm_load'), (['gate-ste', 'STOP-ICM-LOAD'], {'GATE-STE', 'STOP-ICM-LOAD'}, ('gate_ste', 'stop_icm_load'), 'none')):
+            played.clear()
+            tested.clear()
+            with patch.object(doctor, 'play', side_effect=play), patch.object(doctor, 'run_tests', side_effect=lambda script, names, measured=False: tested.extend((script, name.split('.')[1]) for name in names)):
+                code, text = self.shown(['--only', *given])
+            self.assertEqual(0, code, text)
+            self.assertIn('Run the doctor without an option before a commit', text)
+            fits = lambda name: doctor.code_of(name) in codes
+            self.assertEqual(sorted((True, name, agent) for name, row in doctor.CASES.items() if fits(name) for agent in row[2]), sorted(row for row in played if row[0]))
+            self.assertEqual(sorted((False, name, agent) for found in doctor.BREAKS for name in found[0] if fits(name) for agent in (found[4] if len(found) > 4 else doctor.ALL) if agent in doctor.CASES[name][2]),
+                             sorted(row for row in played if not row[0]))
+            self.assertEqual({name for name in dir(base.ClaudeTests) if any(part in name.replace(others, '') for part in parts)}, {name for script, name in tested if script == 'test_claude_hooks.py'})
+            self.assertEqual({'test_claude_hooks.py', 'test_codex_hooks.py', 'test_agy_hooks.py'}, {script for script, _ in tested})
+            self.assertEqual(len(tested), len({*tested}))
+
+    def test_a_rule_that_only_the_first_checks_cover(self):
+        rows = [('PASS', 'SAFE-INPUT', 'claude', ''), ('FAIL', 'LIVE-MATCH', 'claude', 'older')]
+        with patch.object(doctor, 'conformance', return_value=rows), patch.object(doctor, 'run_tests', return_value=''):
+            self.assertEqual(0, self.shown(['--only', 'SAFE-INPUT'])[0])
+            code, text = self.shown(['--only', 'LIVE-MATCH'])
+        self.assertEqual(1, code)
+        self.assertIn('FAIL LIVE-MATCH [claude]: older', text)
+
+    def test_a_failed_installation_is_not_hidden(self):
+        rows = [('FAIL', 'INSTALL', 'claude', 'install failed'), ('PASS', 'LIVE-MATCH', 'codex', ''), ('FAIL', 'SAFE-SPEED', 'codex', 'slow')]
+        with patch.object(doctor, 'conformance', return_value=rows), patch.object(doctor, 'run_tests', return_value=''):
+            code, text = self.shown(['--only', 'LIVE-MATCH'])
+        self.assertEqual(1, code)
+        self.assertIn('FAIL INSTALL [claude]: install failed', text)
+        self.assertNotIn('SAFE-SPEED', text)
+
+    def test_a_test_runs_for_each_rule_in_its_name(self):
+        for name, rules in (('stop_ste_and_stop_icm_name_a_finding_once', ['STOP-STE', 'STOP-ICM']), ('stop_icm_load_silent', ['STOP-ICM-LOAD']), ('safe_output_and_safe_speed', ['SAFE-OUTPUT', 'SAFE-SPEED']),
+                            ('start_named_and_gate_named_table_item', ['START-NAMED', 'GATE-NAMED']), ('names_in_a_request', [])):
+            self.assertEqual({*rules}, {rule for rule in doctor.codes() if doctor.belongs(name, {rule})}, name)
+            self.assertTrue(name == 'names_in_a_request' or hasattr(base.ClaudeTests, f'test_{name}'), name)
+
+    def test_a_wrong_name_shows_the_names_of_the_rules(self):
+        for args in (['--only'], ['--only', 'GATE-NOPE'], ['--only', 'GATE-STE', 'x']):
+            self.assertRaisesRegex(SystemExit, 'GATE-STE, .*STOP-ICM-LOAD', doctor.main, args)
+
+    def test_the_run_without_an_option_does_every_check(self):
+        seen, broken = {}, (('gate_ste_added_text',), 'rule_hooks.py', 'text that is not there', '', ('claude',))
+
+        def cases(*_):
+            seen['cases'] = doctor.FAST in doctor.os.environ
+            return []
+
+        def tests(script, names, measured=False):
+            seen[script] = doctor.FAST in doctor.os.environ
+            assert script != 'test_agy_hooks.py', 'one test failed'
+
+        def program(name):
+            seen[name] = True
+            assert name != 'check-icm.ps1', 'one broken link'
+
+        with self.mode(True), patch.object(doctor, 'conformance', return_value=[]), patch.object(doctor, 'play_all', side_effect=cases), patch.object(doctor, 'compare_events', return_value=[]), \
+                patch.object(doctor, 'run_tests', side_effect=tests), patch.object(doctor, 'coverage', return_value=('PASS', 'TESTS', 'x', '')), patch.object(doctor, 'run_program', side_effect=program), \
+                patch.object(doctor, 'BREAKS', [broken]):
+            code, text = self.shown([])
+            self.assertFalse(doctor.FAST in doctor.os.environ)
+        self.assertEqual(1, code)
+        self.assertEqual({'cases': False, **dict.fromkeys(('test_rule_hooks.py', 'test_hook_doctor.py', 'test_claude_hooks.py', 'test_codex_hooks.py', 'test_agy_hooks.py', 'test_agent_doctor.py', 'test_icm_structure.py', 'check-icm.ps1'), True)}, seen)
+        for words in ('one test failed', 'one broken link', 'does not fit'):
+            self.assertIn(words, text)
+
+    def test_a_program_that_fails_is_a_failure(self):
+        for name, text, fits in (('good.py', 'import sys\nprint("Ran 2 tests in 1s", file=sys.stderr)\n', True), ('good.ps1', "Write-Output 'fine'\n", True), ('bad.py', 'raise SystemExit("two links")\n', False),
+                                 ('empty.py', 'import sys\nprint("two links Ran 0 tests in 1s")\n', False), ('bad.ps1', "Write-Output 'two links'; exit 1\n", False)):
+            (self.root / name).write_text(text, encoding='utf-8')
+            with patch.object(doctor, 'HERE', self.root):
+                if fits:
+                    self.assertIsNone(doctor.run_program(name))
+                else:
+                    self.assertRaisesRegex(AssertionError, 'two links', doctor.run_program, name)
+
+    def test_the_proof_run_uses_open_programs(self):
+        with self.mode(False), patch.object(doctor, 'prove', side_effect=lambda folder: [('PASS' if doctor.FAST in doctor.os.environ else 'FAIL', 'x', 'x', 'x')]):
+            self.assertEqual(0, self.shown(['--prove'])[0])
 
     def test_fast_mode_gives_the_answers_of_a_real_start(self):
         for agent in doctor.ALL:

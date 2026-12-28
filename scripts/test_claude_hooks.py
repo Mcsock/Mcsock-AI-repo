@@ -90,8 +90,8 @@ class ClaudeTests(unittest.TestCase):
         a.lookup()
         return a
 
-    def left(self, a):
-        return [step for row in self.rows(a) for step in row.get('left') or []]
+    def left(self, a, after=0):
+        return [step for row in self.rows(a)[after:] for step in row.get('left') or []]
 
     def fresh(self, box=None):
         return self.player(box, False)
@@ -573,6 +573,43 @@ class ClaudeTests(unittest.TestCase):
         a.request('the next request')
         self.assertIsNone(a.ask(*calls[0]))
 
+    def questions(self, a, work):
+        folder = self.root / uuid.uuid4().hex
+        folder.mkdir()
+        a.box.env['GIT_TRACE2_EVENT'] = str(folder)
+        work()
+        del a.box.env['GIT_TRACE2_EVENT']
+        starts = [row['argv'] for file in folder.iterdir() for row in map(json.loads, file.read_text(encoding='utf-8').splitlines()) if row['event'] == 'start']
+        return sorted(words[2] for words in starts)
+
+    def test_gate_ste_asks_git_nothing_after_the_load(self):
+        a = self.writer(skills=(ICM, STE))
+        call = a.writing('docs/new.md', 'New text.\n')
+        self.assertEqual(['cat-file', 'check-ignore'], self.questions(a, lambda: self.assertIsNotNone(a.ask(*call))))
+        a.load(ICM)
+        a.load(STE)
+        self.assertIsNone(a.ask(*call))
+        self.assertEqual([], self.questions(a, lambda: self.assertIsNone(a.ask(*call))))
+
+    def test_stop_ste_asks_git_each_question_once(self):
+        a = self.writer(skills=(ICM, STE))
+        for name in ('b.py', 'old.md', 'gone.md'):
+            a.put(name, 'x = 1\n')
+        a.git()
+        self.settle(a)
+        for commit in (False, True):
+            a.change('b.py', f'x = 1  # new {commit}\n')
+            a.change('old.md', f'New text {commit}.\n')
+            a.change(f'docs{commit}/new.md', 'New text.\n')
+            (a.project / 'gone.md').unlink(missing_ok=True)
+            if commit:
+                a.git()
+            before = len(self.rows(a))
+            self.assertEqual(['cat-file', *(['diff', 'log'] if commit else []), 'status'], self.questions(a, a.stop))
+            self.assertLessEqual({'comments', 'icm-load', 'ste-load'}, {*self.left(a, before)})
+            a.stop(again=True)
+            a.request()
+
     def test_gate_ste_after_the_command_of_the_owner(self):
         for number, content in enumerate((f'<command-message>{STE}</command-message>\n<command-name>/{STE}</command-name>', f'<command-name>/{STE}</command-name>')):
             a = self.writer(self.player(self.make(f'typed{number}')))
@@ -984,7 +1021,7 @@ class ClaudeTests(unittest.TestCase):
         self.settle(a)
         return a, repo
 
-    def test_named_item_of_a_table(self):
+    def test_start_named_and_gate_named_table_item(self):
         a, repo = self.shelved()
         entry = repo / 'skills/sample-pack/README.md'
         a.request('làm theo sample-pack')
@@ -1000,14 +1037,14 @@ class ClaudeTests(unittest.TestCase):
                 a.request(text)
             self.assertIsNone(a.ask_write('data.txt', 'y'), text)
 
-    def test_named_item_of_a_table_that_was_read_before(self):
+    def test_gate_named_item_of_a_table_that_was_read_before(self):
         a, repo = self.shelved()
         a.shows(repo / 'skills/sample-pack/README.md')
         a.stop()
         a.request('làm theo sample-pack')
         self.assertIsNone(a.ask_write('data.txt', 'y'))
 
-    def test_named_item_of_a_table_with_an_installed_skill(self):
+    def test_start_named_and_gate_named_table_item_with_a_skill(self):
         a, repo = self.shelved()
         a.request('làm theo shop-pack')
         self.assertIn(self.how(a, 'shop-rules'), a.heard)
@@ -1017,7 +1054,7 @@ class ClaudeTests(unittest.TestCase):
         a.load('shop-rules')
         self.assertIsNone(a.ask_write('data.txt', 'y'))
 
-    def test_named_item_of_a_table_with_a_loose_name(self):
+    def test_start_named_and_gate_named_table_item_with_loose_name(self):
         a, repo = self.shelved()
         entry = repo / 'skills/sample-pack/README.md'
         a.request('làm theo samplepack')
@@ -1026,7 +1063,7 @@ class ClaudeTests(unittest.TestCase):
         a.shows(entry)
         self.assertIsNone(a.ask_write('data.txt', 'y'))
 
-    def test_named_item_of_a_table_with_a_skill_of_its_family(self):
+    def test_start_named_and_gate_named_table_item_with_a_family(self):
         a, _ = self.shelved()
         for name in ('samplepack-plan', 'samplepacks'):
             a.put(a.skill(name), SKILL.format(name))
@@ -1037,7 +1074,7 @@ class ClaudeTests(unittest.TestCase):
         a.load('samplepack-plan')
         self.assertIsNone(a.ask_write('data.txt', 'y'))
 
-    def test_named_server_of_a_table(self):
+    def test_gate_named_server_of_a_table(self):
         a, _ = self.shelved()
         a.calls_server(name='map-server')
         a.stop()
@@ -1046,14 +1083,14 @@ class ClaudeTests(unittest.TestCase):
         a.calls_server(name='map-server')
         self.assertIsNone(a.ask_write('data.txt', 'y'))
 
-    def test_named_item_of_a_table_without_an_entry_file(self):
+    def test_start_named_and_gate_named_table_item_without_a_file(self):
         a, _ = self.shelved()
         a.request('làm theo bare-pack')
         self.assertIn('Chưa nạp: bare-pack', a.heard)
         a.say('Chưa nạp: bare-pack, bảng không có tệp vào')
         self.assertIsNone(a.ask_write('data.txt', 'y'))
 
-    def test_named_item_of_a_table_at_the_end(self):
+    def test_stop_named_item_of_a_table(self):
         a, repo = self.shelved()
         a.request('làm theo sample-pack')
         a.change('data.txt', 'y\n')
@@ -1247,7 +1284,7 @@ class ClaudeTests(unittest.TestCase):
         self.assertIsNone(a.stop())
         self.assertIn('NOBASE (1)', self.audit(a))
 
-    def test_safe_output_and_speed(self):
+    def test_safe_output_and_safe_speed(self):
         a = self.player()
         begun = time.perf_counter()
         a.ask_write('b.py', 'x = 1\n')

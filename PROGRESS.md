@@ -3,8 +3,10 @@
 This file tells the current state of the work. Replace old text. Do not add a history. The history to 2026-12-27 is in Git: `git show 918ac10bb:PROGRESS.md`.
 
 ## Verified
+- Work on the hooks has faster checks ([spec 011](specs/011-faster-hook-work/spec.md)). `hook_doctor.py --only <rule>` checks one rule in approximately 60 seconds or less. The run without an option now does all checks before a commit: cases, breaks, all Python tests in `scripts/` and `check-icm.ps1`. It takes approximately 7 minutes (the owner accepted this on 2026-12-28) and gives 990 results with 0 failures ([all numbers](specs/011-faster-hook-work/research.md#results)). The owner approved the open Python programs for the tests and the breaks on 2026-12-28.
+- The hooks ask Git each question one time in a run. No rule changed its decision: 801 answers from real sessions are equal, and 819 answers for the final code.
 - The hooks are faster ([spec 010](specs/010-faster-hooks/spec.md)). No rule changed its decision: 915 answers from real sessions are equal. The end of a turn with changed files takes 4.9 seconds or less (before: 9.5 or more). The first edit in a long session takes 1.1 seconds (before: 3.4). The full doctor takes 374 seconds (before: 450) ([all numbers](specs/010-faster-hooks/research.md#results)).
-- The doctor has the option `--fast` for the time of a change. It takes 249 seconds. The full run stays necessary before a commit.
+- The doctor has the option `--fast` for the time of a change. It takes 249 seconds, 67% of the time of the full run. The owner accepted this on 2026-12-28. The full run stays necessary before a commit. All tasks of spec 010 are complete.
 - The owner selected small corrections in Python and no port of the hooks to Rust, after a measurement on 2026-12-28.
 - The Rust tools are installed: Rust 1.101.0 with `clippy` and `rust-analyzer`, the CLI `rust-anything` 6.4.1 and the plugin `rust-analyzer-lsp`. In a sample project, `rust-analyzer` and `cargo check` found an error on purpose. `GATE-LANGUAGE` and `STOP-LANGUAGE` now include `.rs` files (constitution 10.0.0).
 - `rust-anything` is in `tools/`. `skillspector` found nothing dangerous in its skill and its plugin.
@@ -21,7 +23,7 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - A call of `LSP` counts for a plugin with a language server (constitution 8.0.0). The research check is fast after long output. The Claude hooks and the doctor use `CLAUDE_CONFIG_DIR`.
 - `pyright` finds 188 errors in `scripts/`: 2 real defects and 186 that are noise. The two defects are corrected and have a test. The number did not change, because `pyright` does not understand the two corrections.
 - `GATE-ICM` refused a new `CONTEXT.md` in a real session of Codex and of Antigravity on 2026-12-28 ([evidence](specs/006-fix-icm-defects/research.md)).
-- The hook code is live for the three agents. The owner approved the six Codex hooks of spec 010 on 2026-12-28, and `LIVE-TRUST` passes. The global rules on this computer are the same as `personal-config/`.
+- The hook code is live for the three agents. The owner approved the six Codex hooks of spec 011 on 2026-12-28, and `LIVE-TRUST` passes. The global rules on this computer are the same as `personal-config/`.
 - `GATE-STE` and `STOP-STE` ([spec 003](specs/003-enforce-ste-documents/spec.md)) are live for the three agents. An agent must load `asd-ste100` before it adds text to a document. The tests pass, and each new behavior has a test that fails without it.
 - `GATE-ICM` and `STOP-ICM-LOAD` ([spec 004](specs/004-enforce-icm-load/spec.md)) are live for the three agents. An agent must load `icm-architect` before it creates a structure file, for example a `CONTEXT.md` or a document in a new folder. The same functions serve the two skills. The tests pass, and each new behavior has a test that fails without it.
 - At the end of the turn, the hook now also sees an `.md` file that the agent moved and committed in the same turn. Before this fix, it did not see that file.
@@ -50,9 +52,10 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - The hook log and its audit are correct ([spec 007](specs/007-correct-hook-log/spec.md), constitution 9.0.0). A refusal names each missing step, and the audit counts each step. LOOP counts each step separately. The audit finds a missing SessionStart (`NOSTART`) and a request without a Stop (`NOSTOP`). It also reads `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. If the hook cannot write the log, it tells the user one time for each session. No rule changed its decision. Old log files stay readable. On the real log, the counts are equal to a direct count of the log lines.
 
 ## Open uncertainties
+- The time of the checks for one piece of hook work is an estimate of 11 minutes for one rule. No such work happened after spec 011.
+- Nobody marked the 12 items of [the checklist](specs/011-faster-hook-work/checklists/coverage.md) for the requirements of spec 011. They are for a reviewer.
 - `skillspector` did not examine `tests/` and most of `docs/` of `fast-anything`. Another session read only a sample of its findings in `scripts/`, `src/` and `crates/`.
 - Not seen in a real session: `GATE-PATTERN` and `STOP-LANGUAGE` in each agent, and `GATE-LANGUAGE` in Codex and Antigravity. Simulated events cover them.
-- The option `--fast` takes 67% of the time of the full run. The goal in spec 010 was less than 50%. The owner did not decide yet if this is sufficient (task T017).
 - A Codex session file can have more than 90 MB. We did not measure the first refusal with such a file.
 - `skillspector` did not examine the folders `src/` and `tests/` of `rust-anything` completely, because it stopped at its time limit. We read the list of its dependencies, and it has no network library.
 - Nobody saw `GATE-LANGUAGE` with a `.rs` file in Codex and Antigravity. Simulated events cover it.

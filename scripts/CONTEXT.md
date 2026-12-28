@@ -23,6 +23,6 @@ description: Installers, sync, repo checks and hook code.
 Before you change hook code, read the [constitution](../.specify/memory/constitution.md). When you save `claude_hooks.py` or `rule_hooks.py`, Claude Code and Antigravity use the new code immediately.
 
 ## Check
-- For a hook file, run `python -X utf8 scripts/hook_doctor.py`. It includes the hook tests.
+- For a hook file, run `python -X utf8 scripts/hook_doctor.py --only <rule>` during the change. After the last change, run `python -X utf8 scripts/hook_doctor.py` one time. It includes all Python tests of this folder and `check-icm.ps1`. Thus do not run them again on the same code.
 - For another script, run its `test_*` file.
 - If the script has no `test_*` file, run it and read its result.

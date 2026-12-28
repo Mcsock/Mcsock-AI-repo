@@ -513,6 +513,23 @@ class RuleTests(unittest.TestCase):
         self.assertNotIn('b.py', rules.changed_code(self.project, base, state))
         self.assertEqual([], [*rules.added_lines(self.project, base, rules.changed_code(self.project, base, state, rules.own_document))])
 
+    def test_a_failed_list_of_commits_is_asked_again(self):
+        self.repo('a.py')
+        base = self.base()
+        for text in ('x = 2\n', 'x = 1\n'):
+            self.put('a.py', text)
+            self.put('b.py', text)
+            self.git('add', '.')
+            self.git('commit', '-qm', 'y')
+        real, lost = rules.git, 'commits that git could not list'
+        for broken, first in (('log', [lost]), ('diff', ['a.py', 'b.py']), (None, ['b.py'])):
+            asked, state = [], rules.work_state(self.project)
+            once = lambda root, *args, given=None: asked.append(args[0]) or (None if [args[0]] == [broken] * asked.count(args[0]) else real(root, *args, given=given))
+            with patch.object(rules, 'git', once):
+                answers = [sorted(rules.changed_code(self.project, base, state)) for _ in range(3)]
+            self.assertEqual([first, ['b.py'], ['b.py']], answers, broken)
+            self.assertEqual(4 if broken else 2, len(asked), asked)
+
     def test_moved_commits_are_not_changes(self):
         self.repo('a.py')
         self.git('branch', 'trunk')

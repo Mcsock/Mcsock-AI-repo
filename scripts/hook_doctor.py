@@ -20,6 +20,7 @@ import threading
 import time
 import traceback
 import unittest
+from unittest.mock import patch
 import uuid
 
 HERE = Path(__file__).resolve().parent
@@ -214,8 +215,8 @@ class Box:
 
     def setup(self, mode):
         script = self.source / f'{self.agent}_hooks.py'
-        done = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(script), mode], env=self.env, capture_output=True, text=True, timeout=60)
-        assert done.returncode == 0, f'{mode} failed: {done.stderr[-300:]}'
+        done = execute({'command': sys.executable, 'args': ['-I', '-B', '-X', 'utf8', str(script), mode], 'timeout': 60}, b'', self.env, HERE)
+        assert done.returncode == 0, f'{mode} failed: {done.stderr.decode(errors="replace")[-300:]}'
         return self.read()
 
     def read(self):
@@ -287,7 +288,7 @@ class Agent:
             (store / name).write_bytes(content)
         if key in SAVED:
             return
-        for args in (['init', '-q'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x']):
+        for args in (['init', '-q'], ['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'maintenance.auto=false', 'commit', '-qm', 'x']):
             subprocess.run(['git', *args], cwd=self.project, env=self.box.env, check=True, capture_output=True, timeout=30)
         if key:
             SAVED[key] = {path.relative_to(store): path.read_bytes() for path in store.rglob('*') if path.is_file() and path.suffix != '.sample'}
@@ -676,6 +677,7 @@ def safe_speed(a):
 AGENTS = {'claude': Claude, 'codex': Codex, 'agy': Agy}
 CONFIG = {'claude': '.claude/settings.json', 'codex': '.codex/hooks.json', 'agy': '.gemini/config/hooks.json'}
 OWNER = {('live_match', 'codex'), ('live_trust', 'codex')}
+FIRST = ('LIVE-MATCH', 'LIVE-TRUST', 'SAFE-INPUT', 'SAFE-INSTALL', 'SAFE-SPEED')
 
 
 def code(name):
@@ -2156,6 +2158,10 @@ def copy_hooks(target, source=HERE):
         shutil.copy(source / name, target)
 
 
+class NotInstalled(Exception):
+    pass
+
+
 def furnish(folder, agent, home, source):
     box = Box(agent, folder, source)
     skills = box.config.parent / 'skills'
@@ -2166,7 +2172,10 @@ def furnish(folder, agent, home, source):
             shutil.copytree(REPO / 'skills' / name, skills / name)
     if home == 'tools':
         arm(box)
-    box.live = box.setup('install')
+    try:
+        box.live = box.setup('install')
+    except Exception as error:
+        raise NotInstalled(error) from error
     return box
 
 
@@ -2232,7 +2241,7 @@ BREAKS = [
     (('gate_icm_uncommitted_file',), RULES, 'for name in names if name not in known\n', 'for name in names if name not in known and not (root / name).exists()\n'),
     (('gate_icm_committed_file', 'stop_icm_load_usual_files'), RULES, 'for name in names if name not in known\n', 'for name in names if True\n'),
     (('gate_icm_usual_file', 'gate_icm_other_project', 'stop_icm_load_usual_files', 'stop_icm_load_other_project'), RULES, '(checkout(root, REPO) == root or ', '(True or '),
-    (('gate_icm_usual_file', 'stop_icm_load_usual_files'), RULES, "for path in asked).encode('utf-8', 'replace')", "for path in asked).encode('ascii', 'replace')"),
+    (('gate_icm_usual_file', 'stop_icm_load_usual_files'), RULES, "for name in names).encode('utf-8', 'replace')", "for name in names).encode('ascii', 'replace')"),
     (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CORE, "if rules.same(skill, skill_of(name, given)):", 'if skill_of(name, given):', ('claude',)),
     (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CORE, "in rules.finished_calls(log):\n            if rules.same(", "in rules.finished_calls(log, True):\n            if rules.same(", ('claude',)),
     (('gate_icm_not_a_load', 'gate_ste_not_a_load'), CODEX, "return any(rules.same(name, row['skill']) for row", 'return any(True for row', ('codex', 'agy')),
@@ -2243,6 +2252,7 @@ BREAKS = [
     (('gate_icm_other_session', 'gate_ste_other_session'), CORE, "passed = rules.mark(data.get('session_id'), f'loaded|{skill}')", "passed = rules.mark('all', f'loaded|{skill}')"),
     (('gate_icm_names_the_two_skills', 'gate_icm_names_research_too'), CORE, 'for step in shown)}}', 'for step in shown[:1])}}'),
     (('gate_icm_load_lasts', 'gate_ste_load_lasts'), CORE, 'return True\n    if (found := loaded', 'return False\n    if (found := loaded'),
+    (('gate_icm_new_folder', 'gate_ste_added_text'), CORE, ' and skill_loaded(data, skill, search=False) and logs(data))', ')'),
     (('gate_icm_owner_command', 'gate_ste_owner_command'), RULES, "if typed and row.get('type') == 'user':", 'if False:'),
     (('gate_icm_ignored_file', 'gate_ste_ignored_file'), CORE, " if found and rules.git(root, 'check-ignore', '-q', str(path)) is None else []", ''),
     (('gate_icm_upstream_file', 'gate_ste_upstream_file', 'stop_icm_load_upstream_file', 'stop_ste_unchecked_file', 'guard_upstream_edit', 'guard_upstream_shell'), RULES,
@@ -2370,26 +2380,38 @@ def apply(found, target):
     path.write_text(text.replace(old, new), encoding='utf-8')
 
 
-def prove(folder):
+def belongs(name, wanted):
+    found = re.findall(rf'(?<![A-Z0-9])(?:{"|".join(sorted(codes(), key=len, reverse=True))})(?![A-Z0-9])', code(name))
+    return not wanted.isdisjoint(found)
+
+
+def breaks(folder, rules=None):
     def one(number, found):
         names, file, old, new = found[:4]
+        names = [name for name in names if not rules or belongs(name, rules)]
         label, wanted = f'"{" ".join(old.split())[:60]}" -> "{" ".join(new.split())[:60]}" in {file}', found[4] if len(found) > 4 else ALL
         source = folder / f'{number}/hooks'
         try:
             copy_hooks(source)
             apply(found, source)
-        except AssertionError as error:
+        except Exception as error:
             return [('FAIL', code_of(names[0]), ', '.join(wanted), str(error))]
         rows, homes = [], Homes(source.parent / 'play', source)
         for name in names:
             for agent in [agent for agent in wanted if agent in CASES[name][2]]:
-                status, code, _, _ = play(name, agent, homes)
+                status, code, _, detail = play(name, agent, homes)
+                if f'{name}: {NotInstalled.__name__}: ' in detail:
+                    return [('FAIL', code, agent, f'this break stops the installation: {label}')]
                 rows.append(('PASS', code, agent, '') if status == 'FAIL' else ('FAIL', code, agent, f'{name} does not find this break: {label}'))
         errors = {row['error'] for log in homes.folder.rglob('mcsock-agent/log') for row in hook_audit.load(log)[0] if row.get('error')}
         return [('FAIL', code_of(names[0]), ', '.join(wanted), f'this break stops the hook with {min(errors)}: {label}')] if errors else rows
 
+    return [lambda number=number, found=found: one(number, found) for number, found in enumerate(BREAKS) if not rules or any(belongs(name, rules) for name in found[0])]
+
+
+def prove(folder):
     with ThreadPoolExecutor(WORKERS) as pool:
-        return [row for rows in pool.map(one, range(len(BREAKS)), BREAKS) for row in rows]
+        return [row for rows in pool.map(lambda job: job(), breaks(folder)) for row in rows]
 
 
 KINDS = {'GATE-SKILL': {*SKILLS}, 'GATE-LANGUAGE': {*TOOLS[:-1]}, 'GATE-PATTERN': {'ast-grep'}, 'STOP-LANGUAGE': {'language'}, 'GATE-NAMED': {'named'}, 'STOP-NAMED': {'named'}, 'GATE-RESEARCH': {'research'}, 'GATE-ICM': {ICM}, 'GATE-STE': {STE}, 'GUARD-UPSTREAM': {'upstream'}, 'STOP-TEST': {'tests'}, 'STOP-COMMENT': {'comments'},
@@ -2473,6 +2495,18 @@ def compare_events(folder):
     return results
 
 
+def run_program(name):
+    start = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File'] if name.endswith('.ps1') else [sys.executable, '-I', '-B', '-X', 'utf8']
+    done = subprocess.run([*start, str(HERE / name)], capture_output=True, text=True, env={key: value for key, value in os.environ.items() if not key.upper().startswith('GIT_')},
+                          encoding='utf-8', errors='replace', timeout=300)
+    ran = name.endswith('.ps1') or re.search(r'(?m)^Ran [1-9]\d* tests?', done.stderr)
+    assert done.returncode == 0 and ran, f'{(done.stdout + done.stderr).strip()[-300:]}: run scripts/{name}'
+
+
+def programs():
+    return [lambda name=name: [attempt('tests', name, lambda: run_program(name))] for name in ('test_agent_doctor.py', 'test_icm_structure.py', 'check-icm.ps1')]
+
+
 def run_tests(script, names, measured=False):
     done = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', str(HERE / script), *names], capture_output=True, text=True,
                           env={key: value for key, value in os.environ.items() if not key.upper().startswith('GIT_') and not (measured and key == FAST)},
@@ -2506,7 +2540,7 @@ def tests_in(script):
     return timed, others
 
 
-def suites():
+def suites(more=(), rules=None):
     alone, together, known, broken = [], [], [], []
     for script, shares in (('test_rule_hooks.py', 1), ('test_hook_doctor.py', 4), ('test_claude_hooks.py', 8), ('test_codex_hooks.py', 8), ('test_agy_hooks.py', 8)):
         try:
@@ -2514,13 +2548,24 @@ def suites():
         except Exception as error:
             broken.append(('FAIL', 'TESTS', script, f'{type(error).__name__}: {error}'))
             continue
+        if rules:
+            timed, others = ([name for name in names if belongs(name.partition('.test_')[2], rules)] for names in (timed, others))
         if any(name.endswith(COVERAGE) for name in others):
             known, others = [*known, script], [name for name in others if not name.endswith(COVERAGE)]
         alone += [(script, timed)] if timed else []
-        together += [(script, others[start::shares]) for start in range(shares)]
+        together += [(script, others[start::shares]) for start in range(shares) if others[start::shares]]
     results = broken + [attempt('tests', script, lambda: run_tests(script, names, measured=True)) for script, names in alone]
     with ThreadPoolExecutor(WORKERS) as pool:
-        return results + list(pool.map(lambda part: attempt('tests', part[0], lambda: run_tests(*part)), together)) + list(pool.map(coverage, known))
+        jobs = [*(lambda part=part: [attempt('tests', part[0], lambda: run_tests(*part))] for part in together), *(lambda script=script: [coverage(script)] for script in known), *more]
+        return results + [row for rows in pool.map(lambda job: job(), jobs) for row in rows]
+
+
+def only(folder, rules):
+    results = [row for row in conformance(folder / 'install') if row[1] in {*rules, 'INSTALL'}] if rules & set(FIRST) else []
+    homes = Homes(folder / 'cases', HERE)
+    plays = [lambda name=name, agent=agent: [play(name, agent, homes)] for name in CASES if belongs(name, rules) for agent in CASES[name][2]]
+    with patch.dict(os.environ, {FAST: '1'}):
+        return results + suites([*breaks(folder / 'breaks', rules), *plays], rules)
 
 
 def clear(folder):
@@ -2542,15 +2587,22 @@ def main(args):
     if args == ['--serve']:
         return serve()
     begun, quick, one = time.perf_counter(), args == ['--quick'], args[1:] if args[:1] == ['--case'] else None
-    if args and not quick and args not in (['--prove'], ['--fast']) and not (one and len(one) == 2 and one[0] in CASES and one[1] in CASES[one[0]][2]):
-        sys.exit('Expected no option, --fast, --quick, --prove or --case <name> <agent>. Cases:\n' + '\n'.join(f'  {name}: {", ".join(row[2])}' for name, row in CASES.items()))
+    rules = {code(name) for name in args[1:]} if args[:1] == ['--only'] else None
+    if rules is not None and not (rules and rules <= codes()):
+        sys.exit(f'Expected --only <rule>, one or more times. Rules: {", ".join(sorted(codes()))}')
+    if args and not quick and not rules and args not in (['--prove'], ['--fast']) and not (one and len(one) == 2 and one[0] in CASES and one[1] in CASES[one[0]][2]):
+        sys.exit('Expected no option, --fast, --quick, --prove, --only <rule> or --case <name> <agent>. Cases:\n' + '\n'.join(f'  {name}: {", ".join(row[2])}' for name, row in CASES.items()))
+    os.environ.pop(FAST, None)
     with tempfile.TemporaryDirectory(prefix='hook-doctor-', ignore_cleanup_errors=True) as folder:
         folder = Path(folder).resolve()
         if one:
             results = play_all(folder, one[:1], one[1:], tell=print)
             print(f'{results[0][0]} {results[0][1]} [{one[1]}]')
+        elif rules:
+            results = only(folder, rules)
         elif args == ['--prove']:
-            results = prove(folder)
+            with patch.dict(os.environ, {FAST: '1'}):
+                results = prove(folder)
         else:
             results = conformance(folder / 'install')
             if args == ['--fast']:
@@ -2558,15 +2610,20 @@ def main(args):
             results += play_all(folder / 'cases')
             results += compare_events(folder / 'cases')
             clear(folder / 'cases')
-    if args != ['--prove'] and not one:
+            if not args:
+                with patch.dict(os.environ, {FAST: '1'}):
+                    results += suites([*programs(), *breaks(folder / 'breaks')])
+    if args != ['--prove'] and not one and not rules:
         for owner, text in uncovered():
             print(f'No case for {owner}: {text}')
-    if not args or args == ['--fast']:
+    if args == ['--fast']:
         results += suites()
     if quick:
         print('Not run: the test suites.')
     if args == ['--fast']:
         print('The hooks did not start as separate programs. Run the doctor without an option before a commit.')
+    if rules:
+        print('Only the cases, tests and breaks with the name of the rule ran. Run the doctor without an option before a commit.')
     while IDLE:
         IDLE.pop().kill()
     for status in ('SKIP', 'WAIT', 'GAP', 'FAIL'):

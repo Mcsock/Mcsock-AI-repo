@@ -838,14 +838,21 @@ def git(root, *args, given=None):
     return None if result.returncode else result.stdout
 
 
+def objects(root, how, head, names):
+    return git(root, 'cat-file', how, given=''.join(f'{head}:{name}\n' for name in names).encode('utf-8', 'replace')) if names else b''
+
+
 def structure_files(root, head, names):
     names = [name for name in names if name.lower().endswith('.md') and not upstream(root / name)]
-    asked = [path for name in names for path in (name, f'{name.rpartition("/")[0]}/')]
-    shown = git(root, 'cat-file', '--batch-check', given=''.join(f'{head}:{path}\n' for path in asked).encode('utf-8', 'replace')) if names else b''
-    if shown is None:
-        FACTS['git'] = 'failed'
-        return []
-    known = {path for path, line in zip(asked, shown.split(b'\n')) if not line.endswith(b' missing')}
+    asked, kept = [path for name in names for path in (name, f'{name.rpartition("/")[0]}/')], READS.get((root, head), {})
+    if all(path in kept for path in asked):
+        known = {path for path in asked if kept[path] is not None}
+    else:
+        shown = objects(root, '--batch-check', head, asked)
+        if shown is None:
+            FACTS['git'] = 'failed'
+            return []
+        known = {path for path, line in zip(asked, shown.split(b'\n')) if not line.endswith(b' missing')}
     return [name for name in names if name not in known
             and (checkout(root, REPO) == root or name.rpartition('/')[2] in ROUTING or '/' in name and f'{name.rpartition("/")[0]}/' not in known)]
 
@@ -891,20 +898,29 @@ def watched(root, name):
     return language(path) in CODE and not scratch(path) and not upstream(path)
 
 
-def changed_code(root, base, state, wanted=watched):
-    names, changed = dict(state[1]), {}
+def commits(root, base, state):
+    names, lost, whole = dict(state[1]), False, True
     if state[0] != base['head']:
         log = git(root, 'log', '--no-merges', '--no-renames', '--format=', '--name-status', '-z', f'--since=@{base["time"] // 10**9}',
                   'HEAD' if base['head'] == '(initial)' else f'{base["head"]}..HEAD')
-        if log is None:
-            changed['commits that git could not list'] = base['time'], True
+        lost = log is None
         parts = (log or b'').decode('utf-8', 'replace').strip('\0').split('\0')
         for kind, name in zip(parts[::2], parts[1::2]):
             names[name] = names.get(name, False) or kind.strip() == 'A'
         moved = git(root, 'diff', '--name-only', '--no-renames', '-z', base['head']) if base['head'] != '(initial)' else None
+        whole = not lost and (moved is not None or base['head'] == '(initial)')
         if moved is not None:
             moved = moved.decode('utf-8', 'replace').split('\0')
             names = {name: new for name, new in names.items() if name in base['files'] or name in moved or new and name in state[1]}
+    return names, lost, whole
+
+
+def changed_code(root, base, state, wanted=watched):
+    held = READS.get('commits', (None, None))
+    names, lost, whole = found = held[1] if held[0] is state else commits(root, base, state)
+    if whole:
+        READS['commits'] = state, found
+    changed = {'commits that git could not list': (base['time'], True)} if lost else {}
     for name, new in names.items():
         if not wanted(root, name):
             continue
@@ -916,15 +932,19 @@ def changed_code(root, base, state, wanted=watched):
 
 
 def committed(root, head, names):
-    blobs, texts = git(root, 'cat-file', '--batch', given=''.join(f'{head}:{name}\n' for name in names).encode()) if names else b'', {}
+    kept = READS.setdefault((root, head), {})
+    fresh = [name for name in dict.fromkeys(names) if name not in kept]
+    blobs = objects(root, '--batch', head, fresh)
     if blobs is None:
         return None
-    for name in names:
+    for name in fresh:
         about, _, blobs = blobs.partition(b'\n')
-        size = about.rsplit(b' ', 1)[-1]
-        if b' blob ' in about and size.isdigit():
-            texts[name], blobs = blobs[:int(size)].decode('utf-8', 'replace').replace('\r\n', '\n'), blobs[int(size) + 1:]
-    return texts
+        size, kept[name] = about.rsplit(b' ', 1)[-1], None if about.endswith(b' missing') else True
+        if size.isdigit():
+            text, blobs = blobs[:int(size)], blobs[int(size) + 1:]
+            if b' blob ' in about:
+                kept[name] = text.decode('utf-8', 'replace').replace('\r\n', '\n')
+    return {name: kept[name] for name in names if isinstance(kept[name], str)}
 
 
 def added_comments(session, root, base, changed):
