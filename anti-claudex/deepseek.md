@@ -59,6 +59,23 @@ Set-Location "$env:USERPROFILE\.local\state\mcsock-agent"; dsh web
 - The bridge does not use the `args` field of a hook. Thus the hook config has one command string.
 - A new version of `dsh` can change tool names. Run the check after each update.
 
+## Delete session button
+
+The [dsh-session-delete](dsh-session-delete/index.js) plugin adds **Delete session** to the menu of a session. Install it from the root of this repo:
+
+```powershell
+dsh plugin --profile web add "$PWD\anti-claudex\dsh-session-delete"
+```
+
+Then start `dsh web` again.
+
+- The button asks for confirmation. A deletion also deletes the subagent sessions, and you cannot undo it.
+- The plugin uses the delete function of the harness. The harness keeps each open session in memory, so the plugin also releases it first.
+- The plugin wraps two internal functions of `dsh`. Test the button after each update of `dsh`.
+- The profile holds a link to this folder. Do not move the folder.
+
+Test: `node --test anti-claudex/dsh-session-delete/test.mjs`.
+
 ## Check
 
 1. Run `python -X utf8 scripts/test_dsh_hooks.py`.
