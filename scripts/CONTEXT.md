@@ -18,6 +18,7 @@ description: Installers, sync, repo checks and hook code.
 | `optimize-agent-budget.ps1` | Move and remove skills in the home folders of the agents. Run it with `-DryRun` first | None |
 | `claude_hooks.py`, `rule_hooks.py` | Core of the three hook sets, and the shared checks | [rule-hooks.md](../_shared/rule-hooks.md) |
 | `codex_hooks.py`, `agy_hooks.py` | Code for one agent only | [codex-hooks.md](../_shared/codex-hooks.md), [agy-hooks.md](../_shared/agy-hooks.md) |
+| `dsh_hooks.py` | Code for DeepSeek Harness only | [deepseek.md](../anti-claudex/deepseek.md) |
 | `hook_doctor.py`, `hook_audit.py` | Test the hooks. Review their log | [rule-hooks.md](../_shared/rule-hooks.md#hook-doctor) |
 
 Before you change hook code, read the [constitution](../.specify/memory/constitution.md). When you save `claude_hooks.py` or `rule_hooks.py`, Claude Code and Antigravity use the new code immediately.

@@ -2542,7 +2542,7 @@ def tests_in(script):
 
 def suites(more=(), rules=None):
     alone, together, known, broken = [], [], [], []
-    for script, shares in (('test_rule_hooks.py', 1), ('test_hook_doctor.py', 4), ('test_claude_hooks.py', 8), ('test_codex_hooks.py', 8), ('test_agy_hooks.py', 8)):
+    for script, shares in (('test_rule_hooks.py', 1), ('test_hook_doctor.py', 4), ('test_claude_hooks.py', 8), ('test_codex_hooks.py', 8), ('test_agy_hooks.py', 8), ('test_dsh_hooks.py', 1)):
         try:
             timed, others = tests_in(script)
         except Exception as error:

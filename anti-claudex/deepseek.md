@@ -1,0 +1,66 @@
+---
+title: DeepSeek Harness
+type: guide
+description: Give DeepSeek Harness (dsh) the global rules, skills and hooks of Claude Code.
+---
+
+# DeepSeek Harness with the Claude Code setup
+
+## Inputs
+- Reference: [global rules](../personal-config/claude/CLAUDE.md), [hook rules](../_shared/rule-hooks.md), [adapter](../scripts/dsh_hooks.py).
+
+DeepSeek Harness is a separate lead agent. Claude Code does not give work to it. It uses the same rules, skills and hooks as Claude Code.
+
+Tested on 2026-12-30 with `dsh` 0.4.0-rc.1 on Windows.
+
+## Install
+
+1. Copy `~/.claude/CLAUDE.md` to `~/.dsh/AGENTS.md`. Copy it again after each change.
+2. Install the hooks bridge. Use the same version as your `dsh`. The command needs `pnpm`.
+
+```powershell
+dsh plugin --profile web add @deepseek-ai/dsh-hooks-claude-code@0.4.0-rc.1 @deepseek-ai/dsh-hook-protocol@0.4.0-rc.1
+```
+
+3. Write the hook config. This command makes `~/.dsh/mcsock-hooks.json`.
+
+```powershell
+python -I scripts/dsh_hooks.py install
+```
+
+4. Add these rows to `~/.dsh/profiles/web/cordis.patch.yml`. Replace `<USERPROFILE>` with your home folder.
+
+```yaml
+- id: skill-filesystem
+  disabled: false
+  config:
+    includeDefaultRoots: false
+    customSkillDirs:
+      - <USERPROFILE>/.claude/skills
+- insert:
+    - id: hooks-claude-code
+      name: "@deepseek-ai/dsh-hooks-claude-code"
+      config:
+        configPath: <USERPROFILE>/.dsh/mcsock-hooks.json
+```
+
+5. Start `dsh web` from `~/.local/state/mcsock-agent`. Make this folder first if it is missing.
+
+```powershell
+Set-Location "$env:USERPROFILE\.local\state\mcsock-agent"; dsh web
+```
+
+## Behavior
+
+- The harness runs each hook in its sandbox. The folder where `dsh web` starts is the folder that the hook can write to.
+- If you start `dsh web` from your home folder, the sandbox cannot start. The hooks then fail open and show no message.
+- The adapter keeps its records in `~/.local/state/mcsock-agent/dsh`.
+- The hooks cannot read the replies of the model. A `Nguồn cũ:` line does not count, and no hook examines the closing lines of a reply.
+- The bridge does not use the `args` field of a hook. Thus the hook config has one command string.
+- A new version of `dsh` can change tool names. Run the check after each update.
+
+## Check
+
+1. Run `python -X utf8 scripts/test_dsh_hooks.py`.
+2. In a new session, tell the model to write a code file without research. The hook must refuse the write.
+3. Tell the model to do the steps that the message gives. The hook must accept the write.

@@ -48,7 +48,7 @@ class DoctorTests(unittest.TestCase):
                 patch.object(doctor, 'run_tests', return_value=''), patch.object(doctor, 'coverage'):
             rows = doctor.suites()
         self.assertEqual({'test_rule_hooks.py': 'no_such_module', 'test_agy_hooks.py': 'invalid syntax'}, {row[2]: word for row in rows for word in ('no_such_module', 'invalid syntax') if row[0] == 'FAIL' and word in row[3]})
-        self.assertEqual({'test_hook_doctor.py', 'test_claude_hooks.py', 'test_codex_hooks.py'}, {row[2] for row in rows if row[0] == 'PASS'})
+        self.assertEqual({'test_hook_doctor.py', 'test_claude_hooks.py', 'test_codex_hooks.py', 'test_dsh_hooks.py'}, {row[2] for row in rows if row[0] == 'PASS'})
 
     def test_config_folder_that_the_owner_moved(self):
         for agent, name in (('claude', 'CLAUDE_CONFIG_DIR'), ('codex', 'CODEX_HOME')):
@@ -340,7 +340,7 @@ class DoctorTests(unittest.TestCase):
             code, text = self.shown([])
             self.assertFalse(doctor.FAST in doctor.os.environ)
         self.assertEqual(1, code)
-        self.assertEqual({'cases': False, **dict.fromkeys(('test_rule_hooks.py', 'test_hook_doctor.py', 'test_claude_hooks.py', 'test_codex_hooks.py', 'test_agy_hooks.py', 'test_agent_doctor.py', 'test_icm_structure.py', 'check-icm.ps1'), True)}, seen)
+        self.assertEqual({'cases': False, **dict.fromkeys(('test_rule_hooks.py', 'test_hook_doctor.py', 'test_claude_hooks.py', 'test_codex_hooks.py', 'test_agy_hooks.py', 'test_dsh_hooks.py', 'test_agent_doctor.py', 'test_icm_structure.py', 'check-icm.ps1'), True)}, seen)
         for words in ('one test failed', 'one broken link', 'does not fit'):
             self.assertIn(words, text)
 
