@@ -76,6 +76,25 @@ Then start `dsh web` again.
 
 Test: `node --test anti-claudex/dsh-session-delete/test.mjs`.
 
+## Jailbreak button
+
+This plugin is for the DeepSeek Harness Uncensored desktop app, not for `dsh`. The [dshu-jailbreak-toggle](dshu-jailbreak-toggle/index.js) plugin puts a **Jailbreak on/off** button below the chat box. Install it from the root of this repo:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\DeepSeek Harness Uncensored\resources\runtime\cli\bin\dsh-uncensored.cmd" plugin --profile desktop add "$PWD\anti-claudex\dshu-jailbreak-toggle"
+```
+
+Then start the app again.
+
+- A change applies from the next message. An old chat keeps its history.
+- When the button is off, the automatic retry after a refusal also stops.
+- The button replaces the spend pill below the chat box.
+- The off state is the file `jailbreak-off` in `~/.dsh-uncensored`.
+- The plugin finds the prompt sections by the `uncensored:` name prefix. Test the button after each update of the app.
+- The profile holds a link to this folder. Do not move the folder.
+
+Test: `node --test anti-claudex/dshu-jailbreak-toggle/test.mjs`.
+
 ## Check
 
 1. Run `python -X utf8 scripts/test_dsh_hooks.py`.
