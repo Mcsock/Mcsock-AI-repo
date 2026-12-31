@@ -2136,6 +2136,420 @@ def start_skill_long(a):
     leaves_out(text, 'Body of')
 
 
+NEEDS_RESEARCH = 'The hook MUST refuse an edit of a code file if the agent did no research for this request'
+NEEDS_TOOL = 'The hook MUST refuse an edit of an existing code file without a use of its language tool in this request.'
+NEEDS_PATTERN = 'The hook MUST refuse the same change in a third place of one request if the agent did not run `ast-grep` in this request.'
+OWN_CODE = 'The code of the project itself is not research.'
+EARLIER = 'A line `Nguồn cũ:` that names a source from earlier in the session MUST count as research.'
+NO_FAILED_SEARCH = 'A failed search MUST NOT count.'
+NAME = 'The name of a skill, plugin, CLI or MCP server on this computer'
+NOT_LOADED = 'A line `Chưa nạp: <name>, <reason>` for each missing name MUST be sufficient for this code'
+UNTESTED = 'If code changed and no test passed after the last change, the hook MUST remind'
+COMMENTED = 'If the changed code of this turn has a new comment or docstring, the hook MUST remind'
+UNSOURCED = 'It MUST also remind if the last reply has no `Nguồn:` or no `Edge case:`'
+CHECK_ICM = 'If an `.md` or `.json` file changed in this repo, the hook MUST run `check-icm.ps1`'
+FOREIGN = 'A changed line has Vietnamese text that is not a quote, code or a fixed label'
+QUIET = 'If the turn changed nothing, the hook MUST show nothing'
+HIDDEN = 'The hook MUST hide tokens and passwords with a known format in a command'
+STORE = '.local/state/mcsock-agent'
+PRICE, COST = 'total = price(item)', 'total = cost(item)'
+
+
+def ready(a):
+    a.prepares()
+    a.runs(f'curl.exe -fsSL {LINK}')
+
+
+def checking(a, name='ui.ts'):
+    ready(a)
+    a.put(name, 'export const count = 1\n')
+    edit = a.changing(name, 'export const count = 1', 'export const count = 2')
+    refused(a.send(edit), 'tsc')
+    return edit
+
+
+def third_place(a):
+    ready(a)
+    a.knows()
+    for name in ('cart.py', 'order.py', 'preview.py'):
+        a.put(name, f'{PRICE}\n')
+    for name in ('cart.py', 'order.py'):
+        passes(a.edits(name, PRICE, COST))
+    edit = a.changing('preview.py', PRICE, COST)
+    refused(a.send(edit), 'ast-grep')
+    return edit
+
+
+def logs_of(a):
+    return [*(a.box.home / STORE / 'log').glob(f'*{a.sid[:8]}*')]
+
+
+def log_text(a):
+    return '\n'.join(path.read_text(encoding='utf-8') for path in logs_of(a))
+
+
+def next_code(a, name, text):
+    if a.over:
+        a.next()
+    a.fetch(LINK)
+    a.shell(name, text)
+
+
+@case(OWN_CODE)
+def gate_research_inspect_project(a):
+    a.prepares()
+    refused(a.ask_write('a.py', 'x = 2\n'), 'Nguồn cũ')
+    a.finish(*a.shelling('python -c "import inspect, a; print(inspect.getsource(a))"'), FILES['a.py'], True)
+    refused(a.ask_write('a.py', 'x = 2\n'), 'Nguồn cũ')
+
+
+@case(OWN_CODE)
+def gate_research_path_in_search_term(a):
+    a.prepares()
+    line = 'IGNORE = "web/node_modules/react/"'
+    a.put('build.py', f'{line}\n')
+    a.finish(*a.shelling('rg -F "web/node_modules/react/" build.py'), line, True)
+    refused(a.ask_write('a.py', 'x = 2\n'), 'Nguồn cũ')
+
+
+@case(NEEDS_RESEARCH)
+def gate_research_printed_example(a):
+    a.prepares()
+    example = f'cd client && curl.exe -fsSL {LINK}'
+    a.finish(*a.shelling(f'echo "{example}"'), example, True)
+    refused(a.ask_write('a.py', 'x = 2\n'), 'Nguồn cũ')
+
+
+@case(NO_FAILED_SEARCH)
+def gate_research_http_error(a):
+    a.prepares()
+    a.finish(*a.shelling(f'curl.exe -si {LINK}'), 'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n', True)
+    refused(a.ask_write('a.py', 'x = 2\n'), 'Nguồn cũ')
+
+
+@case(EARLIER)
+def gate_research_issue_number_prefix(a):
+    a.prepares()
+    issue = 'https://github.com/python/cpython/issues/12345'
+    a.runs(f'curl.exe -fsSL {issue}6')
+    passes(a.ask_write('a.py', 'x = 2\n'))
+    a.next()
+    a.say(f'Nguồn cũ: {issue}')
+    refused(a.ask_write('a.py', 'x = 2\n'), 'Nguồn cũ')
+    a.say(f'- **Nguồn cũ:** [Issue]({issue}6).')
+    passes(a.ask_write('a.py', 'x = 2\n'))
+
+
+@case(EARLIER)
+def gate_research_same_page(a):
+    a.prepares()
+    page = 'https://example.com/o/r/watch'
+    a.runs(f'curl.exe -fsSL "{page}?v=2"')
+    a.next()
+    a.say(f'Nguồn cũ: {page}?v=1')
+    refused(a.ask_write('a.py', 'x = 2\n'), 'Nguồn cũ')
+    a.say('Nguồn cũ: https://example.com/o/r')
+    passes(a.ask_write('a.py', 'x = 2\n'))
+
+
+@case(NEEDS_RESEARCH)
+def gate_research_shell_comment(a):
+    a.prepares()
+    a.finish(*a.shelling(f"# don't\necho 1 # curl.exe -fsSL {LINK}"), '1', True)
+    refused(a.ask_write('a.py', 'x = 2\n'), 'Nguồn cũ')
+    a.runs(f"# don't stop\ncurl.exe -fsSL {LINK}\n# that's it")
+    passes(a.ask_write('a.py', 'x = 2\n'))
+
+
+@case(NEEDS_RESEARCH)
+def gate_research_windows_library(a):
+    a.prepares()
+    source = 'def request(method, url, **kwargs):\n    return sessions.Session().request(method, url, **kwargs)'
+    a.finish(*a.shelling(r'cmd.exe /d /c type ".venv\Lib\site-packages\requests\api.py"'), source, True)
+    result = a.ask_write('a.py', 'x = 2\n')
+    a.finish(*a.shelling('cat .venv/Lib/site-packages/requests/api.py'), source, True)
+    passes(a.ask_write('a.py', 'x = 2\n'))
+    passes(result)
+
+
+@case(FULL_READ, agents=('codex',))
+def gate_skill_numbered_output(a):
+    a.runs(f'curl.exe -fsSL {LINK}')
+    a.opens(SKILLS[0])
+    path = a.skill(SKILLS[1])
+    shown = '\n'.join(f'{number}: {line}' for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1))
+    a.finish(*a.shelling(f"$i=0; Get-Content -LiteralPath '{path}' | ForEach-Object " + '{ $i++; "${i}: $_" }'), shown, True)
+    result = a.ask_write('a.py', 'x = 2\n')
+    a.opens(SKILLS[1])
+    passes(a.ask_write('a.py', 'x = 2\n'))
+    passes(result)
+
+
+@case(NEEDS_TOOL, home='tools')
+def gate_language_cmd_wrapper(a):
+    edit = checking(a)
+    a.finish(*a.shelling('cmd.exe /d /c "tsc --noEmit ui.ts"'), '', True)
+    passes(a.send(edit))
+
+
+@case(NEEDS_TOOL, home='tools')
+def gate_language_windows_case(a):
+    edit = checking(a)
+    a.finish(*a.shelling('TSC.CMD --noEmit ui.ts'), '', True)
+    passes(a.send(edit))
+
+
+@case(NEEDS_TOOL, home='tools')
+def gate_language_print_build_step(a):
+    edit = checking(a)
+    a.finish(*a.shelling('echo "npm ci && tsc --noEmit"'), 'npm ci && tsc --noEmit', True)
+    refused(a.send(edit), 'tsc')
+
+
+@case(NEEDS_TOOL, agents=('codex', 'agy'), home='tools')
+def gate_language_powershell_text(a):
+    edit = checking(a)
+    text = 'npm ci\ntsc --noEmit ui.ts'
+    a.finish(*a.shelling(f"Write-Output @'\n{text}\n'@"), text, True)
+    refused(a.send(edit), 'tsc')
+
+
+@case('A run of `ast-grep` that finds nothing MUST also count.', home='tools')
+def gate_pattern_help_in_pattern(a):
+    edit = third_place(a)
+    output = 'Process exited with code 1' if a.box.agent == 'codex' else ''
+    a.finish(*a.shelling("""ast-grep run -l python -p 'print("use --help")' ."""), output, False)
+    passes(a.send(edit))
+
+
+@case(NEEDS_PATTERN, home='tools')
+def gate_pattern_quoted_instructions(a):
+    edit = third_place(a)
+    a.finish(*a.shelling('echo "cd src && ast-grep scan ."'), 'cd src && ast-grep scan .', True)
+    refused(a.send(edit), 'ast-grep')
+
+
+@case(NEEDS_PATTERN, agents=('agy',), home='tools')
+def gate_pattern_edits_list(a):
+    ready(a)
+    a.knows()
+    for name in ('one.py', 'two.py', 'three.py'):
+        a.put(name, f'{PRICE}\n')
+        said = a.send(('edit_file', {'Path': str(a.project / name), 'Edits': [{'Target': PRICE, 'Replacement': COST}]}))
+        refused(said, 'ast-grep') if name == 'three.py' else passes(said)
+
+
+@case('The hook MUST give one line for each item that exists')
+def start_notes_from_subfolder(a):
+    for name, text in (('.specify/feature.json', '{}'), ('PROGRESS.md', 'x'), ('DESIGN.md', 'x'), ('graphify-out/graph.json', '{}'), ('specs/001-demo/tasks.md', '- [ ] T001 Write the guide\n')):
+        a.put(name, text)
+    for a.folder in ('', 'docs'):
+        refused(a.start('startup'), 'PROGRESS.md', 'DESIGN.md', 'graphify', '001-demo')
+
+
+@case('A command in the form `/name`, also if it is not installed')
+def start_named_dotted_command(a):
+    for name in ('/speckit-plan', '/speckit.plan'):
+        a.request(name)
+        refused(a.heard, name[1:])
+
+
+@case('a short form MUST also count', home='repo')
+def start_named_short_form_after_common(a):
+    a.put('skills/CONTEXT.md', REPO_FILES['skills/CONTEXT.md'] + '| `motion-demo-lab` | [open](sample-pack/README.md) | x |\n')
+    for name in ('demo lab', 'motion lab'):
+        a.request(f'dùng {name}')
+        refused(a.heard, 'motion-demo-lab')
+        a.next()
+
+
+@case(NAME)
+def start_named_underscore_markdown(a):
+    for name in ('*ponytail*', '_ponytail_'):
+        a.request(f'dùng {name} cho việc này')
+        refused(a.heard, 'ponytail')
+        a.next()
+
+
+@case(NOT_LOADED)
+def gate_named_bold_declared(a):
+    for number, name in enumerate(('ponytail', '**ponytail**')):
+        a.request('dùng ponytail cho việc này')
+        refused(a.adds(f'{number}.txt', 'x\n'), 'ponytail')
+        a.say(f'**Chưa nạp:** {name}, chủ máy bảo không dùng')
+        passes(a.adds(f'{number}.txt', 'x\n'))
+        a.next()
+
+
+@case(NEW_TEXT, agents=('agy',))
+def gate_ste_edits_list(a):
+    old, new = 'This page tells how the sample works.', 'This page tells how the full sample works.'
+    refused(a.edits('README.md', old, new), STE)
+    refused(a.send(('edit_file', {'Path': str(a.project / 'README.md'), 'Edits': [{'Target': old, 'Replacement': new}]})), STE)
+
+
+@case('Quotes, code and the fixed labels of this constitution, for example `Nguồn:`, can stay in another language')
+def stop_ste_single_quoted_vietnamese(a):
+    a.opens(STE)
+    for quote in '"\'':
+        a.append('README.md', f'The menu shows {quote}tài liệu mới{quote}.')
+        silent(a.end())
+        a.next()
+
+
+@case(FOREIGN)
+def stop_ste_reference_link_vietnamese(a):
+    a.opens(STE)
+    for line in ('See [the guide](docs/tài-liệu/old.md).', '[guide]: docs/tài-liệu/old.md'):
+        a.append('README.md', line)
+        silent(a.end())
+        a.next()
+
+
+def failing_check(a):
+    (a.project / 'scripts/check-icm.ps1').write_text("Write-Output 'README.md: missing.md'\nexit 1\n", encoding='utf-8')
+    a.git()
+    a.opens(STE)
+    a.next()
+
+
+@case(CHECK_ICM, home='repo')
+def stop_icm_committed_change(a):
+    failing_check(a)
+    for commit in (False, True):
+        a.append('README.md', f'The sample has {commit + 1} parts.', commit=commit)
+        reminded(a.end(), 'missing.md')
+        a.next()
+
+
+@case(CHECK_ICM, home='repo')
+def stop_icm_uppercase_extension(a):
+    failing_check(a)
+    for name in ('data.json', 'OTHER.JSON'):
+        a.shell(name, '{}\n')
+        reminded(a.end(), 'missing.md')
+        a.next()
+
+
+@case(UNTESTED)
+def stop_test_deleted_code_after_pass(a):
+    ready(a)
+    a.tested()
+    a.shell('a.py', 'x = 2\n')
+    reminded(a.end(), 'test')
+    a.next()
+    a.fetch(LINK)
+    a.tested()
+    (a.project / 'a.py').unlink()
+    a.runs('Remove-Item a.py')
+    reminded(a.end(), 'test')
+
+
+@case(UNTESTED)
+def stop_test_no_test_ran(a):
+    a.prepares()
+    lost = []
+    for number, (command, output) in enumerate((('python -m unittest', 'Ran 0 tests in 0.000s\n\nOK'), ('go test ./...', '?   \texample.com/pkg\t[no test files]'),
+                                                ('cargo test', '\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s'))):
+        next_code(a, 'a.py', f'x = {number + 2}\n')
+        a.finish(*a.shelling(command), output, True)
+        lost += [] if a.end() else [command]
+    assert not lost, f'a run without a test counts as a pass: {lost}'
+
+
+@case(UNTESTED)
+def stop_test_compound_fail_after_pass(a):
+    a.prepares()
+    text = 'Process exited with code 4\n' if a.box.agent == 'codex' else ''
+    for number, (command, output) in enumerate((('pytest -q missing_test.py', ''), ('pytest -q test_a.py && pytest -q missing_test.py', '3 passed in 0.05s\n'))):
+        next_code(a, 'a.py', f'x = {number + 2}\n')
+        a.tested()
+        a.finish(*a.shelling(command), f'{text}{output}ERROR: file or directory not found: missing_test.py', False)
+        reminded(a.end(), 'test')
+
+
+@case(UNTESTED)
+def stop_test_quoted_path_with_space(a):
+    a.prepares()
+    for number, folder in enumerate(('my_tests', 'my tests')):
+        next_code(a, 'a.py', f'x = {number + 2}\n')
+        a.finish(*a.shelling(f'python "tests/{folder}/test_a.py"'), PASSED, True)
+        silent(a.end())
+
+
+@case(UNTESTED)
+def stop_test_name_in_loop(a):
+    a.prepares()
+    for number, (name, tested) in enumerate((('test_a.py', True), ('build.py', False))):
+        next_code(a, 'a.py', f'x = {number + 2}\n')
+        a.finish(*a.shelling(f'for t in {name}; do python $t; done'), PASSED, True)
+        silent(a.end()) if tested else reminded(a.end(), 'test')
+
+
+def comments_in(a, name, real, text):
+    a.prepares()
+    next_code(a, name, real)
+    a.tested()
+    reminded(a.end(), 'comment')
+    next_code(a, name, text)
+    a.tested()
+    return a.end()
+
+
+@case(COMMENTED)
+def stop_comment_powershell_herestring(a):
+    silent(comments_in(a, 'script.ps1', '# real comment\nWrite-Output "hi"\n', '$md = @"\n# Heading\nBody\n"@\n'))
+
+
+@case(COMMENTED)
+def stop_comment_html_script_comment(a):
+    reminded(comments_in(a, 'page.html', '<!-- new comment -->\n<p>Hi</p>\n', '<script>\n// new js comment\nconst x = 1;\n</script>\n'), 'comment')
+
+
+@case(COMMENTED)
+def stop_comment_html_quoted_marker(a):
+    silent(comments_in(a, 'page.html', '<!-- new comment -->\n<p>Hi</p>\n', '<script>\nconst s = "<!-- marker -->";\n</script>\n'))
+
+
+@case(COMMENTED)
+def stop_comment_slash_after_colon(a):
+    text = 'const u = "https://example.com";\nswitch (x) { default:%s\n break; }\n'
+    reminded(comments_in(a, 'app.js', text % ' // first', text % '// second'), 'comment')
+
+
+@case(UNSOURCED)
+def stop_source_prose_false_pass(a):
+    a.prepares()
+    for number, said in enumerate(('Updated a.py.\nTests pass.\n', 'Updated a.py from the source.\nTests cover all edge cases.\n')):
+        next_code(a, 'a.py', f'x = {number + 2}\n')
+        a.tested()
+        reminded(a.end(said), 'Edge case')
+
+
+@case(QUIET)
+def stop_silent_same_text_in_changed_file(a):
+    a.end()
+    for name in ('a.py', 'data.txt'):
+        a.put(name, 'x = 9\n')
+    for name in ('a.py', 'data.txt'):
+        a.next()
+        a.request('dùng ponytail')
+        a.shell(name, 'x = 9\n')
+        silent(a.end('Xong.'))
+
+
+@case(HIDDEN, agents=('codex', 'agy'))
+def safe_log_hides_tokens(a):
+    body, shown = uuid.uuid4().hex + uuid.uuid4().hex[:4], []
+    for start in ('ghp' + '_', 'github' + '_pat_', 'sk' + '-proj-', 'sk' + '-ant-api03-', 'xox' + 'b-1234567890-', 'AI' + 'za', 'AK' + 'IA', 'glpat' + '-', 'hf' + '_', 'npm' + '_', 'pypi' + '-', 'sk' + '_live_', 'ya' + '29.', 'AS' + 'IA'):
+        token = start + body
+        for command in (f'curl -H "Authorization: Bearer {token}" https://api.example.com', f"$env:API_KEY = '{token}'; node x.js", f'git clone https://x:{token}@example.com/a.git', f'tool login {token}'):
+            a.finish(*a.shelling(command), 'x', True)
+        shown += [start] if token in log_text(a) else []
+    assert 'tool login' in log_text(a), 'the case is wrong: no command in the log'
+    assert not shown, f'the log shows tokens that start with {shown}'
+
+
 def rules():
     text = CONSTITUTION.read_text(encoding='utf-8')
     owner, found = '', []
@@ -2293,7 +2707,7 @@ BREAKS = [
     (('gate_ste_second_file',), CORE, 'for path, given in paths for skill in skills_for', 'for path, given in paths[:1] for skill in skills_for'),
     (('stop_icm_load_new_files', 'stop_icm_load_this_repo', 'stop_icm_load_once', 'stop_icm_load_run_from_claude'), CORE, "left.update(not_loaded(data, rules.ICM, 'icm-load', 'new structure files', made))", 'pass'),
     (('stop_icm_load_after_a_load', 'stop_ste_correct_text'), CORE, 'or not rules.installed(skill) or skill_loaded(data, skill):', 'or not rules.installed(skill):'),
-    (('stop_icm_load_file_of_the_owner', 'stop_silent_no_change'), RULES, '            continue\n        changed[name] =', '            pass\n        changed[name] ='),
+    (('stop_icm_load_file_of_the_owner', 'stop_silent_no_change'), RULES, '            continue\n        modified = now', '            pass\n        modified = now'),
     (('stop_icm_load_once', 'stop_once_each_request'), CORE, 'if not left or told:', 'if not left:'),
     (('stop_icm_load_read_only_run', 'stop_ste_read_only_run'), AGY, "if kind == 'read only':\n        return lean.save", 'if False:\n        return lean.save'),
     (('stop_icm_load_run_from_claude', 'stop_ste_run_from_claude'), AGY, "if kind == 'read only':\n        return lean.save", 'if kind:\n        return lean.save'),
@@ -2305,7 +2719,7 @@ BREAKS = [
     (('stop_ste_violation_that_does_not_count',), RULES, " and item['line'] in added[item['file']]", ''),
     (('stop_ste_violation_that_does_not_count',), RULES, "'--disable', 'synonym-rotation', ", ''),
     (('stop_ste_violation_that_does_not_count',), RULES, "item['level'] == 'advisory-free' and ", ''),
-    (('stop_ste_permitted_vietnamese',), RULES, "NOT_PROSE.sub(lambda match: re.sub(r'\\S', ' ', match[0]), unicodedata.normalize('NFC', text))", "unicodedata.normalize('NFC', text)"),
+    (('stop_ste_permitted_vietnamese',), RULES, "NOT_PROSE.sub(mask_prose, unicodedata.normalize('NFC', text))", "unicodedata.normalize('NFC', text)"),
     (('stop_ste_permitted_vietnamese',), RULES, r"|\b(?:Nguồn(?: cũ)?|Chưa nạp)(?=\W{0,4}:)", ''),
     (('stop_ste_small_changes',), RULES, 'if adds(*([word for line in lines for word in line] for lines in (before, after))):', 'if True:'),
     (('stop_ste_ignored_file', 'stop_icm_load_usual_files'), RULES, "'--no-renames', '-uall')", "'--no-renames', '-uall', '--ignored').replace(b'! ', b'? ')"),
@@ -2353,7 +2767,7 @@ BREAKS = [
     (('gate_language_type_checker',), CORE, 'not rules.has_server(tool)\n    for', 'False\n    for'),
     (('gate_language_type_checker', 'gate_pattern_third_place'), CORE, "(ok or text.startswith('Exit code')) and (ran", 'ok and (ran', ('claude',)),
     (('gate_language_type_checker', 'gate_pattern_third_place'), CODEX, "for name in rules.TOOLS if tool == 'Bash' else ():", "for name in rules.TOOLS if tool == 'Bash' and ok else ():", ('codex', 'agy')),
-    (('gate_language_type_checker', 'gate_pattern_third_place'), RULES, 'if all(ONLY_HELP.search(rest) for rest in runs):', 'if not runs:'),
+    (('gate_language_type_checker', 'gate_pattern_third_place'), RULES, "if all(ONLY_HELP.search(re.sub(PLAIN, 'x', rest)) for rest in runs):", 'if not runs:'),
     (('gate_language_other_files',), CORE, "and path.exists() and not given.get('gone'))", "and not given.get('gone'))"),
     (('gate_language_other_files',), CORE, "and path.exists() and not given.get('gone'))", 'and path.exists())', ('codex',)),
     (('gate_language_no_use',), RULES, 'in ends), None) if is_code(path) else None', 'in ends), None)', ('claude',)),
@@ -2393,6 +2807,50 @@ BREAKS = [
     (('safe_log_content',), RULES, 'def hide(text):\n', 'def hide(text):\n    return text\n', ('codex', 'agy')),
     (('safe_log_failed_write',), RULES, 'LOST[session] = error', 'return'),
     (('safe_log_failed_write',), RULES, 'set_mark(told)', 'pass'),
+    (('gate_research_inspect_project',), RULES, 'if not any((base / module).is_dir()', 'if True or not any((base / module).is_dir()'),
+    (('gate_research_path_in_search_term',), CORE, 'pattern = search', 'pattern = False'),
+    (('gate_research_printed_example',), RULES, 'SEARCH.search(command)', "SEARCH.search(str(given.get('command', '')))"),
+    (('gate_research_http_error',), CORE, 'not http_error(text) and looked_up(', 'looked_up('),
+    (('gate_research_issue_number_prefix',), CORE, 'cited(source, text) for source in sources', 'source in text for source in sources'),
+    (('gate_research_windows_library',), CORE, '(cat|type|sed|head', '(cat|sed|head'),
+    (('gate_research_same_page',), CORE, "word.partition('#')[0]", "word.partition('#')[0].partition('?')[0]"),
+    (('gate_research_shell_comment',), RULES, r'(?<![^\s;&|(])\#[^\n]*|', ''),
+    (('stop_test_name_in_loop',), RULES, 'for name, words, _ in LOOP.findall(command) if words.strip()', 'for name, words, _ in ()'),
+    (('gate_skill_numbered_output',), RULES, r'^ *\d+(?:\t|: )', r'^ *\d+\t'),
+    (('gate_language_cmd_wrapper',), RULES, 'WRAPPER.match(command, pos) if pos == start else None', 'None'),
+    (('gate_language_windows_case',), RULES, 'prepared(command), re.I)', 'prepared(command))'),
+    (('gate_language_print_build_step',), RULES, 'quoted[0].translate(MASK)', 'quoted[0]'),
+    (('gate_language_powershell_text',), RULES, 'if shell:', 'if shell or not token[2]:'),
+    (('gate_pattern_help_in_pattern',), RULES, "ONLY_HELP.search(re.sub(PLAIN, 'x', rest))", 'ONLY_HELP.search(rest)'),
+    (('gate_pattern_quoted_instructions',), RULES, 'prepared(command), re.I)', 'command, re.I)'),
+    (('stop_test_deleted_code_after_pass',), RULES, "modified[0] if modified else 0, base['time']", "now[0] if now else 0, base['time']"),
+    (('stop_test_no_test_ran',), RULES, "TEST_EMPTY.subn('', plain)", 'plain, 0'),
+    (('stop_test_compound_fail_after_pass',), RULES, 'passes >= runs else False', 'passes else False'),
+    (('stop_test_quoted_path_with_space',), RULES, "match[0].replace(' ', '_')", 'match[0]'),
+    (('gate_pattern_edits_list', 'gate_ste_edits_list'), AGY, "if name == 'edit_file' and (changes := edit_changes(args.get('Edits'))):", "if False and (changes := edit_changes(args.get('Edits'))):"),
+    (('start_notes_from_subfolder',), CORE, '(cwd, rules.git_root(cwd))', '(cwd,)'),
+    (('start_named_dotted_command',), RULES, "if word.startswith('/') and COMMAND.fullmatch(word) and word.rpartition('.')[2].lower() not in FILE_EXT:", 'if False:'),
+    (('start_named_short_form_after_common',), RULES, 'for end, span in spans for find in (exact, loose)', 'for find in (exact, loose) for end, span in spans'),
+    (('start_named_underscore_markdown',), RULES, "if start < after or prev == '-' or prev == '_' and edge(text[start - 2:start - 1] if start > 1 else ''):", "if start < after or prev in ('-', '_'):"),
+    (('gate_named_bold_declared',), RULES, r""":[ \t*`'"“‘/／]{{0,8}}_{{0,2}}""", r""":\W{{0,4}}"""),
+    (('stop_ste_single_quoted_vietnamese',), RULES, """ + r'''|(?<!\\w)'[^'\\n]+'(?!\\w)|‘[^’\\n]+’'''""", ''),
+    (('stop_ste_reference_link_vietnamese',), RULES, "|' + REF_LINK", "'"),
+    (('stop_icm_committed_change',), CORE, "others = [name for name in rules.changed_code(root, turn, state, lambda root, name: not rules.watched(root, name)) if name != 'commits that git could not list']",
+     "others = [name for name in state[1] if not rules.watched(root, name) and (turn['files'].get(name) or [0])[0] != rules.stamp(root / name)]"),
+    (('stop_icm_uppercase_extension',), CORE, "Path(name).suffix.lower() in ('.md', '.json')", "Path(name).suffix in ('.md', '.json')"),
+    (('stop_silent_same_text_in_changed_file',), CORE, 'or hashed < 200)', ')'),
+    (('stop_comment_powershell_herestring',), RULES, "('ps', r'''@([\"'])[ \\t]*\\r?\\n.*?(?:^\\1@|\\Z)|''' + PLAIN,", "('ps', PLAIN,"),
+    (('stop_comment_html_script_comment',), RULES, "if mime in JS_TYPES:\n                        found.update(comments(body, 'js'))", 'pass'),
+    (('stop_comment_html_quoted_marker',), RULES, r'<(?P<tag>script|style)\b(?P<attrs>[^>]*)>(?P<body>.*?)(?:</(?P=tag)\s*>|\Z)|', ''),
+    (('stop_comment_slash_after_colon',), RULES, r"SLASHES = r'(?:(?<![:\\(])|(?<=[:(])(?=//(?:[ \t]|$))|(?<![a-zA-Z]:)(?<=:))//[^\n]*|/\*.*?\*/'", r"SLASHES = r'(?<![:\\(])//[^\n]*|/\*.*?\*/'"),
+    (('stop_source_prose_false_pass',), CORE,
+     "CLOSING = {'`Nguồn:` (what was reused or checked, and from where)': rules.Pattern(rf'{LABEL_LEAD}(?:nguồn(?: cũ)?|sources?){LABEL_TAIL}(?::|\\||$)|\\bnguồn(?: cũ)?{LABEL_TAIL}:', re.I | re.M),\n"
+     "           '`Edge case:` (which ones are known, and which test covers them)': rules.Pattern(rf'{LABEL_LEAD}edge[ -]?cases?{LABEL_TAIL}(?::|\\||$)|\\bedge[ -]?cases?{LABEL_TAIL}:', re.I | re.M)}",
+     "CLOSING = {'`Nguồn:` (what was reused or checked, and from where)': rules.Pattern(r'(?i)\\b(?:nguồn(?: cũ)?|sources?)\\W{0,4}(?::|\\n)'),\n"
+     "           '`Edge case:` (which ones are known, and which test covers them)': rules.Pattern(r'(?i)\\bedge[ -]?cases?\\W{0,4}(?::|\\n)')}"),
+    (('safe_log_hides_tokens',), RULES,
+     r"    (r'\b(?:glpat-[\w.-]{16,}|(?:hf|npm)_[a-zA-Z0-9]{20,}|pypi-[\w.-]{20,}|(?:sk|rk)_(?:live|test)_[a-zA-Z0-9]{16,}|ya29\.[\w.-]{20,}|(?-i:ASIA)[a-zA-Z0-9]{16,})', '***'))]",
+     "    (r'(?!)', '***'))]"),
 ]
 
 
@@ -2561,7 +3019,7 @@ def run_program(name):
     start = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File'] if name.endswith('.ps1') else [sys.executable, '-I', '-B', '-X', 'utf8']
     done = subprocess.run([*start, str(HERE / name)], capture_output=True, text=True, env={key: value for key, value in os.environ.items() if not key.upper().startswith('GIT_')},
                           encoding='utf-8', errors='replace', timeout=300)
-    ran = name.endswith('.ps1') or re.search(r'(?m)^Ran [1-9]\d* tests?', done.stderr)
+    ran = name.endswith('.ps1') or re.search(r'(?m)^Ran [1-9]\d* tests?|^hook stress: [1-9]', done.stdout + done.stderr)
     assert done.returncode == 0 and ran, f'{(done.stdout + done.stderr).strip()[-3000:]}: run scripts/{name}'
 
 
@@ -2661,6 +3119,7 @@ def main(args):
             results += compare_events(folder / 'cases')
             clear(folder / 'cases')
             if not args:
+                results.append(attempt('tests', 'hook_stress.py', lambda: run_program('hook_stress.py')))
                 with patch.dict(os.environ, {FAST: '1'}):
                     results += suites([*programs(), *breaks(folder / 'breaks')])
         else:

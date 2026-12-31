@@ -13,14 +13,17 @@ WATCHED = '^(Edit|Write|NotebookEdit)$'
 READERS = rules.Pattern(r'^(?:Explore|Plan|web-fetch|claude-code-guide|statusline-setup)$|rescue')
 LINTED = rules.Pattern(r':\d+:\d+ [a-z-]+: ')
 AUTOMATIC = rules.Pattern(r'\s*<(?!cross-session|pasted_content)[a-z]')
-READER = rules.Pattern(r'(?i)(?:^|[;&|(\n])[ \t]*(?:cat|sed|head|tail|rg|grep|Get-Content|gc|Select-String)\s+([^\n;|]+)')
+READER = rules.Pattern(rules.CALL + r'(cat|type|sed|head|tail|rg|grep|Get-Content|gc|Select-String)(?:\.exe)?[ \t]+([^\n;|&]+)', re.I)
+HTTP_STATUS = rules.Pattern(r'(?im)^HTTP(?:/[\d.]+)?[ \t]+(\d{3})\b')
 LIBRARY = rules.Pattern(rules.LIBRARY.given[0] + r'|[\\/](?:(?:mini|ana)conda|miniforge)\d*[\\/](?:envs[\\/][^\\/]+[\\/])?lib[\\/]', re.I)
 VARIABLE = rules.Pattern(r'\$(?:\([^(].*|\{?(?:env:)?\w+\}?)', re.I)
-CLONE = rules.Pattern(rules.CALL + r'(?:gh(?:\.exe)?\s+repo\s+(?:view|clone)|git\s+clone)\s')
+CLONE = rules.Pattern(rules.CALL + r'(?:gh(?:\.exe)?\s+repo\s+(?:view|clone)|git\s+clone)\s', re.I)
 CLAIM = rules.Pattern(r'(?i)(?:nguồn cũ|prior source)\W{0,4}:?([^\n]+)')
 SOURCE = rules.Pattern(r'''https?://[^\s)>\]`"'*]+|(?<![\w.:~@-])[\w.:~@-]*[\\/][\w.\\/:~@-]+''')
-CLOSING = {'`Nguồn:` (what was reused or checked, and from where)': rules.Pattern(r'(?i)\b(?:nguồn(?: cũ)?|sources?)\W{0,4}(?::|\n)'),
-           '`Edge case:` (which ones are known, and which test covers them)': rules.Pattern(r'(?i)\bedge[ -]?cases?\W{0,4}(?::|\n)')}
+LABEL_LEAD = r'^[ \t]*(?:(?:>|#{1,6}|[-*+]|\d+\.|\|)[ \t]*){0,3}[*_`]{0,3}'
+LABEL_TAIL = r'[*_`]{0,3}(?:[ \t]*\([^)\n]{1,40}\))?[*_`]{0,3}[ \t]*'
+CLOSING = {'`Nguồn:` (what was reused or checked, and from where)': rules.Pattern(rf'{LABEL_LEAD}(?:nguồn(?: cũ)?|sources?){LABEL_TAIL}(?::|\||$)|\bnguồn(?: cũ)?{LABEL_TAIL}:', re.I | re.M),
+           '`Edge case:` (which ones are known, and which test covers them)': rules.Pattern(rf'{LABEL_LEAD}edge[ -]?cases?{LABEL_TAIL}(?::|\||$)|\bedge[ -]?cases?{LABEL_TAIL}:', re.I | re.M)}
 HOW = 'Load it with the `Skill` tool (skill: {skill})'
 LIMIT = 9_500
 LONGEST = 1_000
@@ -73,8 +76,8 @@ def with_skills(text):
 
 def notes(cwd):
     found, feature = [], rules.spec(cwd)
-    if (cwd / 'PROGRESS.md').is_file():
-        found.append('PROGRESS.md holds the last checkpoint. Read its end if the next step is unclear.')
+    if progress := next((folder for folder in (cwd, rules.git_root(cwd)) if folder and (folder / 'PROGRESS.md').is_file()), None):
+        found.append(f'{"../" * len(cwd.relative_to(progress).parts)}PROGRESS.md holds the last checkpoint. Read its end if the next step is unclear.')
     if feature and rules.open_tasks(feature):
         found.append(rules.spec_note(feature))
     root = rules.project_root(cwd)
@@ -109,14 +112,17 @@ def snapshot(cwd):
     begun, root = time.time_ns(), rules.git_root(Path(cwd or '.').resolve())
     state = rules.work_state(root) if root else None
     rules.FACTS['snapshot'] = 'no repo' if not root else 'new' if state else 'failed'
-    files, code, documents = {}, 0, 0
+    files, code, documents, hashed = {}, 0, 0, 0
     for name in state[1] if state else ():
         path, watched, document = root / name, rules.watched(root, name), rules.own_document(root, name)
         code, documents = code + watched, documents + document
-        lines = [rules.digest(line) for line in rules.file_comments(path).elements()] if watched and code <= 40 else None
+        info = rules.stamp(path)
+        text = rules.file_text(path) if info and 0 < info[1] < 400_000 and (watched and code <= 40 or document and documents <= 200 or hashed < 200) else ''
+        lines = [rules.digest(line) for line in rules.comments(text, rules.language(path)).elements()] if watched and code <= 40 else None
         if document and documents <= 200:
-            lines = [rules.words(line) for line in rules.file_text(path).splitlines()]
-        files[name] = [rules.stamp(path), lines, rules.digest(rules.file_text(path)) if watched or document else None]
+            lines = [rules.words(line) for line in text.splitlines()]
+        hashed += bool(text)
+        files[name] = [info, lines, rules.digest(text) if text else None]
     return {'root': str(root) if state else None, 'head': state[0] if state else '', 'time': begun - 20_000_000, 'files': files}
 
 
@@ -174,18 +180,53 @@ def reference(word, cwd, place=rules.resolve):
     return path.name.lower() != 'skill.md' and bool(LIBRARY.search(f'{path}/') or rules.upstream(path / 'x') and (rules.upstream(path) or path.is_dir()))
 
 
+def paths(reader, args):
+    words = iter(rules.SHELL_WORD.findall(args))
+    search = reader.lower() in ('rg', 'grep', 'select-string')
+    pattern = search
+    options = True
+    for word in words:
+        if options and search and word.startswith('-'):
+            option = word.lower()
+            if option == '--':
+                options = False
+            elif word in ('-e', '-f', '--regexp', '--file') or option == '-pattern':
+                next(words, None)
+                pattern = False
+            elif option == '--files' or option.startswith(('--regexp=', '--file=', '-pattern:')) or word.startswith(('-e', '-f')):
+                pattern = False
+            elif option in ('-path', '-literalpath'):
+                yield next(words, '').strip('"\'')
+            elif word in ('-g', '-t', '-T', '-A', '-B', '-C', '--glob', '--type', '--exclude', '--include', '--context'):
+                next(words, None)
+            continue
+        if pattern:
+            pattern = False
+            continue
+        yield word.strip('"\'')
+
+
+def http_error(text):
+    statuses = HTTP_STATUS.findall(text) if isinstance(text, str) else []
+    return bool(statuses and statuses[-1][0] in '45')
+
+
 def looked_up(name, given, cwd, text):
-    if rules.does(name, given, 'research'):
+    if not isinstance(given, dict):
+        return False
+    if rules.does(name, given, 'research', cwd):
         return True
     shown, folder, words = (), rules.resolve('.', cwd), [str(given.get('file_path') or given.get('path') or '')] if name in ('Read', 'Grep') else []
     if name in ('Bash', 'PowerShell'):
-        command = rules.HEREDOC.sub('', str(given.get('command', '')))
+        command = rules.prepared(given.get('command'))
         if CLONE.search(command):
             return True
-        known, named = rules.variables(command), [word for hit in READER.finditer(command) for word in re.sub('["\']', '', hit[1]).split()]
+        known, named = rules.variables(command), [word for hit in READER.finditer(command) for word in paths(hit[1], hit[2])]
         words = [rules.expand(word, known) for word in named]
+        if any(Path(word).name.lower() == '.venv' for word in words):
+            return True
         ends = tuple(rules.plain_path(VARIABLE.split(word)[-1]) for word, full in zip(named, words) if full.startswith('$'))
-        if ends:
+        if ends and isinstance(text, str):
             shown = {word for word in SOURCE.findall(text) if len(word) <= LONGEST and rules.plain_path(word.rstrip(':')).endswith(ends)}
     return any(reference(word, cwd) for word in words) or any(reference(word, folder, normal) for word in shown)
 
@@ -217,20 +258,27 @@ def own(word, cwd):
 
 
 def claimed(text, cwd):
-    words = [word.rstrip('.,:') for claim in CLAIM.findall(text) for word in SOURCE.findall(claim)]
+    folder = rules.resolve('.', cwd)
+    project = re.sub(r'^(\w):', r'/?\1:?', re.escape((rules.git_root(folder) or folder).as_posix()))
+    claims = [re.sub(r'(?i)file:/*(?=/\w|\w:)', '', claim.replace('\\', '/').replace('%20', ' ')) for claim in CLAIM.findall(text)]
+    words = [word.partition('#')[0].rstrip('.,:/') for claim in claims for word in SOURCE.findall(re.sub(rf'(?i){project}(?:/|(?![\w.-]))', '', claim))]
     return [rules.plain_path(word) for word in words if len(word) > 5 and not own(word, cwd)]
+
+
+def cited(source, text):
+    return re.search(re.escape(source) + r'(?:\.git)?(?![\w-]|\.\w)', text)
 
 
 def researched(data, since):
     earlier = []
     for log in logs(data):
         for name, given, cwd, _, text, when, _ in rules.finished_calls(log):
-            if looked_up(str(name), given, cwd, text):
+            if not http_error(text) and looked_up(str(name), given, cwd, text):
                 if when >= since:
                     return 'lookup'
                 earlier.append(rules.plain_path(json.dumps(given, ensure_ascii=False).replace('\\\\', '/') + text))
     sources = [source for reply in replies(data, since) for source in claimed(reply, data.get('cwd'))]
-    return 'claim' if any(source in text for source in sources for text in earlier) else None
+    return 'claim' if any(cited(source, text) for source in sources for text in earlier) else None
 
 
 def blind(data):
@@ -360,7 +408,7 @@ def repeated(data, paths):
         if given.get('gone') or 'content' in given or not rules.grepped(path) or not path.exists():
             continue
         for old, new in given.get('changes') or [(given.get('old_string'), given.get('new_string'))]:
-            found = rules.change(old, str(new or '')) if old else None
+            found = rules.change(str(old), str(new or '')) if old else None
             row = [rules.digest(json.dumps(found)), rules.digest(f'{path}|{old}')]
             if found and row not in rows:
                 rows.append(row)
@@ -566,7 +614,7 @@ def document_problems(data, root, turn, state):
 def open_problems(data, root, turn, state):
     left, session = {}, data.get('session_id')
     code = rules.changed_code(root, turn, state)
-    others = [name for name in state[1] if not rules.watched(root, name) and (turn['files'].get(name) or [0])[0] != rules.stamp(root / name)]
+    others = [name for name in rules.changed_code(root, turn, state, lambda root, name: not rules.watched(root, name)) if name != 'commits that git could not list']
     foreign = [name for name in others if rules.upstream(root / name)]
     rules.FACTS['files'] = [*code, *others][:60]
     notes = rules.changed_code(root, turn, state, lambda root, name: rules.language(root / name) == 'md' and not rules.upstream(root / name))
@@ -596,7 +644,7 @@ def open_problems(data, root, turn, state):
     left.update(not_loaded(data, rules.ICM, 'icm-load', 'new structure files', made))
     documents, seen = document_problems(data, root, turn, state)
     left.update(documents)
-    if rules.checkout(root, rules.REPO) == root and any(Path(name).suffix in ('.md', '.json') and name not in foreign for name in others) and (failed := check_links(root, seen)):
+    if rules.checkout(root, rules.REPO) == root and any(Path(name).suffix.lower() in ('.md', '.json') and name not in foreign for name in others) and (failed := check_links(root, seen)):
         left['links'] = failed
     return left, [*code][:6]
 

@@ -290,14 +290,15 @@ class ClaudeTests(unittest.TestCase):
     def test_gate_research_does_not_take_a_file_of_the_project(self):
         others = 'clone/c.py', 'node_modules/zod/index.js', 'pallets/flask/app.py', LINK
         for number, last in enumerate((*others, f'src/own.py, {LINK}')):
-            a = self.kind(self.box, f'claim{number}')
+            a = self.kind(self.box, f'claim {number}')
             for name in ('src/own.py', 'clone/.git/HEAD', 'clone/c.py', 'node_modules/zod/index.js'):
                 a.put(name, 'x = 1\n')
             full = (a.project / 'src/own.py').as_posix()
             a.finish(*a.shelling('gh search code x; grep -rn x .'), '\n'.join(('src/own.py:3: x', './src/own.py', full, *others)), True)
             a.stop()
             a.request('làm tiếp')
-            for source in () if number else ('src/own.py', '[own](src/own.py)', '`src/own.py:3`', './src/own.py', full, 'src/', f'src/own.py {full}'):
+            forms = full, full.replace('/', '\\'), full.lower(), a.project.as_posix(), f'[own]({Path(full).as_uri()})', re.sub(r'^(\w):', r'/\1', full)
+            for source in () if number else ('src/own.py', '[own](src/own.py)', '`src/own.py:3`', './src/own.py', 'src/', f'src/own.py {full}', *forms):
                 a.say(f'Nguồn cũ: {source}')
                 self.assertIsNotNone(a.ask_write('b.py', 'x = 1\n'), source)
             self.assertIsNotNone(a.ask_write('b.py', 'x = 1\n'), last)

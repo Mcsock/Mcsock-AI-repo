@@ -144,7 +144,7 @@ class DoctorTests(unittest.TestCase):
             with self.subTest(code=code), patch.object(doctor, 'suites', return_value=[('PASS', 'TESTS', script, '') for script in ('test_claude_hooks.py',)]):
                 self.assertEqual({(code, agent) for agent in doctor.AGENTS}, {(row[1], row[2]) for row in rows if row[0] == 'FAIL'})
                 shown = io.StringIO()
-                with patch.object(doctor, 'conformance', return_value=[]), patch.object(doctor, 'play_all', return_value=rows), patch.object(doctor, 'compare_events', return_value=[]), \
+                with patch.object(doctor, 'conformance', return_value=[]), patch.object(doctor, 'play_all', return_value=rows), patch.object(doctor, 'compare_events', return_value=[]), patch.object(doctor, 'run_program'), \
                         contextlib.redirect_stdout(shown):
                     self.assertEqual(1, doctor.main([]))
                 self.assertIn(f'FAIL {code} [codex]', shown.getvalue())
@@ -369,7 +369,7 @@ class DoctorTests(unittest.TestCase):
             code, text = self.shown([])
             self.assertFalse(doctor.FAST in doctor.os.environ)
         self.assertEqual(1, code)
-        self.assertEqual({'cases': False, **dict.fromkeys(('test_rule_hooks.py', 'test_hook_doctor.py', 'test_claude_hooks.py', 'test_codex_hooks.py', 'test_agy_hooks.py', 'test_dsh_hooks.py', 'test_agent_doctor.py', 'test_icm_structure.py', 'check-icm.ps1'), True)}, seen)
+        self.assertEqual({'cases': False, **dict.fromkeys(('test_rule_hooks.py', 'test_hook_doctor.py', 'test_claude_hooks.py', 'test_codex_hooks.py', 'test_agy_hooks.py', 'test_dsh_hooks.py', 'test_agent_doctor.py', 'test_icm_structure.py', 'hook_stress.py', 'check-icm.ps1'), True)}, seen)
         for words in ('one test failed', 'one program failed', 'one break is not found'):
             self.assertIn(words, text)
 

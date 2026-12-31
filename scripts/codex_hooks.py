@@ -26,14 +26,12 @@ RESEARCH_TOOL = rules.Pattern(r'^mcp__.*(?:web_run|web_?search\w*|(?:query|searc
 BROWSE_TOOL = rules.Pattern(r'^mcp__.*(?:new_page|navigate(?:_page)?|tab_new)$')
 WATCH = '^apply_patch$'
 MATCHERS = {'PreToolUse': WATCH, 'PostToolUse': '^(?:Bash|apply_patch|read_file)$|^mcp__'}
-WEB_FETCH = rules.Pattern(r'(?i)(?:^|[;&|(\n])[ \t]*(?:\$\w+\s*=\s*)?(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b[^\n;|]*https?://(?!localhost|127\.)')
-SEARCH_FAILED = rules.Pattern(r"(?im)^curl: \(\d+\)|^error connecting to|^gh: |^HTTP(?:/[\d.]+)? [45]\d\d\b|: command not found\s*$"
+SEARCH_FAILED = rules.Pattern(r"(?im)^curl: \(\d+\)|^error connecting to|^gh: |: command not found\s*$"
                            r"|^(?:\x1b\[[\d;]*m)*(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm) ?: "
                            r"|\bThe term '[^'\n]+' is not recognized as|^'[^'\n]+' is not recognized as an internal")
 WEB_RECORD = rules.Pattern(r'(?i)web.?search')
 HEADER = rules.Pattern(r'^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$', re.M)
 STATUS = rules.Pattern(r'(?im)^(?:Process exited with code |Exit code:\s*)(-?\d+)\b')
-SHELL_WORD = rules.Pattern(r'''"[^"\n]*"|'[^'\n]*'|[^\s"']+''')
 UPSTREAM = 'Vendored upstream files are read-only. Use the upstream sync workflow.'
 
 
@@ -130,7 +128,7 @@ def researched(data, since, read=transcript):
     if any(when >= since for when, _ in found):
         return 'lookup'
     earlier = [rules.plain_path(text.replace('\\\\', '/')) for _, text in looked + found]
-    if any(source in text for when, words in said if when >= since for source in lean.claimed(words, data.get('cwd')) for text in earlier):
+    if any(lean.cited(source, text) for when, words in said if when >= since for source in lean.claimed(words, data.get('cwd')) for text in earlier):
         return 'claim'
     if not known:
         rules.FACTS['blind'] = 'no readable transcript'
@@ -168,7 +166,7 @@ def periods(data):
 
 
 def skill_paths(given):
-    words = [str(given['file_path'])] if 'file_path' in given else [word.strip('"\'') for word in SHELL_WORD.findall(str(given.get('command') or ''))]
+    words = [str(given['file_path'])] if 'file_path' in given else [word.strip('"\'') for word in rules.SHELL_WORD.findall(rules.prepared(given.get('command')))]
     return [word.replace('\\', '/') for word in words if word.endswith(('/SKILL.md', '\\SKILL.md'))]
 
 
@@ -200,7 +198,7 @@ def tool_calls(data, tool, since):
 
 def looked_up(tool, given, cwd, output):
     if tool in ('Bash', 'Read'):
-        return bool(tool == 'Bash' and WEB_FETCH.search(given.get('command', ''))) or lean.looked_up(tool, given, cwd, output)
+        return lean.looked_up(tool, given, cwd, output)
     return bool(RESEARCH_TOOL.search(tool) or BROWSE_TOOL.search(tool) and rules.outside(given))
 
 
@@ -216,7 +214,7 @@ def after(data):
         if ran := rules.tool_run(name, given.get('command', ''), output):
             keep(data['session_id'], 'tool', name=name, ran=ran)
     words = ' '.join(word for word in output[:50_000].split() if len(word) < 500)
-    found = ok and not SEARCH_FAILED.search(output) and looked_up(tool, given, data['cwd'], words)
+    found = ok and not SEARCH_FAILED.search(output) and not lean.http_error(output) and looked_up(tool, given, data['cwd'], words)
     if found:
         sources = ' '.join(dict.fromkeys(lean.SOURCE.findall(words)))[:4000]
         keep(data['session_id'], 'research', text=rules.hide(f'{json.dumps(given, ensure_ascii=False)} {sources}'))

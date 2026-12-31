@@ -158,6 +158,15 @@ python -X utf8 scripts/hook_audit.py 14 my-project
 - The events are simulated. `REAL-EVENTS` compares their field names with the session files of the last 14 days and with the hook log. A simulated field that no real event has is a failure. The report shows only names of fields, tools and codes.
 - `Not confirmed by a real session` names the types of events that no session on this computer has. The doctor does not find a new field in a real event.
 
+## Stress cases
+
+[hook_stress.py](../scripts/hook_stress.py) plays 39 difficult cases that have no break in the doctor. Codex, Gemini and Claude wrote them on 2026-12-31. Each case quotes the constitution. All of them pass. 35 more cases found defects. [Spec 013](../specs/013-fix-stress-defects/spec.md) corrected these defects and moved the cases to `hook_doctor.py`.
+
+- The doctor without an option runs this file. To run only this file, use `python -X utf8 scripts/hook_stress.py`. It takes approximately half a minute.
+- Put the names of cases after the command to play only these cases and to show each event.
+- A `FAIL` is a defect of the hooks. The exit code is then 1.
+- After you correct a defect, move its case to `hook_doctor.py` and add a break to `BREAKS`.
+
 ## Log and audit
 
 The hooks of the three agents write to `~/.local/state/mcsock-agent/log/`. There is one file for each day, agent and session. Each run writes two lines with the same `id`:
@@ -204,11 +213,13 @@ Research:
 - A hook shows that the agent did a search. It does not show that the source was good or that the agent used it. The owner uses the lines `Nguồn:` and `Edge case:` to decide that.
 - These are not research: the code of the project, a `SKILL.md`, a search that failed and a search that was denied. A search by a subagent is research.
 - A small edit also needs research or `Nguồn cũ`.
+- The folder of a project can have a space in its name. But if a folder or a file in the project has one, the hook reads only a part of that path in a line `Nguồn cũ:`. Then a file of the project can count as a source.
 - YAML, TOML, HTML and CSS are code. Markdown and JSON are not code. The hook ignores files in the temporary folder.
 - Claude Code writes a message to the transcript only when the full message is complete. In two measurements, this took 11 seconds and more than 20 seconds. Thus the hook cannot see a line `Nguồn cũ:` or `Chưa nạp:` in the same message as the edit. The hook waits half a second and reads again. A longer wait is not possible, because the check must take less than 3 seconds. Send the same edit again.
 - A command can read a library file through a shell variable. If the command sets the variable, the hook uses that value. If not, it is research only if the output shows a library path with the same end. For `grep x "$f"`, each library path in the output is sufficient.
 - A file directly in a shelf folder is not research, for example `tools/CONTEXT.md`. A file in a vendored repo is.
-- Claude Code does not show a failed search if a pipe hides its exit code. Then the hook counts it.
+- Claude Code does not show a failed search if a pipe hides its exit code. Then the hook counts it. If the output shows an HTTP status of 4xx or 5xx, the search does not count.
+- The hook reads a command in `cmd /c`, `bash -c` and `powershell -Command`. It ignores quoted text and comments. It does not open a script file.
 
 Code tools:
 - A hook shows that the agent used the tool. It does not show that the agent read the result or found all uses.
@@ -257,12 +268,15 @@ Changes:
 - A message that has only text in tags is automatic, for example the end of a background task. It is not a new request. Text outside the tags makes it a new request.
 - After an interruption, the snapshot stays. Stop still checks the earlier changes, but not those that a reminder already named.
 - If an edit makes a file the same as its last commit, Stop does not see a change.
+- Some files have changes before the request. The snapshot keeps the hash of a maximum of 200 such files of less than 400 KB. For other files, a new time of the file counts as a change.
 - Stop cannot know who made a change. It also counts edits by the user or by another session. If this occurs, tell the user in the reply. The time of the change does not help, because two sessions can run commands at the same time ([evidence](../specs/008-examine-code-hooks/research.md#r7-files-that-another-session-changed-l2)).
 - The snapshot contains hashes, sizes and times. For a changed document, it contains one checksum for each word. It contains no source text. In this repo, it takes approximately 0.4 seconds.
 
 Tests and comments:
-- The hook finds a test run by its command name (`pytest`, `npm test`, `go test`, `python test_x.py`). It does not see a custom wrapper.
-- A failed run cancels an earlier pass. For parallel suites, the number of passes must be equal to the number of suites.
+- The hook finds a test run by its command name (`pytest`, `npm test`, `go test`, `python test_x.py`). It does not see a custom wrapper, also if the names of test files come after it. The name of a script must contain `test`.
+- A failed run cancels an earlier pass. For parallel suites, the number of passes must be equal to the number of suites. A run that found no test is a failed run.
+- If the turn deleted code, a new file in the same folder after the test can cause one more reminder about tests.
+- In HTML, Vue and Svelte, the hook reads the code in `<script>` and `<style>`. It does not read the attributes of a tag as code.
 - If another Stop hook (for example `/goal`) continues the work after a reminder, there is no second reminder. The log still shows the open items.
 - While a test runs in the background, Stop shows nothing. It checks at the next stop.
 - The hook also reminds about tests when the user said that tests can wait. Then tell the user this instead of a test run.

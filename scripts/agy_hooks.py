@@ -30,9 +30,25 @@ STEPS = """The user's standing rules for code work. Hooks check them.
 READ_ONLY = rules.Pattern(r'<run_permissions>(?:(?!</run_permissions>).)*This run is read-only', re.S)
 
 
+def edit_changes(raw):
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    if not isinstance(raw, list):
+        return []
+    return [(str(item['Target']) if item.get('Target') is not None else None,
+             str(item['Replacement']) if item.get('Replacement') is not None else None)
+            for item in raw if isinstance(item, dict)]
+
+
 def map_tool(name, args):
     if name == 'write_file' and not args.get('Append'):
         return 'Write', {'file_path': str(args.get('Path') or ''), 'content': str(args.get('Content') or '')}
+    if name == 'edit_file' and (changes := edit_changes(args.get('Edits'))):
+        return 'Edit', {'file_path': str(args.get('Path') or ''), 'old_string': '\n'.join(old or '' for old, _ in changes),
+                        'new_string': '\n'.join(new or '' for _, new in changes), 'changes': changes}
     if name in ('write_file', 'edit_file'):
         return 'Edit', {'file_path': str(args.get('Path') or ''), 'old_string': args.get('Target'), 'new_string': args.get('Replacement') or args.get('Content')}
     if name == 'run_command':

@@ -61,16 +61,21 @@ KEEP_HASH = Pattern(r'#(?:!|\s*(?:type:|noqa|pragma|pylint:|mypy:|ruff:|fmt:|iso
 KEEP_SLASH = Pattern(r'//\s*(?:@ts-|eslint|prettier|biome|go:|nolint|#|/\s*<reference)|/\*[*!]?\s*(?:eslint|@|webpack|istanbul|global)', re.I)
 QUOTED = r'''"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`'''
 PLAIN = r'''"[^"\n]*"|'[^'\n]*\''''
-SLASHES = r'(?<![:\\(])//[^\n]*|/\*.*?\*/'
+SLASHES = r'(?:(?<![:\\(])|(?<=[:(])(?=//(?:[ \t]|$))|(?<![a-zA-Z]:)(?<=:))//[^\n]*|/\*.*?\*/'
+HTML_PART = Pattern(r'(?P<comment><!--.*?(?:-->|\Z))|<(?P<tag>script|style)\b(?P<attrs>[^>]*)>(?P<body>.*?)(?:</(?P=tag)\s*>|\Z)|<[a-z][^>]*>', re.S | re.I)
+SCRIPT_TYPE = Pattern(r'''\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''', re.I)
+STYLE_LANG = Pattern(r'''\blang\s*=\s*["']?(?:scss|sass|less)\b''', re.I)
+JS_TYPES = {'', 'module', 'text/javascript', 'application/javascript', 'text/ecmascript', 'application/ecmascript', 'text/typescript', 'application/typescript', 'text/babel', 'text/jsx'}
 SYNTAX = {kind: Pattern(f'{quoted}|(?P<comment>{found})', re.S | re.M | re.I) for kind, quoted, found in (
     ('slash', QUOTED, SLASHES), ('css', QUOTED, r'/\*.*?\*/'), ('scss', QUOTED, SLASHES),
-    ('hash', PLAIN, r'<\#.*?\#>|(?<![^\s;])\#[^\n]*'), ('sql', PLAIN, r'--[^\n]*|/\*.*?\*/'),
-    ('lua', PLAIN, r'--\[\[.*?\]\]|--[^\n]*'), ('batch', r'(?!)', r'^[ \t]*(?:@?rem\b|::)[^\n]*'),
-    ('html', r'(?!)', r'<!--.*?-->'))}
-TEST_RUN = Pattern(r'(?:^|[;&|(\n])[ \t]*(?:\w+=\S+\s+)*(?:(?:npx|bunx)\s+|[^|;&\n]{1,200}?\s(?:run|exec|-m)\s+(?:\S+\s+){0,6}?)?'
-                      r'''["']?(?:[^\s"']*[\\/])?(?:pytest|unittest|vitest|jest|ctest|rspec|phpunit)\b'''
-                      r'|\b(?:npm|pnpm|yarn|bun|go|cargo|dotnet|mix|flutter|deno|make|mvn|gradle|gradlew)\b[^|;&\n]*\btest\b'
-                      r'''|\b(?:python[\d.]*|py|node)(?:\.exe)?["']?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\S+\s+)*(?:\S*test\S*\.(?:py|m?js|ts)|\S*hook_doctor\.py(?!\.|[^|;&\n]*\s["\x27]?--quick))\b'''
+    ('ps', r'''@(["'])[ \t]*\r?\n.*?(?:^\1@|\Z)|''' + PLAIN, r'<\#.*?\#>|(?<![^\s;])\#[^\n]*'),
+    ('hash', PLAIN, r'(?<![^\s;])\#[^\n]*'), ('sql', PLAIN, r'--[^\n]*|/\*.*?\*/'),
+    ('lua', PLAIN, r'--\[\[.*?\]\]|--[^\n]*'), ('batch', r'(?!)', r'^[ \t]*(?:@?rem\b|::)[^\n]*'))}
+TEST_RUN = Pattern(r'(?:^|[;&|(\n])[ \t]*+(?:\w+=[^\s;&|(]+\s+)*(?:(?:npx|bunx)\s+|[^|;&(\n]{1,200}?\s(?:run|exec|-m)\s+(?:[^\s;&|(]+\s+){0,6}?)?'
+                      r'''["']?(?:[^\s"';&|(]*[\\/])?(?:pytest|unittest|vitest|jest|ctest|rspec|phpunit)\b'''
+                      r'|(?:^|[;&|(\n])[^|;&(\n]{0,200}?\b(?:npm|pnpm|yarn|bun|go|cargo|dotnet|mix|flutter|deno|make|mvn|gradle|gradlew)\b[^|;&(\n]*\btest\b'
+                      r'''|(?<![\w.-])(?:python[\d.]*|py|node)(?:\.exe)?["']?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\S+\s+)*["']?(?:[^\s"']*[\\/])?'''
+                      r'''(?:(?=[^\s"'\\/]*test)[^\s"'\\/]*\.(?:py|m?js|ts)|hook_doctor\.py(?![^|;&\n]*\s["\x27]?--quick))(?=["'\s)]|$)'''
                       r'|\bnode\s+--test\b|-File\s+\S*(?:test|check)\S*\.ps1\b', re.I)
 PARALLEL = Pattern(r'[^\s;&|(>={][ \t]*&(?=[\s)]|$)')
 LOOP = Pattern(r'\bfor\s+(\w+)\s+in\s([^\n;]{0,400})[;\n]\s*do\b(.*?)\bdone\b', re.S)
@@ -78,8 +83,10 @@ LABEL = Pattern(r'(?m)^\S{1,200}?:[ \t]*(?=(?:Ran \d+ tests?|OK|FAILED|[1-9]\d* 
 TEST_LIST = Pattern(r'(?<![\w./\\-])pip\d?\s+\w|\s--(?:collect-only|co|version|help|list(?:Tests)?)(?![\w-])|\s-h(?![\w-])')
 NOT_A_RUN = Pattern(r'[ \t]*(?:git|printf|pip\d?|write-output|write-host)\b', re.I)
 TEST_FAILED = Pattern(r'(?im)\b[1-9]\d* (?:failed|failures?|errors?(?! of\b))\b|(?<!expected )\b(?:failures|errors)=[1-9]|^[ \t]*(?:--- )?FAIL(?:ED)?\b'
-                         r'|\bresult: FAILED\b|^npm (?:ERR!|error)|^Ran 0 tests\b|\bcollected 0 items\b|^No tests? (?:found|files)'
-                         r'|^(?:[^a-z\s]\s*)?fail [1-9]|\bno tests ran\b')
+                         r'|\bresult: FAILED\b|^npm (?:ERR!|error)|^(?:[^a-z\s]\s*)?fail [1-9]')
+TEST_EMPTY = Pattern(r'(?im)^Ran 0 tests?\b[^\n]*(?:\s+OK\b)?|\bcollected 0 items\b|^No tests? (?:found|files)|\bno tests ran\b'
+                     r'|(?:^ok[ \t]+[^\n]*)?\[no tests? (?:files|to run)\]'
+                     r'|\brunning 0 tests\b|(?:\btest result: ok\.\s+)?\b0 passed\b')
 NOT_STARTED = Pattern(r'(?m)^Traceback |command not found|is not recognized')
 TEST_PASSED = Pattern(r'(?im)\b[1-9]\d* (?:tests? )?(?:passed|passing|pass|ok)\b|^[ \t]*OK\b|^ok\s|\btest result: ok\b|^[ \t]*PASS\b|\bpass [1-9]'
                          r'|^[ \t]*Ran [1-9]\d* tests? in [\d.]+s[ \t]+OK\b|\bBUILD SUCCESS|\bPassed!|\bbad 0\b')
@@ -92,14 +99,26 @@ HARMLESS = Pattern(r"""(?i)[ \t\r]*(?:$|(?:cd|ls|dir|pwd|cat|head|tail|rg|grep|w
 NO_FILE = Pattern(r'\d?>\s*(?:/dev/null|&\d|\$null)')
 HEREDOC = Pattern(r"""<<(-)?[ \t]*(['"]?)\\?(\w+)\2([^\n]*)\n(.*?)^(?(1)\t*)\3\r?$""", re.S | re.M)
 ASSIGN = Pattern(r"""(?:^|[;&\s])(?:export\s+|\$)?(\w+)\s*=\s*("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
-CALL = r'''(?:^|[;&|(\n])[ \t]*(?:\$\w+[ \t]*=[ \t]*)?(?:["'][^"'\n]*[\\/]|\S*[\\/])?'''
+CALL = r'''(?:^|[;&|(\n])[ \t]*(?:\$\w+[ \t]*=[ \t]*)?(?:["'][^"'\n]*[\\/]|[^\s;&|("']*[\\/])?'''
+SHELL = r'''(?<![^;&|(\n])[ \t]*["']?(?:[^\s;&|("']*[\\/])?'''
+WRAPPER = Pattern(SHELL + r'''(?:cmd(?:\.exe)?["']?(?:[ \t]+/[dsq])*[ \t]+/c|(?:ba|da|z)?sh(?:\.exe)?["']?[ \t]+-[a-z]*c|(?:powershell|pwsh)(?:\.exe)?["']?(?:[ \t]+-[\w-]+)*?[ \t]+-(?:command|c))[ \t]+''', re.I)
+SHELL_INPUT = Pattern(SHELL + r'''(?:ba|da|z)?sh(?:\.exe)?["']?(?:[ \t]+-\w+)*[ \t]*''', re.I)
+SHELL_TOKEN = Pattern(r'''[;&|(\n]|(?<![^\s;&|(])\#[^\n]*|`.|\\["';&|()]|@['"][ \t]*\r?\n|(?<!<)<<-?[ \t]*(['"]?)\\?(\w+)\1|["']''')
+INNER = r'''(?:[^()"']|"[^"]*"|'[^']*')'''
+SUBCOMMAND = Pattern(rf'(?<![`\\])\$\(((?:{INNER}|\({INNER}{{0,400}}\)){{0,2000}}+)\)')
+DOUBLE = Pattern(r'"(?:[^"`\\$]++|[`\\][\s\S]|' + SUBCOMMAND.given[0] + r'|\$)*+"')
+WINDOWS = Pattern(r'"(?:[a-zA-Z]:\\|\\\\|\.{1,2}\\)[^"\n]*"')
+SINGLE = Pattern(r"'(?:[^']++|'')*+'")
+SEPARATORS = ';&|(\n'
+MASK = str.maketrans(SEPARATORS, '\x01\x02\x03\x04\x05')
 RUNNER = (r"""(?:^|[;&(\n]|\|\||\|[ \t]*xargs(?:\s+-\S+(?:\s+\d+)?)*\s)[ \t]*(?:(?:do|then|else|if|!|\$\w+[ \t]*=)[ \t]*)*(?:\w+=\S+\s+)*"""
           r"""(?:(?:time|timeout\s+\S+|npx(?:\.cmd)?|bunx|uvx|(?:pnpm|yarn|npm|uv|poetry|bun)(?:\s+(?:run|exec|dlx|x))?|(?:python[\d.]*|py)(?:\.exe)?(?=[^\n;|&]*\s-m\s))\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*){0,3}"""
-          r"""(?:["'](?:[^"'\n]*[\\/])?|[^\s"']*[\\/])?""")
+          r"""(?:["'](?:[^"'\n]*[\\/])?|[^\s;&|("']*[\\/])?""")
 ONLY_HELP = Pattern(r'\s(?:--?version|--?help|-[hV]|help)(?![\w-])|\s-v\s*$')
 SEARCH = Pattern(CALL + r'''(?:gh(?:\.exe)?\s+(?:search|api\s+\S*(?:search|repos))|yt-dlp|opencli|mcporter|(?:npx\s+)?ctx7
-    |agent-reach(?:\.exe)?\s+(?!doctor|install|-)|(?:curl(?:\.exe)?|(?i:Invoke-WebRequest|Invoke-RestMethod|iwr|irm))\s[^\n;|]*https?://(?!localhost|127\.))'''.replace('\n    ', ''))
-SOURCE = Pattern(CALL + r'(?:python[\d.]*|py)(?:\.exe)?["\x27]?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\w+\s+)*-c\s[^\n]{0,400}?\binspect\.getsource(?:lines)?\(')
+    |agent-reach(?:\.exe)?\s+(?!doctor|install|-)|(?:curl(?:\.exe)?|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\s[^\n;|&]*https?://(?!localhost|127\.))'''.replace('\n    ', ''), re.I)
+SHELL_WORD = Pattern(r'''"[^"\n]*"|'[^'\n]*'|[^\s"']+''')
+SOURCE = Pattern(CALL + r'''(?:python[\d.]*|py)(?:\.exe)?["']?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\w+\s+)*-c\s+(?:"([^"]*)"|'([^']*)')''', re.I)
 VALUE = r"""(?:"[^"]*"?|'[^']*'?|[^\s"';&|]+)"""
 SAME_COMMAND = r"""(?:"[^"]*"|'[^']*'|[^\n;|&"'])*?"""
 SECRETS = [(Pattern('(?i)' + pattern), found) for pattern, found in (
@@ -114,7 +133,8 @@ SECRETS = [(Pattern('(?i)' + pattern), found) for pattern, found in (
     (r'(\b(?:echo|printf)\s+)[^\n;|]+(?=\|[^\n;]*--password-stdin)', r'\1*** '),
     (r'(\baws\s+configure\s+set\s+\S+\s+|\bConvertTo-SecureString\s+(?:-String\s+)?)' + VALUE, r'\1***'),
     (r'(\bgh\s+secret\s+set\b)[^\n;|]*', r'\1 ***'),
-    (r'\b(?:sk-|gh[opsu]_|github_pat_|xox[a-z]-|AKIA|AIza|eyJ)[\w.-]{8,}', '***'))]
+    (r'\b(?:sk-|gh[opsu]_|github_pat_|xox[a-z]-|AKIA|AIza|eyJ)[\w.-]{8,}', '***'),
+    (r'\b(?:glpat-[\w.-]{16,}|(?:hf|npm)_[a-zA-Z0-9]{20,}|pypi-[\w.-]{20,}|(?:sk|rk)_(?:live|test)_[a-zA-Z0-9]{16,}|ya29\.[\w.-]{20,}|(?-i:ASIA)[a-zA-Z0-9]{16,})', '***'))]
 OUTSIDE = Pattern(r'https?://(?!localhost|127\.|\[::1\])')
 BARE_ADDRESS = Pattern(r'(?!localhost|127\.)[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)')
 LIBRARY = Pattern(r'[\\/](?:site-packages|node_modules|c?python[\w.-]*[\\/]lib|lib[\\/]python[\d.]+)[\\/]', re.I)
@@ -126,8 +146,10 @@ UNCHECKED = Pattern(r'anti-claudex/gemini-plugin-cc/|\.claude/|\.specify/templat
 PIECE = Pattern(r'\w+|[^\w\s]')
 CHECKBOX = Pattern(r'\[[ xX]\]')
 VIETNAMESE = Pattern('[\u1ea0-\u1ef9ăđơư]')
-NOT_PROSE = Pattern(r'^[ \t>]*(`{3,}|~{3,}).*?(?:^[ \t>]*\1|\Z)|^[ \t]*>[^\n]*|\]\([^)\n]*\)|\b(?:Nguồn(?: cũ)?|Chưa nạp)(?=\W{0,4}:)'
-                       r'|``(?:[^`\n]|`(?!`)|\n(?!\s*\n))+``' + ''.join(rf'|{begin}(?:[^{end}\n]|\n(?!\s*\n))+{end}' for begin, end in ('``', '""', '“”')), re.S | re.M)
+REF_LINK = r'''^[ ]{0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?P<target><[^<>\n]+>|\S+)(?=[ \t]*$|[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\))[ \t]*$)'''
+NOT_PROSE = Pattern(r'^[ \t>]*(`{3,}|~{3,}).*?(?:^[ \t>]*\1|\Z)|^[ \t]*>[^\n]*|\]\([^)\n]*\)|' + REF_LINK
+                    + r'|\b(?:Nguồn(?: cũ)?|Chưa nạp)(?=\W{0,4}:)' + r'''|(?<!\w)'[^'\n]+'(?!\w)|‘[^’\n]+’'''
+                    + r'|``(?:[^`\n]|`(?!`)|\n(?!\s*\n))+``' + ''.join(rf'|{begin}(?:[^{end}\n]|\n(?!\s*\n))+{end}' for begin, end in ('``', '""', '“”')), re.S | re.M)
 AGENT = 'claude'
 FOLDERS = {'claude': ('.claude/skills',), 'codex': ('.codex/skills', '.agents/skills'),
            'agy': ('.gemini/config/skills', '.agents/skills', '.gemini/antigravity-cli/skills', '.gemini/skills')}
@@ -146,6 +168,7 @@ TAG = Pattern(r'<([a-z][\w-]*)[^<>]*>')
 UNTYPED = Pattern(r'```.*?(?:```|\Z)|\[[^\[\]\n]*\]\([^()\n]*\)|https?://\S+', re.S)
 TOKEN = Pattern(r'[\w.~$%@:+*/\\#=&?-]+')
 FILE_NAME = Pattern(r'[/\\~].*[/\\]|[^/\\][/\\]|\\|\.[^\W\d]')
+FILE_EXT = (CODE - BARE) | set('htm xhtml md txt json jsonc jsonl xml csv tsv svg png jpg jpeg gif webp ico pdf zip tar gz bz2 xz 7z rar exe dll so dylib bin wasm conf cfg ini env log lock map bak tmp doc docx xls xlsx ppt pptx mp3 mp4 wav woff woff2 ttf otf asp aspx jsp'.split())
 COMMAND = Pattern(r'(?<![\w/\\.:~-])/([a-z][\w:.-]*)', re.I)
 INLINE_SCRIPT = Pattern(r'(?ms)^# /// \w+$.*?^# ///$')
 
@@ -321,24 +344,87 @@ def tail_of(path):
         return ''
 
 
+def prepared(command, depth=0):
+    if not isinstance(command, str) or depth > 12:
+        return ''
+    if not any(mark in command for mark in ('"', "'", '<<', '`', '\\', '/c', '/C', ' -')):
+        return command
+    parts, nested, start, pos = [], [], 0, 0
+    while pos < len(command):
+        wrapper = WRAPPER.match(command, pos) if pos == start else None
+        if wrapper:
+            start = pos = wrapper.end()
+        token = SHELL_TOKEN.search(command, pos)
+        if not token:
+            parts.append(command[pos:])
+            break
+        parts.append(command[pos:token.start()])
+        value, pos = token[0], token.end()
+        if value in SEPARATORS:
+            parts.append(value)
+            start = pos
+        elif value[0] == '#':
+            continue
+        elif value in ('"', "'"):
+            quoted = SINGLE.match(command, pos - 1) if value == "'" else WINDOWS.match(command, pos - 1) or DOUBLE.match(command, pos - 1)
+            if not quoted:
+                parts.append(value)
+                continue
+            body, pos = quoted[0][1:-1], quoted.end()
+            if wrapper and wrapper.end() == quoted.start():
+                parts.append(prepared(body.replace('\\"', '"').replace('`"', '"') if value == '"' else body, depth + 1))
+            else:
+                if value == '"':
+                    nested.extend(prepared(inner, depth + 1) for inner in SUBCOMMAND.findall(body))
+                parts.append(quoted[0].translate(MASK))
+        elif token[2] or value.startswith('@'):
+            shell = token[2] and SHELL_INPUT.fullmatch(command, start, token.start())
+            end = token[2] or value[1] + '@'
+            if token[2]:
+                line = command.find('\n', pos)
+                if line < 0:
+                    break
+                parts.append(command[pos:line])
+                pos = line + 1
+            begin = pos
+            while pos < len(command):
+                line = command.find('\n', pos)
+                line = len(command) if line < 0 else line
+                row = command[pos:line].rstrip('\r')
+                if (row.lstrip('\t') if value.startswith('<<-') else row) == end or not token[2] and row.startswith(end):
+                    if shell:
+                        parts.append('\n' + prepared(command[begin:pos], depth + 1))
+                    pos += len(row) if token[2] else len(end)
+                    break
+                pos = line + 1
+        else:
+            parts.append(value.translate(MASK))
+    return '\n'.join([''.join(parts), *nested])
+
+
 def test_result(command, text, ok=True):
-    command = expand(HEREDOC.sub('', command), variables(command))
-    if not ran_tests(command):
+    command = prepared(command)
+    command = expand(command, {**variables(command), **{name: words.split()[0] for name, words, _ in LOOP.findall(command) if words.strip()}})
+    runs = ran_tests(command)
+    if not runs or not isinstance(text, str):
         return None
     plain = LABEL.sub('', text)
-    shown, together = bool(TEST_PASSED.search(plain)), plain != text or bool(PARALLEL.search(command))
-    text = plain
-    if TEST_FAILED.search(text) or not shown and NOT_STARTED.search(text):
+    together = plain != text or bool(PARALLEL.search(command))
+    text, empty = TEST_EMPTY.subn('', plain)
+    lines = text.splitlines()
+    passes = sum(bool(TEST_PASSED.search(line)) for line in lines)
+    if TEST_FAILED.search(text) or not passes and (empty or NOT_STARTED.search(text)):
         return False
     if not ok:
-        return None if shown else False
+        return None if passes >= runs else False
     if together:
-        passed, wanted = sum(bool(TEST_PASSED.search(line) or ICM_PASSED.search(line)) for line in text.splitlines()), suites(command)
+        passed, wanted = sum(bool(TEST_PASSED.search(line) or ICM_PASSED.search(line)) for line in lines), suites(command)
         return True if wanted and passed >= max(wanted, len(re.findall(r'(?m)^Ran \d+ tests?', text))) else None
-    return True if shown or not re.search(r'(?<!\|)\|(?!\|)|>', NO_FILE.sub('', command)) else None
+    return True if passes or not re.search(r'(?<!\|)\|(?!\|)|>', NO_FILE.sub('', command)) else None
 
 
 def ran_tests(command):
+    command = re.sub(PLAIN, lambda match: match[0].replace(' ', '_'), prepared(command))
     return sum(bool(TEST_RUN.search(part)) and not (TEST_LIST.search(part) or NOT_A_RUN.match(part) or HARMLESS.match(part))
                for part in re.split(r'[;&|\n]', command))
 
@@ -419,9 +505,43 @@ def plain_path(text):
     return re.sub(r'(?<![\w.:~])/([a-z])/', r'\1:/', text.replace('\\', '/').lower()).replace('/./', '/')
 
 
-def does(name, given, need):
-    command = HEREDOC.sub('', given.get('command', '')) if name in ('Bash', 'PowerShell') else ''
-    return need == 'research' and bool(re.search(r'^Web(Search|Fetch)$|__(query-docs|search_docs|get_doc)$', name) or SEARCH.search(command) or SOURCE.search(command)
+def inspected(command, cwd):
+    if 'getsource' not in command:
+        return False
+    import ast
+    folder = Path(cwd or '.')
+    root = git_root(folder) or folder
+    for double, single in SOURCE.findall(command):
+        try:
+            tree = ast.parse((double or single).translate(str.maketrans('\x01\x02\x03\x04\x05', SEPARATORS)))
+        except (SyntaxError, ValueError, RecursionError):
+            continue
+        imports = {}
+        for node in tree.body:
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                for alias in node.names:
+                    module = node.module if isinstance(node, ast.ImportFrom) else alias.name
+                    if module:
+                        imports[alias.asname or alias.name.split('.')[0]] = module.split('.')[0]
+        for call in ast.walk(tree):
+            if not isinstance(call, ast.Call) or not call.args or not isinstance(call.func, ast.Attribute) or call.func.attr not in ('getsource', 'getsourcelines'):
+                continue
+            if not isinstance(call.func.value, ast.Name) or call.func.value.id != 'inspect':
+                continue
+            target = call.args[0]
+            while isinstance(target, ast.Attribute):
+                target = target.value
+            if isinstance(target, ast.Name) and (module := imports.get(target.id)):
+                if not any((base / module).is_dir() or (base / f'{module}.py').is_file() for base in (folder, root, root / 'src')):
+                    return True
+    return False
+
+
+def does(name, given, need, cwd=None):
+    if not isinstance(name, str) or not isinstance(given, dict):
+        return False
+    command = prepared(given.get('command')) if name in ('Bash', 'PowerShell') else ''
+    return need == 'research' and bool(re.search(r'^Web(Search|Fetch)$|__(query-docs|search_docs|get_doc)$', name) or SEARCH.search(command) or inspected(command, cwd)
                                       or name == 'Agent' and given.get('subagent_type') == 'web-fetch'
                                       or name in ('Read', 'Grep') and LIBRARY.search(str(given.get('file_path') or given.get('path')))
                                       or re.search('browser|chrome', name, re.I) and outside(given))
@@ -570,7 +690,16 @@ def untagged(text):
 def typed(text, dotted):
     import unicodedata
     text = UNTYPED.sub(' ', untagged(unicodedata.normalize('NFC', text).replace('／', '/')))
-    return TOKEN.sub(lambda token: ' ' if FILE_NAME.search(token[0].rstrip('.:/')) and token[0].rstrip('.:/?').removeprefix('/').lower() not in dotted else token[0], text)
+
+    def keep(token):
+        word = token[0].rstrip('.:/?')
+        if not FILE_NAME.search(token[0].rstrip('.:/')) or word.removeprefix('/').lower() in dotted:
+            return token[0]
+        if word.startswith('/') and COMMAND.fullmatch(word) and word.rpartition('.')[2].lower() not in FILE_EXT:
+            return token[0]
+        return ' '
+
+    return TOKEN.sub(keep, text)
 
 
 def spelled(name):
@@ -632,23 +761,29 @@ def named(text, cwd):
     text = COMMAND.sub(command, text)
     words, after = [*WORD.finditer(text)], 0
     most = max((len(WORD.findall(name)) for name in known), default=0) + 1
+    edge = lambda ch: bool(ch) and (ch.isalnum() or ch in ('_', '-'))
     for at, first in enumerate(words):
         start, spans, form, fixed = first.start(), [], '', ''
-        if start < after or text[start - 1:start] in ('-', '_'):
+        prev = text[start - 1:start]
+        if start < after or prev == '-' or prev == '_' and edge(text[start - 2:start - 1] if start > 1 else ''):
             continue
+        italic = prev == '_'
         for count, word in enumerate(words[at:at + most], 1):
             gap = text[words[at + count - 2].end():word.start()] if count > 1 else ''
             if count > 1 and not GAP.fullmatch(gap):
                 break
             form, fixed = form + gap.strip('-_ .') + word[0].lower(), fixed + corrected(word[0].lower())
-            if text[word.end():word.end() + 1] not in ('-', '_'):
+            nxt = text[word.end():word.end() + 1]
+            ok = nxt == '_' and not edge(text[word.end() + 1:word.end() + 2]) if italic else nxt not in ('-', '_')
+            if ok:
                 spans.insert(0, (word.end(), (count, text[start:word.end()], form, fixed)))
-        item, key, stop = next(((item, key, end) for find in (exact, loose) for end, span in spans for item, key in (find(*span),) if item), (None, '', 0))
+        item, key, stop = next(((item, key, end) for end, span in spans for find in (exact, loose) for item, key in (find(*span),) if item), (None, '', 0))
         if not item:
             continue
-        after = stop
-        near = re.search(r'(?i)(?<![\w-])(?:skill|tool|plugin)s?\W{1,3}$', text[max(0, start - 12):start]) or re.match(r'(?i)\W{1,3}(?:skill|tool|plugin)s?(?![\w-])', text[stop:stop + 12])
-        target = {*item['kinds']} <= {'cli', 'mcp'} and TARGET.search(text[max(0, start - 40):start])
+        head, tail = start - italic, stop + italic
+        after = tail
+        near = re.search(r'(?i)(?<![\w-])(?:skill|tool|plugin)s?\W{1,3}$', text[max(0, head - 12):head]) or re.match(r'(?i)\W{1,3}(?:skill|tool|plugin)s?(?![\w-])', text[tail:tail + 12])
+        target = {*item['kinds']} <= {'cli', 'mcp'} and TARGET.search(text[max(0, head - 40):head])
         if (not {squash(item['name']), key} & common or near) and not target:
             found[start] = item
     return [*{item['name']: item for _, item in sorted(found.items(), key=lambda pair: pair[0])}.values()]
@@ -656,7 +791,7 @@ def named(text, cwd):
 
 def declared(text, name):
     import unicodedata
-    return bool(re.search(rf'(?i)chưa nạp\W{{0,3}}:\W{{0,4}}{spelled(name)}(?![\w-])[^\w\n]*[,:;(–—-][^\w\n]*\w', unicodedata.normalize('NFC', text)))
+    return bool(re.search(rf'''(?i)chưa nạp[ \t*`_]{{0,4}}:[ \t*`'"“‘/／]{{0,8}}_{{0,2}}{spelled(name)}_{{0,2}}(?![\w-])[^\w\n,:;(–—-]*[,:;(–—-][^\w\n]*\w''', unicodedata.normalize('NFC', text)))
 
 
 def same(one, other):
@@ -665,7 +800,7 @@ def same(one, other):
 
 
 def plain(text):
-    return re.sub(r'[^a-zA-Z0-9]+', '', re.sub(r'(?m)^ *\d+\t', '', text))
+    return re.sub(r'[^a-zA-Z0-9]+', '', re.sub(r'(?m)^ *\d+(?:\t|: )', '', text)) if isinstance(text, str) else ''
 
 
 def operated(item, tool, given):
@@ -679,7 +814,7 @@ def operated(item, tool, given):
     if 'mcp' in kinds and called.startswith(f'mcp__{key}_' if AGENT == 'agy' else f'mcp__{key}__'):
         return True
     return 'cli' in kinds and tool in ('Bash', 'PowerShell') and bool(re.search(
-        CALL + rf'(?:\w+=\S+\s+)*(?:npx(?:\.cmd)?\s+(?:-\S+\s+)*)?{re.escape(name)}(?:\.exe|\.cmd|\.ps1)?(?![\w.-])', HEREDOC.sub('', str(given.get('command', '')))))
+        CALL + rf'(?:\w+=\S+\s+)*(?:npx(?:\.cmd)?\s+(?:-\S+\s+)*)?{re.escape(name)}(?:\.exe|\.cmd|\.ps1)?(?![\w.-])', prepared(given.get('command')), re.I))
 
 
 def above(path, name):
@@ -733,7 +868,7 @@ def expand(text, known):
 
 def variables(command):
     known = {name: os.environ[name] for name in ('TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE') if name in os.environ}
-    for match in ASSIGN.finditer(HEREDOC.sub(lambda match: match[4], command)):
+    for match in ASSIGN.finditer(command):
         known[match[1]] = expand(match[2].strip('\'"'), known)
     return known
 
@@ -799,10 +934,11 @@ def has_server(tool):
 
 def tool_run(tool, command, text):
     name = r'(?:ast-grep|sg(?=\s+(?:run|scan|-)))' if tool == 'ast-grep' else tool
-    runs = re.findall(RUNNER + name + r'''(?:\.exe|\.cmd|\.ps1)?["']?(?=[\s;&]|$)([^\n;|&]*)''', HEREDOC.sub('', command))
+    runs = re.findall(RUNNER + name + r'''(?:\.exe|\.cmd|\.ps1)?["']?(?=[\s;&|)]|$)([^\n;|&]*)''', prepared(command), re.I)
+    text = text if isinstance(text, str) else ''
     if tool == 'cargo':
         runs = [re.sub(r'\s-v+\s*$', '', rest) for rest in runs if CARGO_CHECK.match(rest) and not NO_CLIPPY.search(text)]
-    if all(ONLY_HELP.search(rest) for rest in runs):
+    if all(ONLY_HELP.search(re.sub(PLAIN, 'x', rest)) for rest in runs):
         return None
     lost = rf'''(?i)\b{name}(?:\.\w+)?['"]?:? (?:(?:command )?not found|is not recognized|no such file)|no module named '?{name}\b|not the {name} command|could not choose a version of {name} to run'''
     return 'not started' if re.search(lost, text) else 'run'
@@ -943,7 +1079,8 @@ def changed_code(root, base, state, wanted=watched):
         now, old = stamp(root / name), base['files'].get(name)
         if old and (old[0] == now or (text := file_text(root / name)) and old[-1] == digest(text)) or now and now[0] < base['time'] and (old or name not in state[1] and language(root / name) != 'md'):
             continue
-        changed[name] = max(now[0] if now else 0, base['time']), new or not now
+        modified = now or next((info for parent in (root / name).parents if (info := stamp(parent))), None)
+        changed[name] = max(modified[0] if modified else 0, base['time']), new or not now
     return changed
 
 
@@ -1017,9 +1154,16 @@ def added_lines(root, base, changed):
     return {name: numbers for name, numbers in found.items() if numbers}
 
 
+def mask_prose(match):
+    if target := match.groupdict().get('target'):
+        start = match.start('target') - match.start()
+        return match[0][:start] + re.sub(r'\S', ' ', target) + match[0][start + len(target):]
+    return re.sub(r'\S', ' ', match[0])
+
+
 def vietnamese(text):
     import unicodedata
-    text = NOT_PROSE.sub(lambda match: re.sub(r'\S', ' ', match[0]), unicodedata.normalize('NFC', text))
+    text = NOT_PROSE.sub(mask_prose, unicodedata.normalize('NFC', text))
     return {number for number, line in enumerate(text.splitlines(), 1)
             if any(word[0].islower() and VIETNAMESE.search(word) for word in WORD.findall(line))}
 
@@ -1058,14 +1202,30 @@ def comments(text, ext):
             pass
         found += [f'"""{doc}"""' for doc in map(ast.get_docstring, nodes) if doc]
         return Counter(line for line in found if not KEEP_HASH.match(line))
-    kinds = {'hash': HASH, 'slash': SLASH, 'batch': BATCH, 'html': {'html', 'vue', 'svelte'}}
+    if ext in ('html', 'vue', 'svelte'):
+        found = Counter()
+        for match in HTML_PART.finditer(text):
+            groups = match.groupdict()
+            if comment := groups.get('comment'):
+                comment = comment.strip()
+                if not KEEP_SLASH.match(comment):
+                    found[comment] += 1
+            elif tag := groups.get('tag'):
+                tag, attrs, body = tag.lower(), groups.get('attrs') or '', groups.get('body') or ''
+                if tag == 'style':
+                    found.update(comments(body, 'scss' if STYLE_LANG.search(attrs) else 'css'))
+                else:
+                    kind = SCRIPT_TYPE.search(attrs)
+                    mime = (kind[1] or kind[2] or kind[3] or '').partition(';')[0].strip().lower() if kind else ''
+                    if mime in JS_TYPES:
+                        found.update(comments(body, 'js'))
+        return found
+    kinds = {'ps': {'ps1', 'psm1'}, 'hash': HASH - {'ps1', 'psm1'}, 'slash': SLASH, 'batch': BATCH}
     kind = next((kind for kind, members in kinds.items() if ext in members), ext if ext in SYNTAX else None)
     if not kind:
         return Counter()
     found = [match['comment'].strip() for match in SYNTAX[kind].finditer(text) if match['comment']]
-    if ext in ('vue', 'svelte'):
-        found += [line.strip() for line in text.splitlines() if line.strip().startswith(('//', '/*'))]
-    keep = KEEP_HASH if kind == 'hash' else KEEP_SLASH
+    keep = KEEP_HASH if kind in ('hash', 'ps') else KEEP_SLASH
     return Counter(comment for comment in found if not keep.match(comment))
 
 

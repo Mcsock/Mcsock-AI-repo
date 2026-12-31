@@ -27,7 +27,9 @@ This file tells the current state of the work. Replace old text. Do not add a hi
   - `gemini-frontend-design` and `deep-research` do almost the same work as `hallmark`, `impeccable` and `research`.
   - `nano-banana-parallax` and the image part of `research-visuals` need a Gemini API key. The environment variables of this computer have no such key.
   - `skillspector` gave a high risk to these two skills. We read each finding, and all of them were false. It did not examine `gemini-frontend-design` and `nano-banana-parallax` completely.
+- An installed rule file can have [local rules](_shared/agent-doctor.md#behavior) for only one computer. The two sync scripts keep them, and the export does not copy them to this repo. The owner asked for this on 2026-12-30.
 - Results on the final code of spec 010: doctor 413 passed and 0 failed, `--prove` 569 passed, and all hook test files pass. `pyright` finds 198 errors. The 3 new ones are not defects.
+- [Spec 013](specs/013-fix-stress-defects/spec.md) corrected the 35 defects of the hooks. Astra and Neon wrote the code, and Claude corrected and merged it. Results on the final code: doctor 811 passed, 0 failed and 1 waiting, in 421 seconds.
 - The hook code now has a hook for each code of the [constitution](.specify/memory/constitution.md). [Spec 002](specs/002-load-named-skills/spec.md) added START-NAMED, GATE-SKILL, GATE-NAMED and STOP-NAMED for the three agents. START-SKILL now applies only to subagents that can write code. The tests pass, and each new behavior has a test that fails without it.
 - The hooks also find the names in the tables of `skills/`, `design/`, `mcp-servers/` and `tools/` (constitution 6.0.0). This applies in each project, also if the item is not installed. The hooks find 35 of the 35 names for the three agents. A library name, for example `motion`, needs `/` before it, or the word skill, tool or plugin next to it.
 - The names are loose (constitution 7.0.0). `speckit` counts for `spec-kit`. For a name in an ICM table, a short form and one incorrect letter also count. In 102 old requests, the new search found one more name, and it was correct.
@@ -68,6 +70,8 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - The hook log and its audit are correct ([spec 007](specs/007-correct-hook-log/spec.md), constitution 9.0.0). A refusal names each missing step, and the audit counts each step. LOOP counts each step separately. The audit finds a missing SessionStart (`NOSTART`) and a request without a Stop (`NOSTOP`). It also reads `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. If the hook cannot write the log, it tells the user one time for each session. No rule changed its decision. Old log files stay readable. On the real log, the counts are equal to a direct count of the log lines.
 
 ## Open uncertainties
+- Nobody marked the 11 items of [the checklist](specs/013-fix-stress-defects/checklists/decisions.md) for the requirements of spec 013. They are for a reviewer.
+- The corrections of spec 013 were tested with simulated events and recorded sessions. Only Claude Code used them in a real session.
 - The time of the checks for one piece of hook work is an estimate of 11 minutes for one rule. No such work happened after spec 011.
 - Nobody marked the 12 items of [the checklist](specs/011-faster-hook-work/checklists/coverage.md) for the requirements of spec 011. They are for a reviewer.
 - `skillspector` did not examine `tests/` and most of `docs/` of `fast-anything`. Another session read only a sample of its findings in `scripts/`, `src/` and `crates/`.
@@ -100,10 +104,12 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - Antigravity hooks: a passed test, a run that Claude started and the Antigravity app were not seen in a real session.
 
 ## Known defects
+- The hooks have no known defect that a [stress case](_shared/rule-hooks.md#stress-cases) shows. Their known limits are in [the hook guide](_shared/rule-hooks.md#limits).
 - Agent Doctor and `sync-personal-config.ps1` use only the usual config folders.
 
 ## Next actions
-- Codex still uses the older hook copy. Run `python -I -B -X utf8 scripts/codex_hooks.py install`. Then the owner approves the six hooks in `/hooks`.
+- The owner approves the six hooks in `/hooks` of Codex. The current copy is installed, but Codex does not run a hook before the approval.
+- The owner decides when to commit the changes of spec 013.
 0. After a pull of spec 010 on another computer, run `scripts/agent-doctor.ps1 -Sync -Install`. It installs the six new skills.
 1. Do the steps "Real session" of [the quickstart](specs/002-load-named-skills/quickstart.md) for each agent.
 2. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.

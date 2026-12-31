@@ -20,6 +20,7 @@ description: Installers, sync, repo checks and hook code.
 | `codex_hooks.py`, `agy_hooks.py` | Code for one agent only | [codex-hooks.md](../_shared/codex-hooks.md), [agy-hooks.md](../_shared/agy-hooks.md) |
 | `dsh_hooks.py` | Code for DeepSeek Harness only | [deepseek.md](../anti-claudex/deepseek.md) |
 | `hook_doctor.py`, `hook_audit.py` | Test the hooks. Review their log | [rule-hooks.md](../_shared/rule-hooks.md#hook-doctor) |
+| `hook_stress.py` | Play difficult cases for the hooks. The doctor runs it | [rule-hooks.md](../_shared/rule-hooks.md#stress-cases) |
 
 Before you change hook code, read the [constitution](../.specify/memory/constitution.md). When you save `claude_hooks.py` or `rule_hooks.py`, Claude Code and Antigravity use the new code immediately.
 
