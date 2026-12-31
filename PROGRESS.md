@@ -109,7 +109,6 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 
 ## Next actions
 - The owner approves the six hooks in `/hooks` of Codex. The current copy is installed, but Codex does not run a hook before the approval.
-- The owner decides when to commit the changes of spec 013.
 0. After a pull of spec 010 on another computer, run `scripts/agent-doctor.ps1 -Sync -Install`. It installs the six new skills.
 1. Do the steps "Real session" of [the quickstart](specs/002-load-named-skills/quickstart.md) for each agent.
 2. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.
