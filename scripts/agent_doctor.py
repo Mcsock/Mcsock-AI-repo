@@ -24,6 +24,7 @@ ORDER = 'ICM when applicable -> Global Rules -> Task Router -> Verification'
 CLI = 'uv.exe uvx.exe uvw.exe auto-ontology-mcp.exe rea.cmd adb.cmd apktool.cmd rizin.cmd objdump.cmd graphify.cmd um.exe specify.exe skillspector.exe agent-reach.exe cli-hub.exe'.split()
 STATE = '.local/state/mcsock-agent'
 REPO_TOKEN = b'<MCSOCK_REPO>'
+LOCAL_RULES = b'<!-- mcsock:local-rules -->'
 INSTALLED_LABEL = re.compile(rb'`([^`\r\n]+)/personal-config/skills\.json`')
 CLAUDE_PACK_SKILLS = {'ui-ux-pro-max', 'tdd', 'research', 'game-recon'}
 SKIP = {'.git', '.venv', 'node_modules', '__pycache__'}
@@ -119,6 +120,13 @@ def untokenized(key, data, home):
     if key in RULES:
         labels.update(INSTALLED_LABEL.findall(data))
     return {data, *(data.replace(label, REPO_TOKEN) for label in labels)}
+
+
+def split_local(dst, data):
+    if data is None or dst not in RULES.values() or LOCAL_RULES not in data:
+        return data, b''
+    shared, mark, local = data.partition(LOCAL_RULES)
+    return shared.rstrip() + b'\n', b'\n' + mark + local
 
 
 def installable(home, pack, name, folder):
@@ -217,13 +225,14 @@ def plan(home, pairs):
         for dst in destinations:
             targets.add(dst)
             data = releases.get(dst, render(key, source, home))
-            old = read(at(home, dst))
+            installed = read(at(home, dst))
+            old, local = split_local(dst, installed)
             checked += 1
             if old == data or dst not in releases and old is not None and normalized(old) == normalized(data):
                 continue
             if dst in changes:
                 raise ValueError(f'Duplicate target {dst}')
-            changes[dst] = (key, old, data)
+            changes[dst] = (key, installed, data + local)
             if old is not None:
                 wanted.add(key)
     for dst, data in manifests(targets):
@@ -233,7 +242,8 @@ def plan(home, pairs):
     known = history(wanted)
     packages = registry()['previousPackages']
     conflicts = []
-    for dst, (key, old, new) in changes.items():
+    for dst, (key, installed, new) in changes.items():
+        old = split_local(dst, installed)[0]
         if old is not None and not {blob(x) for x in untokenized(key, old, home)} & known[key]:
             if digest(normalized(old)) != packages.get(key, {}).get('sha256'):
                 conflicts.append(dst)

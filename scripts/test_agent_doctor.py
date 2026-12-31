@@ -87,6 +87,47 @@ class DoctorTests(unittest.TestCase):
         self.file.write_bytes(self.new.replace(b'\n', b'\r\n'))
         self.assertEqual(doctor.plan(self.home, [(self.key, [self.dst])]), ({}, []))
 
+    def test_sync_keeps_local_rules(self):
+        local = doctor.LOCAL_RULES + b'\r\n## Only here\nno final newline'
+        pairs = [(self.key, [self.dst])]
+        for gap in (b'', b'\n', b'\r\n\r\n'):
+            with self.subTest(gap=gap):
+                self.file.write_bytes(self.new.rstrip() + b'\n' + gap + local)
+                self.assertEqual(doctor.plan(self.home, pairs), ({}, []))
+        before = self.old + b'\n' + local
+        self.file.write_bytes(before)
+        with patch.object(doctor, 'history', return_value={self.key: {doctor.blob(self.old)}}):
+            changes, conflicts = doctor.plan(self.home, pairs)
+        self.assertEqual(conflicts, [])
+        doctor.deploy(self.home, self.state, changes)
+        self.assertEqual(self.file.read_bytes(), self.new + b'\n' + local)
+        self.assertEqual(doctor.plan(self.home, pairs), ({}, []))
+        doctor.restore(self.home, doctor.latest(self.state), changes)
+        self.assertEqual(self.file.read_bytes(), before)
+
+    def test_local_rules_do_not_hide_an_edit_above_them(self):
+        self.file.write_bytes(self.new + b'edit\n\n' + doctor.LOCAL_RULES + b'\nmine\n')
+        self.assertEqual(doctor.plan(self.home, [(self.key, [self.dst])])[1], [self.dst])
+
+    def test_personal_config_keeps_local_rules_out_of_the_repo(self):
+        repo = self.home / 'repo'
+        (repo / 'scripts').mkdir(parents=True)
+        script = repo / 'scripts/sync-personal-config.ps1'
+        shutil.copy(doctor.ROOT / 'scripts/sync-personal-config.ps1', script)
+        shared = repo / self.key
+        local = doctor.LOCAL_RULES + b'\n## Only here\nsecret path\n'
+
+        def run(mode):
+            subprocess.run([SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-Mode', mode,
+                            '-HomeDir', str(self.home)], capture_output=True, check=True, timeout=40)
+
+        self.file.write_bytes(b'shared\n\n' + local)
+        run('Export')
+        self.assertEqual(shared.read_bytes(), b'shared\n')
+        shared.write_bytes(b'newer\n')
+        run('Apply')
+        self.assertEqual(self.file.read_bytes(), b'newer\n\n' + local)
+
     def test_apply_repeat_and_rollback(self):
         doctor.deploy(self.home, self.state, self.batch)
         self.assertEqual(self.file.read_bytes(), self.new)

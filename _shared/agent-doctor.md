@@ -26,9 +26,14 @@ Sync:
 - Without `-Install`, the sync updates only skill folders that exist. It replaces `<MCSOCK_REPO>` with the path of the checkout.
 - If an installed file is different from each earlier repo version, it is protected. One protected file stops the full sync. Merge that file by hand. There is no force option.
 - The sync keeps other local files.
-- `sync-personal-config.ps1 -Mode Apply` does not have these protections. It replaces the rule files.
+- `sync-personal-config.ps1 -Mode Apply` does not have these protections. It replaces the rule files, but it keeps the local rules.
 - A new Antigravity pack gets a `plugin.json` that is off. The sync does not change a `plugin.json` that exists.
 - Claude gets four REA 7.1.0 documents from the installed package. If the version or a hash is different, the sync stops.
+
+Local rules:
+- Some rules apply to only one computer. Put them at the end of the installed rule file, below the line `<!-- mcsock:local-rules -->`.
+- The sync and `-Mode Apply` keep that line and all text below it. `-Mode Export` does not copy them to this repo.
+- An edit above that line is still protected.
 
 Backup:
 - The backups are in `~/.local/state/mcsock-agent/<id>/`. Do not remove the checkout that made them.

@@ -39,7 +39,7 @@ If you moved the config folder of an agent, set `CLAUDE_CONFIG_DIR` or `CODEX_HO
 - For large projects, run `uv tool install graphifyy`. If it is missing, the hook only tells you.
 - To upgrade `graphifyy` after a `uv` installation, run `uv tool upgrade graphifyy`. After a `pip` installation, run `py -m pip install --user --upgrade graphifyy`.
 - To make the Antigravity, Codex and `~/.agents` installations smaller, run `scripts/optimize-agent-budget.ps1 -DryRun`. Read the result. Then run it without `-DryRun`.
-- For the config templates, run `scripts/sync-personal-config.ps1 -Mode Apply -IncludeTemplates -DryRun`. Read the result. Then run it without `-DryRun`. `-Mode Apply` replaces the rule files.
+- For the config templates, run `scripts/sync-personal-config.ps1 -Mode Apply -IncludeTemplates -DryRun`. Read the result. Then run it without `-DryRun`. `-Mode Apply` replaces the rule files, but it keeps the local rules.
 - For one project only, copy the skill folder to its `.claude/skills/` or `.agents/skills/`.
 
 ## Code tools

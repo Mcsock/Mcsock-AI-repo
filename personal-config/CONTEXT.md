@@ -26,7 +26,7 @@ The installer replaces `<MCSOCK_REPO>` and `<USERPROFILE>` with the real paths.
 | [skills.json](skills.json) | Skill registry: 18 core, 5 packs (Codex `skills-vault/`, Antigravity `plugins/pack-*`) |
 | [tooling-inventory.md](tooling-inventory.md) | Reference only |
 
-To install or update, use [Agent Doctor](../_shared/agent-doctor.md). To copy the local rules to this repo, run `scripts/sync-personal-config.ps1 -Mode Export`.
+To install or update, use [Agent Doctor](../_shared/agent-doctor.md). To copy the installed rules to this repo, run `scripts/sync-personal-config.ps1 -Mode Export`. The rules of only one computer stay on that computer. Refer to "Local rules" in [Agent Doctor](../_shared/agent-doctor.md#behavior).
 
 ## Broken on purpose
 The same rules are in the files of the three agents, because each agent reads only its own files. The Task Router table is also in [routing-matrix.md](../_shared/routing-matrix.md). If you change a shared rule, change it in each file.

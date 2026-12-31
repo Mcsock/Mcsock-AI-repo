@@ -15,6 +15,7 @@ if (-not $homeDir) {
     $homeDir = $env:USERPROFILE
 }
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$localRules = '<!-- mcsock:local-rules -->'
 
 function Write-Utf8File {
     param(
@@ -77,10 +78,21 @@ function Copy-Rule {
     $text = [System.IO.File]::ReadAllText($Source, $utf8NoBom)
     $label = Get-RepoLabel -UserHome $homeDir
     if ($Reverse) {
+        $cut = $text.IndexOf($localRules, [System.StringComparison]::Ordinal)
+        if ($cut -ge 0) {
+            $text = $text.Substring(0, $cut).TrimEnd() + "`n"
+        }
         $text = $text.Replace($label, '<MCSOCK_REPO>')
     }
     else {
         $text = $text.Replace('<MCSOCK_REPO>', $label)
+        if (Test-Path -LiteralPath $Destination) {
+            $installed = [System.IO.File]::ReadAllText($Destination, $utf8NoBom)
+            $cut = $installed.IndexOf($localRules, [System.StringComparison]::Ordinal)
+            if ($cut -ge 0) {
+                $text = $text.TrimEnd() + "`n`n" + $installed.Substring($cut)
+            }
+        }
     }
     Write-Utf8File -Path $Destination -Content $text
 }
