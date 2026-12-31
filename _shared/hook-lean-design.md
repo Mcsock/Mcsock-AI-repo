@@ -69,7 +69,7 @@ The purpose is to use an existing solution and to know the edge cases before the
 ### 6. Notes that do not refuse
 
 - Session start: one line for each item that exists in the project. The items are `PROGRESS.md`, `spec.md` and `tasks.md` with open tasks, `graphify` and a design document.
-- Only this repo: at the end of the turn, the hook runs `check-icm.ps1` if an `.md` or `.json` file changed. This takes approximately 3 seconds. It ignores `graphify-out/`.
+- Only this repo: at the end of the turn, the hook runs `check-icm.ps1` if an `.md` or `.json` file changed. This takes approximately 2 seconds. It ignores `graphify-out/`.
 
 ## Operation
 

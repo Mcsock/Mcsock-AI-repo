@@ -113,6 +113,9 @@ These rules apply:
 - For a name in an ICM table, one incorrect letter in a word of seven or more letters MUST NOT prevent the match, for example `hallmrak`.
 - A short form that fits two items MUST NOT count.
 - Some names are also common words (`research`, `run`, `docs`), names of agents (`codex`, `gemini`, `claude`) or names of software libraries (`tailwindcss`, `three.js`, `motion`). Some short forms are also usual words (`ui ux`, `replica`). They count only with `/` before them, or with the word skill, tool or plugin next to them.
+- A name of a CLI or an MCP server MUST NOT count if it is only the target of the work. An example is "add a button for deepseek harness". A name is only the target if each use of the name comes immediately after `cho`, `của`, `for` or `of`.
+  - One or two of these words can be between them: `cái`, `con`, `bản`, `app`, `the`, `my`, `this`.
+  - This rule MUST NOT apply to a skill, a plugin, a name in an ICM table or a command in the form `/name`.
 - The agent loads each item at the first step that needs it. Thus GATE-NAMED needs only one loaded item, and STOP-NAMED needs all of them.
 - If an item is not in the session, the agent MUST write the line `Chưa nạp:` immediately. It MUST NOT do the work by hand without that line.
 
@@ -187,4 +190,4 @@ This constitution has priority over the hook guides and the hook code. If they d
 - **Version**: MAJOR if you remove a code or change its meaning. MINOR if you add a code or a section. PATCH if you change only the words.
 - **Compliance**: Each change to hook code MUST include the result of the doctor. Do not make a rule weaker to get a pass.
 
-**Version**: 10.0.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-28
+**Version**: 11.0.0 | **Ratified**: 2026-12-27 | **Last Amended**: 2026-12-30

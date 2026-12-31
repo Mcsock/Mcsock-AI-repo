@@ -34,7 +34,7 @@ Accepted research:
 - Context7 or `gh search`.
 - A cloned or vendored repo.
 - The source code of an installed library.
-- A line `Nguồn cũ: <link or file>` that names a source from earlier in the session.
+- A line `Nguồn cũ: <link or file>` that names a source from earlier in the session. A file or a folder of the project itself does not count. A vendored repo, an installed library and a cloned repo in the project count.
 
 One refusal names all missing steps.
 
@@ -70,6 +70,8 @@ The match is loose:
 - A short form that fits two items does not count.
 
 Some names are also common words, agents or software libraries, for example `research`, `codex` and `motion`. Some short forms are also usual words, for example "ui ux" and "replica". All these count only with `/` before them, or with the word skill, tool or plugin next to them. The list is `COMMON` in [rule_hooks.py](../scripts/rule_hooks.py).
+
+A name of a CLI or an MCP server does not count if it is only the target of the work. An example is "add a button for deepseek harness". Each use of the name must come immediately after `cho`, `của`, `for` or `of`. One or two of the words `cái`, `con`, `bản`, `app`, `the`, `my` and `this` can be between them. A skill, a plugin, a name in an ICM table and `/name` always count.
 
 Accepted use of a named item:
 - Skill: one load in the session.
@@ -127,9 +129,10 @@ python -X utf8 scripts/hook_audit.py 14 my-project
 | Step | Command | Time |
 |---|---|---|
 | During a change of one or more rules | `python -X utf8 scripts/hook_doctor.py --only GATE-STE STOP-STE` | Approximately 60 seconds or less for one rule |
-| One time after the last change, before a commit | `python -X utf8 scripts/hook_doctor.py` | Approximately 7 minutes |
+| One time after the last change, before a commit | `python -X utf8 scripts/hook_doctor.py` | Approximately 5.5 minutes |
 
 - The run without an option does all checks: the cases, the breaks, all Python tests in `scripts/` and `check-icm.ps1`. Do not run a part of it before or after it on the same code. Such a run gives no new information.
+- This run first examines the list of cases, the list of breaks and the documents. If one of them has a defect, it shows the defects after approximately 4 seconds, and the long checks do not start.
 - If the full run fails, correct the error. Use the command in the failure or `--only` until it passes. Then do the full run again.
 
 - For each agent, it installs the current source in a temporary home folder. Then it checks install, uninstall, incorrect input and speed. It also checks the live installation. It does not write to the real settings, state or log.
@@ -141,13 +144,13 @@ python -X utf8 scripts/hook_audit.py 14 my-project
 - `GAP` means that the constitution has the code, but no hook does it. It is not a pass. The list is `NO_HOOK` in the doctor. When a hook does the code, the doctor reports the old list as a failure. At this time, the list is empty.
 - `WAIT` is only for Codex. It means that the installation is old or that the owner did not approve a hook. Only the owner can correct this. The doctor shows the necessary action. `WAIT` does not change the exit code.
 - The exit code is 0 with no `FAIL` and no `GAP`. It is 1 with a `FAIL`. It is 2 with a `GAP` and no `FAIL`.
-- `No case for` names a rule of the constitution that no case checks.
+- `No case for` names a rule of the constitution that no case checks. In the run without an option, this is a failure.
 - The full run takes more time on battery power. Most of the time is the start of programs: Python, Git and PowerShell.
 - `--only <rule>` plays the cases of the rule, runs its tests and makes its breaks. It finds them by their names. Thus it does not find an effect on a different rule, and it does not run a test without the name of a rule.
 - `--fast` plays all cases and runs all hook tests, and its cases also use the open programs. It does not make the breaks. It does not run `test_agent_doctor.py`, `test_icm_structure.py` and `check-icm.ps1`. Use it for a change of a function that many rules use. It does not examine the start of a hook. Thus it does not replace the full run.
 - `--quick` does not run the suites. It is not a test run.
 - `--case <name> <agent>` plays one case and shows each event and answer. A name that is not correct shows the list of names.
-- A break is a defect that the doctor puts into a copy of the hook code. Each case that `BREAKS` names must find it. `--prove` makes only the breaks. If a break does not fit the new code, correct `BREAKS`.
+- A break is a defect that the doctor puts into a copy of the hook code. Each case that `BREAKS` names must find it. A break in the shared code plays only for Claude Code, if the case exists there. In the usual run of the cases, each case still plays for all its agents. `--prove` makes only the breaks. If a break does not fit the new code, correct `BREAKS`.
 - Each code in the constitution must have a test, and each tested code must be in the constitution. If not, the doctor fails. The codes in `NO_HOOK` give `GAP`.
 - To add a case, first read the rule in the constitution. Do not get the expected result from the hook code. Then add a break to `BREAKS`.
 - It needs Git, Python 3.12 or later and a temporary folder outside this repo. Do not use `-O`.

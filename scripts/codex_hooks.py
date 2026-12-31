@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,19 +21,19 @@ rules.STATE = HOME / 'mcsock-hooks/state'
 rules.SETTINGS = HOME / 'config.toml'
 SCRIPTS = ('codex_hooks.py', 'claude_hooks.py', 'rule_hooks.py')
 EVENTS = ('SessionStart', 'SubagentStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop')
-RESEARCH_TOOL = re.compile(r'^mcp__.*(?:web_run|web_?search\w*|(?:query|search)[-_]docs|get[-_]doc|github_+(?:fetch_file|search\w*)'
+RESEARCH_TOOL = rules.Pattern(r'^mcp__.*(?:web_run|web_?search\w*|(?:query|search)[-_]docs|get[-_]doc|github_+(?:fetch_file|search\w*)'
                            r'|search_(?:code|repositories|issues|pull_requests))$')
-BROWSE_TOOL = re.compile(r'^mcp__.*(?:new_page|navigate(?:_page)?|tab_new)$')
+BROWSE_TOOL = rules.Pattern(r'^mcp__.*(?:new_page|navigate(?:_page)?|tab_new)$')
 WATCH = '^apply_patch$'
 MATCHERS = {'PreToolUse': WATCH, 'PostToolUse': '^(?:Bash|apply_patch|read_file)$|^mcp__'}
-WEB_FETCH = re.compile(r'(?i)(?:^|[;&|(\n])[ \t]*(?:\$\w+\s*=\s*)?(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b[^\n;|]*https?://(?!localhost|127\.)')
-SEARCH_FAILED = re.compile(r"(?im)^curl: \(\d+\)|^error connecting to|^gh: |^HTTP(?:/[\d.]+)? [45]\d\d\b|: command not found\s*$"
+WEB_FETCH = rules.Pattern(r'(?i)(?:^|[;&|(\n])[ \t]*(?:\$\w+\s*=\s*)?(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b[^\n;|]*https?://(?!localhost|127\.)')
+SEARCH_FAILED = rules.Pattern(r"(?im)^curl: \(\d+\)|^error connecting to|^gh: |^HTTP(?:/[\d.]+)? [45]\d\d\b|: command not found\s*$"
                            r"|^(?:\x1b\[[\d;]*m)*(?:Invoke-WebRequest|Invoke-RestMethod|iwr|irm) ?: "
                            r"|\bThe term '[^'\n]+' is not recognized as|^'[^'\n]+' is not recognized as an internal")
-WEB_RECORD = re.compile(r'(?i)web.?search')
-HEADER = re.compile(r'^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$', re.M)
-STATUS = re.compile(r'(?im)^(?:Process exited with code |Exit code:\s*)(-?\d+)\b')
-SHELL_WORD = re.compile(r'''"[^"\n]*"|'[^'\n]*'|[^\s"']+''')
+WEB_RECORD = rules.Pattern(r'(?i)web.?search')
+HEADER = rules.Pattern(r'^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$', re.M)
+STATUS = rules.Pattern(r'(?im)^(?:Process exited with code |Exit code:\s*)(-?\d+)\b')
+SHELL_WORD = rules.Pattern(r'''"[^"\n]*"|'[^'\n]*'|[^\s"']+''')
 UPSTREAM = 'Vendored upstream files are read-only. Use the upstream sync workflow.'
 
 
@@ -131,12 +130,8 @@ def researched(data, since, read=transcript):
     if any(when >= since for when, _ in found):
         return 'lookup'
     earlier = [rules.plain_path(text.replace('\\\\', '/')) for _, text in looked + found]
-    for when, text in said:
-        for claim in lean.CLAIM.findall(text) if when >= since else ():
-            for source in lean.SOURCE.findall(claim):
-                source = rules.plain_path(source.rstrip('.,:'))
-                if len(source) > 5 and any(source in text for text in earlier):
-                    return 'claim'
+    if any(source in text for when, words in said if when >= since for source in lean.claimed(words, data.get('cwd')) for text in earlier):
+        return 'claim'
     if not known:
         rules.FACTS['blind'] = 'no readable transcript'
         return 'unknown'
@@ -311,7 +306,7 @@ def configure(install):
         import py_compile
         files = {name: (HERE / name).read_bytes() for name in SCRIPTS}
         files['repo.txt'] = str(REPO).encode()
-        version = hashlib.sha256(b'\0'.join(files.values())).hexdigest()[:16]
+        version = rules.sha256(b'\0'.join(files.values())).hexdigest()[:16]
         folder = HOME / 'mcsock-hooks' / version
         folder.mkdir(parents=True, exist_ok=True)
         for name, content in files.items():

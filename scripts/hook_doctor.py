@@ -1528,7 +1528,13 @@ def gate_research_own_files(a):
         a.finish(*a.shelling(command), '  File "C:/Python312/Lib/json/decoder.py", line 3', True)
         refused(a.edits('a.py', 'x = 1', 'x = 2'), 'Nguồn cũ')
     a.read(a.project / 'skills/vendor/README.md')
+    a.finish(*a.shelling('gh search code x; ls skills'), 'skills/CONTEXT.md', True)
     passes(a.edits('a.py', 'x = 1', 'x = 2'))
+    a.next()
+    a.say('Nguồn cũ: skills/CONTEXT.md')
+    refused(a.edits('a.py', 'x = 2', 'x = 3'), 'Nguồn cũ')
+    a.say('Nguồn cũ: skills/vendor/README.md')
+    passes(a.edits('a.py', 'x = 2', 'x = 3'))
 
 
 @case('A file edit tool MUST NOT change an upstream folder', agents=('codex', 'agy'), home='repo')
@@ -1728,6 +1734,20 @@ def start_named_common_words(a):
     a.request('hỏi codex và claude về research, thêm motion vào trang')
     silent(a.heard)
     for text, name in (('dùng skill research', 'research'), ('dùng skill motion', 'motion'), ('/motion', 'motion')):
+        a.next()
+        a.request(text)
+        refused(a.heard, name)
+
+
+@case('A name of a CLI or an MCP server MUST NOT count if it is only the target of the work', 'One or two of these words can be between them',
+      'This rule MUST NOT apply to a skill, a plugin, a name in an ICM table or a command in the form `/name`', home='repo')
+def start_named_target(a):
+    for text in ('thêm nút cho pagerctl', 'sửa menu của con app pagerctl', 'add a table for the atlas'):
+        a.next()
+        a.request(text)
+        silent(a.heard)
+    for text, name in (('thêm nút cho pagerctl rồi chạy pagerctl', 'pagerctl'), ('viết docs cho ponytail', 'ponytail'), ('viết docs cho plugin pager', 'pager'),
+                       ('thêm mục cho sample-pack', 'sample-pack'), ('thêm nút cho /pagerctl', 'pagerctl')):
         a.next()
         a.request(text)
         refused(a.heard, name)
@@ -2267,7 +2287,7 @@ BREAKS = [
     (('gate_ste_other_types',), CORE, "if not root or path.suffix.lower() != '.md'", "if root and path.suffix.lower() != '.md':\n        return [rules.STE]\n    if not root"),
     (('gate_ste_small_edits',), CORE, "return rules.adds(rules.words(str(old or '')), rules.words(str(new or '')))", 'return True'),
     (('gate_ste_small_edits', 'stop_ste_small_changes'), RULES, "CHECKBOX.sub('[]', text)", 'text'),
-    (('gate_ste_checkbox_and_text',), RULES, r"re.compile(r'\[[ xX]\]')", r"re.compile(r'\[[ xX]\].*')"),
+    (('gate_ste_checkbox_and_text',), RULES, r"Pattern(r'\[[ xX]\]')", r"Pattern(r'\[[ xX]\].*')"),
     (('gate_ste_unchecked_file', 'stop_ste_unchecked_file'), RULES, 'UNCHECKED.match(name.as_posix())', 'False'),
     (('gate_ste_other_project', 'stop_ste_other_project'), RULES, " and checkout(path.parent, REPO) == above(path, '.git')", ''),
     (('gate_ste_second_file',), CORE, 'for path, given in paths for skill in skills_for', 'for path, given in paths[:1] for skill in skills_for'),
@@ -2294,6 +2314,7 @@ BREAKS = [
     (('gate_research_own_files',), CORE, ' and (rules.upstream(path) or path.is_dir())', ''),
     (('gate_research_own_files',), CORE, "and rules.plain_path(word.rstrip(':')).endswith(ends)", ''),
     (('gate_research_own_files',), CORE, 'words = [rules.expand(word, known) for word in named]', 'words = named'),
+    (('gate_research_own_files',), CORE, ' and not own(word, cwd)', ''),
     (('stop_test_result',), CORE, 'if not tested:', 'if False:'),
     (('stop_comment_new',), CORE, 'if found := rules.added_comments(session, root, turn, code):', 'if found := []:'),
     (('stop_source_missing',), CORE, "if not researched(data, turn['since']):", 'if False:'),
@@ -2312,7 +2333,10 @@ BREAKS = [
     (('gate_named_table_family',), RULES, "found[name.lower()]['family'] = family", 'pass'),
     (('gate_named_table_family',), CORE, ", *item.get('family', ()))) or", ')) or', ('claude',)),
     (('gate_named_table_family',), CODEX, ", *item.get('family', ()))", ')', ('codex', 'agy')),
-    (('start_named_common_words',), RULES, "if not {squash(item['name']), key} & common or near:", 'if True:'),
+    (('start_named_common_words',), RULES, "if (not {squash(item['name']), key} & common or near) and not target:", 'if True:'),
+    (('start_named_target',), RULES, ' and not target:', ':'),
+    (('start_named_target',), RULES, "{*item['kinds']} <= {'cli', 'mcp'} and TARGET", 'TARGET'),
+    (('start_named_target',), RULES, '){0,2}[`', '){0}[`'),
     (('gate_skill_missing', 'gate_named_line'), CORE, 'needed.update(rules.CODE_SKILLS)', 'pass'),
     (('gate_skill_compaction',), CORE, "if data.get('source') in ('compact', 'clear'):", 'if False:'),
     (('gate_skill_compaction',), CODEX, "keep(data['session_id'], 'compact')", 'pass', ('codex',)),
@@ -2372,12 +2396,36 @@ BREAKS = [
 ]
 
 
-def apply(found, target):
+def broken(found, source):
     _, file, old, new = found[:4]
-    path = target / file
-    text = path.read_text(encoding='utf-8')
+    text = (source / file).read_text(encoding='utf-8')
     assert text.count(old) == 1, f'does not fit: {file} has the text {old[:60]!r} {text.count(old)} times. Correct BREAKS in scripts/hook_doctor.py'
-    path.write_text(text.replace(old, new), encoding='utf-8')
+    return text.replace(old, new)
+
+
+def apply(found, target):
+    (target / found[1]).write_text(broken(found, target), encoding='utf-8')
+
+
+def preflight():
+    lists = [('FAIL', owner, 'cases', f'no case for: {text}') for owner, text in uncovered()]
+    lists += [row for found in BREAKS for row in [attempt(found[0][0], 'breaks', lambda: broken(found, HERE) and None)] if row[0] == 'FAIL']
+    return [*lists, attempt('tests', 'check-icm.ps1', lambda: run_program('check-icm.ps1'))]
+
+
+def remove(path):
+    def unlock(call, name, _):
+        os.chmod(name, 0o700)
+        call(name)
+
+    with suppress(OSError):
+        shutil.rmtree(path, onexc=unlock)
+
+
+def clear(folder):
+    with ThreadPoolExecutor(WORKERS) as pool:
+        for places in ('*/home/work/*/', '*/'):
+            list(pool.map(remove, folder.glob(places)))
 
 
 def belongs(name, wanted):
@@ -2385,28 +2433,42 @@ def belongs(name, wanted):
     return not wanted.isdisjoint(found)
 
 
+def players(found, name):
+    agents = CASES[name][2]
+    if len(found) > 4:
+        return [agent for agent in found[4] if agent in agents]
+    return ['claude'] if found[1] in (RULES, CORE) and 'claude' in agents else [*agents]
+
+
 def breaks(folder, rules=None):
     def one(number, found):
         names, file, old, new = found[:4]
         names = [name for name in names if not rules or belongs(name, rules)]
-        label, wanted = f'"{" ".join(old.split())[:60]}" -> "{" ".join(new.split())[:60]}" in {file}', found[4] if len(found) > 4 else ALL
+        label = f'"{" ".join(old.split())[:60]}" -> "{" ".join(new.split())[:60]}" in {file}'
+        played = ', '.join(dict.fromkeys(agent for name in names for agent in players(found, name)))
         source = folder / f'{number}/hooks'
         try:
             copy_hooks(source)
             apply(found, source)
         except Exception as error:
-            return [('FAIL', code_of(names[0]), ', '.join(wanted), str(error))]
+            return [('FAIL', code_of(names[0]), played, str(error))]
         rows, homes = [], Homes(source.parent / 'play', source)
         for name in names:
-            for agent in [agent for agent in wanted if agent in CASES[name][2]]:
+            for agent in players(found, name):
                 status, code, _, detail = play(name, agent, homes)
                 if f'{name}: {NotInstalled.__name__}: ' in detail:
                     return [('FAIL', code, agent, f'this break stops the installation: {label}')]
                 rows.append(('PASS', code, agent, '') if status == 'FAIL' else ('FAIL', code, agent, f'{name} does not find this break: {label}'))
         errors = {row['error'] for log in homes.folder.rglob('mcsock-agent/log') for row in hook_audit.load(log)[0] if row.get('error')}
-        return [('FAIL', code_of(names[0]), ', '.join(wanted), f'this break stops the hook with {min(errors)}: {label}')] if errors else rows
+        return [('FAIL', code_of(names[0]), played, f'this break stops the hook with {min(errors)}: {label}')] if errors else rows
 
-    return [lambda number=number, found=found: one(number, found) for number, found in enumerate(BREAKS) if not rules or any(belongs(name, rules) for name in found[0])]
+    def tidy(number, found):
+        try:
+            return one(number, found)
+        finally:
+            remove(folder / str(number))
+
+    return [lambda number=number, found=found: tidy(number, found) for number, found in enumerate(BREAKS) if not rules or any(belongs(name, rules) for name in found[0])]
 
 
 def prove(folder):
@@ -2477,7 +2539,7 @@ def differences(agent, sent, real):
 
 def session_files(agent, days=14):
     folder, pattern = {'claude': (home_of('claude') / 'projects', '*/*.jsonl'), 'codex': (home_of('codex') / 'sessions', '**/*.jsonl'),
-                       'agy': (Path.home() / '.gemini/antigravity-cli/brain', '*/.system_generated/logs/transcript.jsonl')}[agent]
+                       'agy': (Path.home() / '.gemini', 'antigravity*/brain/*/.system_generated/logs/transcript.jsonl')}[agent]
     return [file for file in folder.glob(pattern) if time.time() - file.stat().st_mtime < days * 86_400]
 
 
@@ -2500,11 +2562,11 @@ def run_program(name):
     done = subprocess.run([*start, str(HERE / name)], capture_output=True, text=True, env={key: value for key, value in os.environ.items() if not key.upper().startswith('GIT_')},
                           encoding='utf-8', errors='replace', timeout=300)
     ran = name.endswith('.ps1') or re.search(r'(?m)^Ran [1-9]\d* tests?', done.stderr)
-    assert done.returncode == 0 and ran, f'{(done.stdout + done.stderr).strip()[-300:]}: run scripts/{name}'
+    assert done.returncode == 0 and ran, f'{(done.stdout + done.stderr).strip()[-3000:]}: run scripts/{name}'
 
 
 def programs():
-    return [lambda name=name: [attempt('tests', name, lambda: run_program(name))] for name in ('test_agent_doctor.py', 'test_icm_structure.py', 'check-icm.ps1')]
+    return [lambda name=name: [attempt('tests', name, lambda: run_program(name))] for name in ('test_agent_doctor.py', 'test_icm_structure.py')]
 
 
 def run_tests(script, names, measured=False):
@@ -2568,19 +2630,6 @@ def only(folder, rules):
         return results + suites([*breaks(folder / 'breaks', rules), *plays], rules)
 
 
-def clear(folder):
-    def unlock(call, path, _):
-        os.chmod(path, 0o700)
-        call(path)
-
-    def remove(path):
-        with suppress(OSError):
-            shutil.rmtree(path, onexc=unlock)
-
-    with ThreadPoolExecutor(WORKERS) as pool:
-        list(pool.map(remove, folder.glob('*/home/work/*/')))
-
-
 def main(args):
     if not __debug__ or Path(tempfile.gettempdir()).resolve().is_relative_to(REPO):
         sys.exit('Run without -O, and with a temporary folder outside this repository')
@@ -2593,6 +2642,7 @@ def main(args):
     if args and not quick and not rules and args not in (['--prove'], ['--fast']) and not (one and len(one) == 2 and one[0] in CASES and one[1] in CASES[one[0]][2]):
         sys.exit('Expected no option, --fast, --quick, --prove, --only <rule> or --case <name> <agent>. Cases:\n' + '\n'.join(f'  {name}: {", ".join(row[2])}' for name, row in CASES.items()))
     os.environ.pop(FAST, None)
+    first = [] if args else preflight()
     with tempfile.TemporaryDirectory(prefix='hook-doctor-', ignore_cleanup_errors=True) as folder:
         folder = Path(folder).resolve()
         if one:
@@ -2603,8 +2653,8 @@ def main(args):
         elif args == ['--prove']:
             with patch.dict(os.environ, {FAST: '1'}):
                 results = prove(folder)
-        else:
-            results = conformance(folder / 'install')
+        elif args or not any(row[0] == 'FAIL' for row in first):
+            results = [*first, *conformance(folder / 'install')]
             if args == ['--fast']:
                 os.environ[FAST] = '1'
             results += play_all(folder / 'cases')
@@ -2613,7 +2663,10 @@ def main(args):
             if not args:
                 with patch.dict(os.environ, {FAST: '1'}):
                     results += suites([*programs(), *breaks(folder / 'breaks')])
-    if args != ['--prove'] and not one and not rules:
+        else:
+            results = first
+            print('The long checks did not start, because a list or a document has a defect.')
+    if quick or args == ['--fast']:
         for owner, text in uncovered():
             print(f'No case for {owner}: {text}')
     if args == ['--fast']:

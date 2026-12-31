@@ -63,6 +63,14 @@ class DoctorTests(unittest.TestCase):
         with patch.dict('os.environ', {'CLAUDE_CONFIG_DIR': str(self.root)}):
             self.assertEqual([file], doctor.session_files('claude'))
 
+    def test_sessions_of_the_app_and_the_cli_of_antigravity(self):
+        files = [self.root / f'.gemini/{name}/brain/one/.system_generated/logs/transcript.jsonl' for name in ('antigravity', 'antigravity-cli')]
+        for file in files:
+            file.parent.mkdir(parents=True)
+            file.touch()
+        with patch.object(doctor.Path, 'home', return_value=self.root):
+            self.assertEqual(files, sorted(doctor.session_files('agy')))
+
     def test_live_settings_that_differ_are_found(self):
         for agent in ('claude', *ALL):
             box = doctor.Box(agent, self.root / agent)
@@ -212,6 +220,17 @@ class DoctorTests(unittest.TestCase):
         self.assertIn('stops the hook with NameError', stopped[3])
         self.assertIn('does not find this break', lost[3])
         self.assertIn('does not fit', old[3])
+        self.assertEqual([], [*(self.root / 'prove').iterdir()])
+
+    def test_a_break_in_the_shared_code_plays_for_one_agent(self):
+        shared, own, moved = 'gate_ste_added_text', 'gate_ste_added_text', 'gate_icm_moved_file'
+        self.assertNotIn('claude', doctor.CASES[moved][2])
+        for file, name, given, wanted in ((doctor.RULES, shared, (), ['claude']), (doctor.CORE, shared, (), ['claude']), (doctor.CODEX, own, (), ['claude', 'codex', 'agy']), (doctor.AGY, own, (), ['claude', 'codex', 'agy']),
+                                          (doctor.RULES, moved, (), ['codex']), (doctor.RULES, shared, (('codex', 'agy'),), ['codex', 'agy']), (doctor.RULES, moved, (('codex', 'agy'),), ['codex'])):
+            self.assertEqual(wanted, sorted(doctor.players(((name,), file, '', '', *given), name), key=doctor.ALL.index), (file, name, given))
+        for found in doctor.BREAKS:
+            for name in found[0]:
+                self.assertTrue(doctor.players(found, name), (name, found[2]))
 
     def test_a_break_that_stops_the_installation_is_a_failure(self):
         broken = ('gate_ste_added_text', 'gate_icm_this_repo'), 'claude_hooks.py', "if __name__ == '__main__':", "if __name__ == '__main__':\n    sys.exit('no')", ('claude',)
@@ -219,6 +238,16 @@ class DoctorTests(unittest.TestCase):
             rows = doctor.prove(self.root / 'prove')
         self.assertEqual([('FAIL', 'GATE-STE')], [row[:2] for row in rows])
         self.assertIn('stops the installation', rows[0][3])
+        self.assertEqual([], [*(self.root / 'prove').iterdir()])
+
+    def test_the_folders_of_the_cases_go_away(self):
+        for name in ('claude-full/home/work/one/.git/x', 'claude-full/home/.claude/settings.json', 'gate_icm_worktree-agy/repo/a.md'):
+            file = self.root / name
+            file.parent.mkdir(parents=True)
+            file.write_text('x', encoding='utf-8')
+            file.chmod(0o400)
+        doctor.clear(self.root)
+        self.assertEqual([], [*self.root.iterdir()])
 
     def test_simulated_fields_are_compared_with_real_ones(self):
         real = {('tool', 'Write'): {'file_path', 'content', 'secret-looking'}}
@@ -287,7 +316,7 @@ class DoctorTests(unittest.TestCase):
             self.assertIn('Run the doctor without an option before a commit', text)
             fits = lambda name: doctor.code_of(name) in codes
             self.assertEqual(sorted((True, name, agent) for name, row in doctor.CASES.items() if fits(name) for agent in row[2]), sorted(row for row in played if row[0]))
-            self.assertEqual(sorted((False, name, agent) for found in doctor.BREAKS for name in found[0] if fits(name) for agent in (found[4] if len(found) > 4 else doctor.ALL) if agent in doctor.CASES[name][2]),
+            self.assertEqual(sorted((False, name, agent) for found in doctor.BREAKS for name in found[0] if fits(name) for agent in doctor.players(found, name)),
                              sorted(row for row in played if not row[0]))
             self.assertEqual({name for name in dir(base.ClaudeTests) if any(part in name.replace(others, '') for part in parts)}, {name for script, name in tested if script == 'test_claude_hooks.py'})
             self.assertEqual({'test_claude_hooks.py', 'test_codex_hooks.py', 'test_agy_hooks.py'}, {script for script, _ in tested})
@@ -320,7 +349,7 @@ class DoctorTests(unittest.TestCase):
             self.assertRaisesRegex(SystemExit, 'GATE-STE, .*STOP-ICM-LOAD', doctor.main, args)
 
     def test_the_run_without_an_option_does_every_check(self):
-        seen, broken = {}, (('gate_ste_added_text',), 'rule_hooks.py', 'text that is not there', '', ('claude',))
+        seen = {}
 
         def cases(*_):
             seen['cases'] = doctor.FAST in doctor.os.environ
@@ -332,17 +361,33 @@ class DoctorTests(unittest.TestCase):
 
         def program(name):
             seen[name] = True
-            assert name != 'check-icm.ps1', 'one broken link'
+            assert name != 'test_icm_structure.py', 'one program failed'
 
         with self.mode(True), patch.object(doctor, 'conformance', return_value=[]), patch.object(doctor, 'play_all', side_effect=cases), patch.object(doctor, 'compare_events', return_value=[]), \
                 patch.object(doctor, 'run_tests', side_effect=tests), patch.object(doctor, 'coverage', return_value=('PASS', 'TESTS', 'x', '')), patch.object(doctor, 'run_program', side_effect=program), \
-                patch.object(doctor, 'BREAKS', [broken]):
+                patch.object(doctor, 'breaks', return_value=[lambda: [('FAIL', 'GATE-STE', 'claude', 'one break is not found')]]):
             code, text = self.shown([])
             self.assertFalse(doctor.FAST in doctor.os.environ)
         self.assertEqual(1, code)
         self.assertEqual({'cases': False, **dict.fromkeys(('test_rule_hooks.py', 'test_hook_doctor.py', 'test_claude_hooks.py', 'test_codex_hooks.py', 'test_agy_hooks.py', 'test_dsh_hooks.py', 'test_agent_doctor.py', 'test_icm_structure.py', 'check-icm.ps1'), True)}, seen)
-        for words in ('one test failed', 'one broken link', 'does not fit'):
+        for words in ('one test failed', 'one program failed', 'one break is not found'):
             self.assertIn(words, text)
+
+    def test_a_defect_in_a_list_or_a_document_stops_the_run_first(self):
+        broken = (('gate_ste_added_text',), 'rule_hooks.py', 'text that is not there', '', ('claude',))
+        good = doctor.BREAKS[0]
+        long = AssertionError('the long checks started')
+        for texts, names, program in ((('does not fit',), [good, broken], None), (('The hook MUST say please.',), [good], None), (('one broken link',), [good], AssertionError('one broken link')),
+                                      (('does not fit', 'The hook MUST say please.', 'one broken link'), [good, broken], AssertionError('one broken link'))):
+            lost = [('GATE-STE', 'The hook MUST say please.')] if 'The hook MUST say please.' in texts else []
+            with self.mode(False), patch.object(doctor, 'conformance', side_effect=long), patch.object(doctor, 'suites', side_effect=long), patch.object(doctor, 'play_all', side_effect=long), \
+                    patch.object(doctor, 'BREAKS', names), patch.object(doctor, 'uncovered', return_value=lost), patch.object(doctor, 'run_program', side_effect=program, return_value=None):
+                code, text = self.shown([])
+            self.assertEqual(1, code)
+            self.assertIn(f'{len(texts)} failed', text)
+            self.assertIn('did not start', text)
+            for words in texts:
+                self.assertIn(words, text)
 
     def test_a_program_that_fails_is_a_failure(self):
         for name, text, fits in (('good.py', 'import sys\nprint("Ran 2 tests in 1s", file=sys.stderr)\n', True), ('good.ps1', "Write-Output 'fine'\n", True), ('bad.py', 'raise SystemExit("two links")\n', False),

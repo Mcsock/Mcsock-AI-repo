@@ -161,6 +161,21 @@ class StructureTests(unittest.TestCase):
         done = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(HERE / 'check-icm.ps1'), '-Root', str(self.root)], capture_output=True, text=True, errors='replace')
         self.assertEqual({'old.md', 'new one.md'}, {Path(line.partition('.md:')[0] + '.md').name for line in done.stdout.splitlines() if 'semicolon' in line}, done.stdout + done.stderr)
 
+    def test_the_repo_check_gives_the_text_of_one_run_of_the_linter(self):
+        names = [f'docs/{name}.md' for name in ('a', 'b', 'c d', 'known \u1ed9', 'e', 'f')]
+        for name in names:
+            self.put(name, f'One; two.\n\n{"Go. " * len(name)}\n')
+        subprocess.run(['git', '-C', str(self.root), 'add', '.'], check=True, capture_output=True)
+        for name in ('docs/new \u1ed9.md', 'docs/z.md'):
+            self.put(name, 'One; two. Three; four.\n')
+            names.append(name)
+        docs = [name for name in SAMPLE if name.endswith('.md') and '-pack/' not in name] + names
+        plain = lambda text: sorted(''.join(letter for letter in line if ' ' <= letter <= '~' and letter != '?') for line in text.splitlines() if line)
+        wanted = subprocess.run([sys.executable, '-I', '-X', 'utf8', str(HERE.parent / 'skills/asd-ste100/scripts/ste-lint.py'), '--disable', 'passive-voice,present-perfect,synonym-rotation', *(str(self.root / name) for name in docs)], capture_output=True, encoding='utf-8')
+        done = subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(HERE / 'check-icm.ps1'), '-Root', str(self.root)], capture_output=True, text=True, errors='replace')
+        self.assertIn('10 violations', wanted.stdout)
+        self.assertEqual((1, plain(wanted.stdout)), (done.returncode, plain('\n'.join(done.stdout.splitlines()[1:]))), done.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

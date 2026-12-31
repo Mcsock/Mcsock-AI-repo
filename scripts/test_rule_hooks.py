@@ -121,6 +121,16 @@ class RuleTests(unittest.TestCase):
             'my-ponytail, ponytail-extra', '<task-notification>graphify</task-notification>', 'off-skill và off', 'skills/ponytail', '~/.claude/skills/ponytail', 'v1/ponytail',
             '<b>', 'pager và flutter', '') if self.names(text)])
 
+    def test_a_tool_that_is_only_the_target_does_not_count(self):
+        self.computer()
+        self.tables()
+        for text, wanted in (('thêm nút xóa cho rizin đi', []), ('set up cho cái rizin dùm mình', []), ('sửa giao diện của con app rizin', []), ('add a button for the `rizin`', []), ('fix the menu of my rizin', []), ('Cho Atlas thêm bảng', []),
+                             ('dùng rizin cho việc này', ['rizin']), ('viết cho xong rồi chạy rizin', ['rizin']), ('thêm nút cho rizin rồi chạy rizin', ['rizin']), ('làm cho mình cái rizin', ['rizin']),
+                             ('cho tool rizin chạy', ['rizin']), ('cho cái con bản rizin', ['rizin']), ('cho, rizin', ['rizin']), ('làm xong cho\nrizin', ['rizin']), ('coho rizin', ['rizin']), ('thêm nút cho /rizin', ['rizin']), ('viết test cho ctx7 bằng rizin', ['rizin']),
+                             ('viết docs cho ponytail', ['ponytail']), ('sửa lỗi của graphify', ['graphify']), ('sửa cho plugin codex', ['codex']), ('thêm mục cho map-server', ['map-server']), ('of sample-pack', ['sample-pack'])):
+            for form in ('NFC', 'NFD'):
+                self.assertEqual(wanted, self.names(unicodedata.normalize(form, text)), text)
+
     def test_names_of_each_agent(self):
         self.computer()
         with patch.object(Path, 'home', return_value=self.home):
@@ -678,11 +688,33 @@ class RuleTests(unittest.TestCase):
         base['files']['a.md'][1] = None
         self.assertEqual({'c.md': {3}, 'f.md': {1}}, added())
 
+    def test_the_start_prepares_no_pattern_and_no_large_library(self):
+        code = ("import re, sys; made, real = [], re.compile; "
+                "re.compile = lambda *given: made.append((sys._getframe(1).f_globals['__name__'], given)) or real(*given); "
+                f"sys.path.insert(0, {str(HERE)!r}); import agy_hooks, claude_hooks, codex_hooks, dsh_hooks, rule_hooks; "
+                "print([row for row in made if row[0].endswith('_hooks')], [name for name in ('_hashlib', 'subprocess') if name in sys.modules])")
+        done = subprocess.run([sys.executable, '-I', '-S', '-c', code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(('[] []\n', ''), (done.stdout, done.stderr))
+
+    def test_a_late_pattern_is_the_same_pattern(self):
+        for given in ((r'(a)b',), (r'(A)B', re.I)):
+            late, usual = rules.Pattern(*given), re.compile(*given)
+            for name, text in (('search', 'xab'), ('match', 'xab'), ('findall', 'abab'), ('fullmatch', 'ab')):
+                found, wanted = getattr(late, name)(text), getattr(usual, name)(text)
+                self.assertEqual(*(result.span() if isinstance(result, re.Match) else result for result in (found, wanted)))
+            self.assertEqual((usual.sub('-', 'xab'), usual.pattern, usual.flags), (late.sub('-', 'xab'), late.pattern, late.flags))
+            self.assertRaises(AttributeError, getattr, late, 'no_such_name')
+        for module in (rules, lean, codex_hooks, agy_hooks):
+            for pattern in [value for value in vars(module).values() if isinstance(value, rules.Pattern)]:
+                self.assertEqual(re.compile(*pattern.given), re.compile(pattern.pattern, pattern.flags & ~re.U))
+
     def test_every_pattern_is_fast(self):
         anchored = 'BARE_ADDRESS', 'NOT_A_RUN', 'HARMLESS'
         texts = ('a' * 30_000, '\n' * 30_000, ' ' * 3_000, 'python ' + '-X ' * 40 + 'x.py', 'cat ' * 2_000, 'python ' + '-X a ' * 40 + 'x', 'git "' * 2_000, "@'\n" * 2_000, '> "' * 2_000)
-        for name, pattern in [*vars(rules).items(), *vars(codex_hooks).items()]:
-            for text in texts if isinstance(pattern, re.Pattern) else ():
+        patterns = [(name, pattern) for name, pattern in [*vars(rules).items(), *vars(codex_hooks).items()] if isinstance(pattern, rules.Pattern)]
+        self.assertGreater(len(patterns), 30)
+        for name, pattern in patterns:
+            for text in texts:
                 begin = time.perf_counter()
                 (pattern.match if name in anchored else pattern.search)(text)
                 self.assertLess(time.perf_counter() - begin, 1, (name, text[:20]))
@@ -902,6 +934,15 @@ class RuleTests(unittest.TestCase):
         found = self.compare(self.logged(now, 'c2', 'x2', 'g1'), now - 120_000)
         self.assertEqual({'claude': 'c2.py', 'codex': 'x2.py', 'agy': 'C:\\w\\g.py'}, {agent: items[0][1].split('first: ')[1] for agent, items in found.items()})
         self.assertEqual([['NOHOOK']] * 3, [[kind for kind, _ in items] for items in found.values()])
+
+    def test_audit_reads_the_app_and_the_cli_of_antigravity(self):
+        now = self.sessions()
+        brain = self.home / '.gemini/antigravity-cli/brain'
+        app = self.home / '.gemini/antigravity/brain'
+        app.mkdir(parents=True)
+        (brain / 'three').rename(app / 'three')
+        self.assertEqual([], self.compare(self.logged(now), now - 120_000)['agy'])
+        self.assertEqual('NOHOOK', self.compare(self.logged(now, 'g1'), now - 120_000)['agy'][0][0])
 
     def test_audit_names_a_session_without_a_start(self):
         now, cwd = self.sessions(), str(self.project)

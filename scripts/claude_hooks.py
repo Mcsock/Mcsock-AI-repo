@@ -10,17 +10,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rule_hooks as rules
 
 WATCHED = '^(Edit|Write|NotebookEdit)$'
-READERS = re.compile(r'^(?:Explore|Plan|web-fetch|claude-code-guide|statusline-setup)$|rescue')
-LINTED = re.compile(r':\d+:\d+ [a-z-]+: ')
-AUTOMATIC = re.compile(r'\s*<(?!cross-session|pasted_content)[a-z]')
-READER = re.compile(r'(?i)(?:^|[;&|(\n])[ \t]*(?:cat|sed|head|tail|rg|grep|Get-Content|gc|Select-String)\s+([^\n;|]+)')
-LIBRARY = re.compile(rules.LIBRARY.pattern + r'|[\\/](?:(?:mini|ana)conda|miniforge)\d*[\\/](?:envs[\\/][^\\/]+[\\/])?lib[\\/]', re.I)
-VARIABLE = re.compile(r'\$(?:\([^(].*|\{?(?:env:)?\w+\}?)', re.I)
-CLONE = re.compile(rules.CALL + r'(?:gh(?:\.exe)?\s+repo\s+(?:view|clone)|git\s+clone)\s')
-CLAIM = re.compile(r'(?i)(?:nguồn cũ|prior source)\W{0,4}:?([^\n]+)')
-SOURCE = re.compile(r'''https?://[^\s)>\]`"'*]+|(?<![\w.:~@-])[\w.:~@-]*[\\/][\w.\\/:~@-]+''')
-CLOSING = {'`Nguồn:` (what was reused or checked, and from where)': re.compile(r'(?i)\b(?:nguồn(?: cũ)?|sources?)\W{0,4}(?::|\n)'),
-           '`Edge case:` (which ones are known, and which test covers them)': re.compile(r'(?i)\bedge[ -]?cases?\W{0,4}(?::|\n)')}
+READERS = rules.Pattern(r'^(?:Explore|Plan|web-fetch|claude-code-guide|statusline-setup)$|rescue')
+LINTED = rules.Pattern(r':\d+:\d+ [a-z-]+: ')
+AUTOMATIC = rules.Pattern(r'\s*<(?!cross-session|pasted_content)[a-z]')
+READER = rules.Pattern(r'(?i)(?:^|[;&|(\n])[ \t]*(?:cat|sed|head|tail|rg|grep|Get-Content|gc|Select-String)\s+([^\n;|]+)')
+LIBRARY = rules.Pattern(rules.LIBRARY.given[0] + r'|[\\/](?:(?:mini|ana)conda|miniforge)\d*[\\/](?:envs[\\/][^\\/]+[\\/])?lib[\\/]', re.I)
+VARIABLE = rules.Pattern(r'\$(?:\([^(].*|\{?(?:env:)?\w+\}?)', re.I)
+CLONE = rules.Pattern(rules.CALL + r'(?:gh(?:\.exe)?\s+repo\s+(?:view|clone)|git\s+clone)\s')
+CLAIM = rules.Pattern(r'(?i)(?:nguồn cũ|prior source)\W{0,4}:?([^\n]+)')
+SOURCE = rules.Pattern(r'''https?://[^\s)>\]`"'*]+|(?<![\w.:~@-])[\w.:~@-]*[\\/][\w.\\/:~@-]+''')
+CLOSING = {'`Nguồn:` (what was reused or checked, and from where)': rules.Pattern(r'(?i)\b(?:nguồn(?: cũ)?|sources?)\W{0,4}(?::|\n)'),
+           '`Edge case:` (which ones are known, and which test covers them)': rules.Pattern(r'(?i)\bedge[ -]?cases?\W{0,4}(?::|\n)')}
 HOW = 'Load it with the `Skill` tool (skill: {skill})'
 LIMIT = 9_500
 LONGEST = 1_000
@@ -203,6 +203,24 @@ def replies(data, since):
                     yield from (block.get('text') or '' for block in json.loads(line)['message']['content'])
 
 
+def own(word, cwd):
+    folder = rules.resolve('.', cwd)
+    project = rules.git_root(folder) or folder
+    for base in (folder, project):
+        try:
+            path = rules.resolve(re.sub(r'(?::\d+)+$', '', word), base)
+            if path.exists() and rules.checkout(path, project) == (rules.above(path, '.git') or project) and not reference(str(path), cwd):
+                return True
+        except (OSError, RuntimeError, ValueError):
+            pass
+    return False
+
+
+def claimed(text, cwd):
+    words = [word.rstrip('.,:') for claim in CLAIM.findall(text) for word in SOURCE.findall(claim)]
+    return [rules.plain_path(word) for word in words if len(word) > 5 and not own(word, cwd)]
+
+
 def researched(data, since):
     earlier = []
     for log in logs(data):
@@ -211,8 +229,8 @@ def researched(data, since):
                 if when >= since:
                     return 'lookup'
                 earlier.append(rules.plain_path(json.dumps(given, ensure_ascii=False).replace('\\\\', '/') + text))
-    sources = [found.rstrip('.,:') for reply in replies(data, since) for claim in CLAIM.findall(reply) for found in SOURCE.findall(claim)]
-    return 'claim' if any(len(source) > 5 and rules.plain_path(source) in text for source in sources for text in earlier) else None
+    sources = [source for reply in replies(data, since) for source in claimed(reply, data.get('cwd'))]
+    return 'claim' if any(source in text for source in sources for text in earlier) else None
 
 
 def blind(data):
@@ -375,7 +393,7 @@ STEPS_BEFORE = {
     'research': (
         'Research comes before code, and nothing was looked up for this request yet. The same call stays refused until it is done. '
         f'Find something to reuse and the known edge cases in {WHERE}. If this request only continues earlier work, write a line '
-        '`Nguồn cũ: <link or file>` that names a source you looked up earlier in this session, then send the edit again. '
+        '`Nguồn cũ: <link or file>` that names a source you looked up earlier in this session, not a file of this project, then send the edit again. '
         'The hook cannot see that line yet if it is in the same message as the edit. Then send the same edit again.'),
     rules.ICM: 'This `.md` file is not in the current commit, and it is a routing file, is in a new folder or is in the repo of these rules' + NOT_LOADED,
     rules.STE: 'A document must be in English that obeys ASD-STE100' + NOT_LOADED,

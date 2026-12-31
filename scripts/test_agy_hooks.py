@@ -12,6 +12,8 @@ import test_claude_hooks as base
 import test_codex_hooks as codex
 
 DELEGATED = '<run_permissions>You may edit files.</run_permissions> do the task'
+CUT = ("The tool's output was truncated due to being too long. You can find the full output in a file at file:///C:/x/steps/347/output.txt.\n\n"
+       'Here is a preview with the middle of the output truncated:\n')
 READ_ONLY = '<run_permissions>This run is read-only.</run_permissions> look at the code'
 
 
@@ -65,6 +67,15 @@ class AgyTests(codex.CodexTests):
         a.lookup()
         a.start('compact')
         self.assertIsNone(a.ask_write('b.py', 'x = 1\n'))
+
+    def test_a_long_output_that_was_cut_still_counts(self):
+        a = self.armed()
+        tool, given = a.shelling('pyright a.py')
+        edit = a.editing('a.py', 'x = 1', 'x = 2')
+        for output, refused in (('Command is running in the background', True), (CUT + 'Command exited with code 1.\n\nCommand output:\n3 errors, 0 warnings', False)):
+            a.fire('PostToolUse', tool, a.data('PostToolUse', result=output, error='', **a.call(tool, given)))
+            a.new_call()
+            self.assertEqual(refused, a.ask(*edit) is not None, output)
 
 
 class AgyOnlyTests(unittest.TestCase):
@@ -198,7 +209,9 @@ class AgyOnlyTests(unittest.TestCase):
 
     def test_exit_code_in_the_output(self):
         for text, wanted in (('Command exited with code 1.\nCommand output:\nx', {'exit_code': 1, 'output': 'x'}), ('Command exited with code 0.\n', {'exit_code': 0, 'output': ''}),
-                             ('Duration: 2s\nCommand exited with code 0.\nCommand output:\nOK', {'exit_code': 0, 'output': 'OK'}), ('Command is running in the background', None)):
+                             ('Duration: 2s\nCommand exited with code 0.\nCommand output:\nOK', {'exit_code': 0, 'output': 'OK'}), ('Command is running in the background', None),
+                             (CUT + 'Command exited with code 1.\n\nCommand output:\nx', {'exit_code': 1, 'output': 'x'}), (CUT + 'Tool is running as a background task', None),
+                             ('note\n' + CUT + 'Command exited with code 0.\n', None)):
             self.assertEqual(wanted, agy_hooks.map_response('run_command', text, ''))
 
     def test_local_page_is_not_research(self):

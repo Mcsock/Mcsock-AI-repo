@@ -3,6 +3,18 @@
 This file tells the current state of the work. Replace old text. Do not add a history. The history to 2026-12-27 is in Git: `git show 918ac10bb:PROGRESS.md`.
 
 ## Verified
+- A line `Nguồn cũ:` that names only files of the project itself does not count as research now (2026-12-31). Before, the hook accepted such a file if its name was in the output of an earlier search. In 18 real lines, the hook now refuses the 7 lines that name only files of the project.
+- The hooks and their checks are faster ([spec 012](specs/012-faster-checks/spec.md), 2026-12-31). The complete doctor gives 664 passed, 0 failed and 1 that waits for the owner (Codex). The answers for the recorded sessions of Claude Code are equal ([all numbers](specs/012-faster-checks/research.md#results)).
+  - The complete doctor takes 319 to 350 seconds in two runs (before: 434 to 454). It shows a defect in a list or a document after 4 seconds and stops.
+  - `check-icm.ps1` takes 1.9 seconds (before: 3.9). It now also accepts a document with a letter that is not ASCII in its name.
+  - A hook starts in 65 to 69 ms (before: 85 to 92).
+  - The owner approved [method A](specs/012-faster-checks/research.md#methods-that-check-less) on 2026-12-31. A break in the shared code now plays for one agent. Before, the number of results was 1003. No break was removed. Methods B, C and D are not applied.
+- The review of the hook log on 2026-12-30 found three defects. Each one now has a correction and a test that fails on the old code:
+  - Antigravity puts a notice before a long command output. The hook did not read that output, thus it refused six edits after a correct run of `pyright`.
+  - In DeepSeek Harness, the check before an edit also ran for other tools. It failed for `skill`, `bash`, `grep` and `web_fetch`, and it refused `read` for a code file.
+  - The audit and the doctor did not read the sessions of the Antigravity app. The audit now compares 158 edits of Antigravity, and 0 are without a hook record.
+  - The live hooks of Claude Code, Antigravity and DeepSeek Harness start from this repo, thus no new installation is necessary.
+- A name of a CLI or an MCP server does not count if it is only the target of the work (constitution 11.0.0). An example is "add a button for deepseek harness". The owner approved this rule on 2026-12-30. In 358 real requests, the rule removes 3 of 56 names, and all 3 were incorrect. The full doctor on the final code gives 1003 results with 0 failures, and 1 waits for the owner (Codex).
 - Work on the hooks has faster checks ([spec 011](specs/011-faster-hook-work/spec.md)). `hook_doctor.py --only <rule>` checks one rule in approximately 60 seconds or less. The run without an option now does all checks before a commit: cases, breaks, all Python tests in `scripts/` and `check-icm.ps1`. It takes approximately 7 minutes (the owner accepted this on 2026-12-28) and gives 990 results with 0 failures ([all numbers](specs/011-faster-hook-work/research.md#results)). The owner approved the open Python programs for the tests and the breaks on 2026-12-28.
 - The hooks ask Git each question one time in a run. No rule changed its decision: 801 answers from real sessions are equal, and 819 answers for the final code.
 - The hooks are faster ([spec 010](specs/010-faster-hooks/spec.md)). No rule changed its decision: 915 answers from real sessions are equal. The end of a turn with changed files takes 4.9 seconds or less (before: 9.5 or more). The first edit in a long session takes 1.1 seconds (before: 3.4). The full doctor takes 374 seconds (before: 450) ([all numbers](specs/010-faster-hooks/research.md#results)).
@@ -91,6 +103,7 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - Agent Doctor and `sync-personal-config.ps1` use only the usual config folders.
 
 ## Next actions
+- Codex still uses the older hook copy. Run `python -I -B -X utf8 scripts/codex_hooks.py install`. Then the owner approves the six hooks in `/hooks`.
 0. After a pull of spec 010 on another computer, run `scripts/agent-doctor.ps1 -Sync -Install`. It installs the six new skills.
 1. Do the steps "Real session" of [the quickstart](specs/002-load-named-skills/quickstart.md) for each agent.
 2. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.

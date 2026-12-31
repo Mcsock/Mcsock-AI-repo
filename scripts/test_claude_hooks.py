@@ -287,6 +287,23 @@ class ClaudeTests(unittest.TestCase):
         a.say(f'Làm tiếp.\n**Nguồn cũ:** [cart]({LINK}).')
         self.assertIsNone(a.ask_write('b.py', 'x = 1\n'))
 
+    def test_gate_research_does_not_take_a_file_of_the_project(self):
+        others = 'clone/c.py', 'node_modules/zod/index.js', 'pallets/flask/app.py', LINK
+        for number, last in enumerate((*others, f'src/own.py, {LINK}')):
+            a = self.kind(self.box, f'claim{number}')
+            for name in ('src/own.py', 'clone/.git/HEAD', 'clone/c.py', 'node_modules/zod/index.js'):
+                a.put(name, 'x = 1\n')
+            full = (a.project / 'src/own.py').as_posix()
+            a.finish(*a.shelling('gh search code x; grep -rn x .'), '\n'.join(('src/own.py:3: x', './src/own.py', full, *others)), True)
+            a.stop()
+            a.request('làm tiếp')
+            for source in () if number else ('src/own.py', '[own](src/own.py)', '`src/own.py:3`', './src/own.py', full, 'src/', f'src/own.py {full}'):
+                a.say(f'Nguồn cũ: {source}')
+                self.assertIsNotNone(a.ask_write('b.py', 'x = 1\n'), source)
+            self.assertIsNotNone(a.ask_write('b.py', 'x = 1\n'), last)
+            a.say(f'Nguồn cũ: {last}')
+            self.assertIsNone(a.ask_write('b.py', 'x = 1\n'), last)
+
     def test_gate_research_by_a_subagent(self):
         a = self.player()
         main, a.log = a.log, a.log.with_suffix('') / 'subagents/agent-a1.jsonl'
@@ -448,6 +465,19 @@ class ClaudeTests(unittest.TestCase):
         a.runs('pagerctl --list', ok=False)
         a.calls_server(ok=False)
         self.assertIsNotNone(a.ask_write('data.txt', 'x'), 'a failed call does not count')
+
+    def test_gate_named_and_stop_named_for_a_target_of_the_work(self):
+        a = self.player()
+        for text, item in (('thêm nút cho pagerctl', None), ('thêm bảng cho atlas', None), ('thêm nút cho pagerctl bằng atlas', 'atlas'), ('viết docs cho plugin pager', 'pager')):
+            a.request(text)
+            before = len(self.rows(a))
+            said = a.ask_write('data.txt', 'x')
+            self.assertEqual(item is None, said is None, text)
+            self.assertIn(item or '', said or '', text)
+            a.put('data.txt', text)
+            a.stop()
+            self.assertEqual(item is not None, 'named' in self.left(a, before), text)
+            a.stop(again=True)
 
     def test_gate_named_language_server(self):
         if self.agent != 'claude':

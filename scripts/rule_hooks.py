@@ -1,6 +1,5 @@
 from collections import Counter
 from functools import cache
-import hashlib
 from itertools import combinations
 import json
 import os
@@ -9,7 +8,22 @@ import re
 import sys
 import time
 
+try:
+    from _sha2 import sha256
+except ImportError:
+    from hashlib import sha256
+
 MOVED = {'.claude': 'CLAUDE_CONFIG_DIR', '.codex': 'CODEX_HOME'}
+
+
+class Pattern:
+    def __init__(self, *given):
+        self.given = given
+
+    def __getattr__(self, name):
+        value = getattr(re.compile(*self.given), name)
+        setattr(self, name, value)
+        return value
 
 
 def placed(name):
@@ -38,57 +52,57 @@ LANGUAGES = {'pyright': ('Python', {'py'}, 'pyright <file>'),
              'clangd': ('C or C++', {'c', 'h', 'cpp', 'hpp'}, 'clangd --check=<file>'),
              'cargo': ('Rust', {'rs'}, 'cargo check')}
 TOOLS = (*LANGUAGES, 'ast-grep')
-CARGO_CHECK = re.compile(r'[ \t]+(?:[+-]\S+[ \t]+(?:[^\s+-]\S*[ \t]+)?)*?(?:check|clippy)(?![\w-])')
-NO_CLIPPY = re.compile(r"no such command: .clippy|'cargo-clippy\S* is not installed")
+CARGO_CHECK = Pattern(r'[ \t]+(?:[+-]\S+[ \t]+(?:[^\s+-]\S*[ \t]+)?)*?(?:check|clippy)(?![\w-])')
+NO_CLIPPY = Pattern(r"no such command: .clippy|'cargo-clippy\S* is not installed")
 UNREAD = {'proto', 'prisma', 'toml', 'ps1', 'psm1', 'r', 'graphql', 'gql', 'ipynb', 'vue', 'svelte', 'sql'} | BATCH | BARE
 
-KEEP_HASH = re.compile(r'#(?:!|\s*(?:type:|noqa|pragma|pylint:|mypy:|ruff:|fmt:|isort:|nosec|-\*-|requires\b|shellcheck|region|endregion'
+KEEP_HASH = Pattern(r'#(?:!|\s*(?:type:|noqa|pragma|pylint:|mypy:|ruff:|fmt:|isort:|nosec|-\*-|requires\b|shellcheck|region|endregion'
                        r'|syntax=|yaml-language-server))', re.I)
-KEEP_SLASH = re.compile(r'//\s*(?:@ts-|eslint|prettier|biome|go:|nolint|#|/\s*<reference)|/\*[*!]?\s*(?:eslint|@|webpack|istanbul|global)', re.I)
+KEEP_SLASH = Pattern(r'//\s*(?:@ts-|eslint|prettier|biome|go:|nolint|#|/\s*<reference)|/\*[*!]?\s*(?:eslint|@|webpack|istanbul|global)', re.I)
 QUOTED = r'''"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`'''
 PLAIN = r'''"[^"\n]*"|'[^'\n]*\''''
 SLASHES = r'(?<![:\\(])//[^\n]*|/\*.*?\*/'
-SYNTAX = {kind: re.compile(f'{quoted}|(?P<comment>{found})', re.S | re.M | re.I) for kind, quoted, found in (
+SYNTAX = {kind: Pattern(f'{quoted}|(?P<comment>{found})', re.S | re.M | re.I) for kind, quoted, found in (
     ('slash', QUOTED, SLASHES), ('css', QUOTED, r'/\*.*?\*/'), ('scss', QUOTED, SLASHES),
     ('hash', PLAIN, r'<\#.*?\#>|(?<![^\s;])\#[^\n]*'), ('sql', PLAIN, r'--[^\n]*|/\*.*?\*/'),
     ('lua', PLAIN, r'--\[\[.*?\]\]|--[^\n]*'), ('batch', r'(?!)', r'^[ \t]*(?:@?rem\b|::)[^\n]*'),
     ('html', r'(?!)', r'<!--.*?-->'))}
-TEST_RUN = re.compile(r'(?:^|[;&|(\n])[ \t]*(?:\w+=\S+\s+)*(?:(?:npx|bunx)\s+|[^|;&\n]{1,200}?\s(?:run|exec|-m)\s+(?:\S+\s+){0,6}?)?'
+TEST_RUN = Pattern(r'(?:^|[;&|(\n])[ \t]*(?:\w+=\S+\s+)*(?:(?:npx|bunx)\s+|[^|;&\n]{1,200}?\s(?:run|exec|-m)\s+(?:\S+\s+){0,6}?)?'
                       r'''["']?(?:[^\s"']*[\\/])?(?:pytest|unittest|vitest|jest|ctest|rspec|phpunit)\b'''
                       r'|\b(?:npm|pnpm|yarn|bun|go|cargo|dotnet|mix|flutter|deno|make|mvn|gradle|gradlew)\b[^|;&\n]*\btest\b'
                       r'''|\b(?:python[\d.]*|py|node)(?:\.exe)?["']?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\S+\s+)*(?:\S*test\S*\.(?:py|m?js|ts)|\S*hook_doctor\.py(?!\.|[^|;&\n]*\s["\x27]?--quick))\b'''
                       r'|\bnode\s+--test\b|-File\s+\S*(?:test|check)\S*\.ps1\b', re.I)
-PARALLEL = re.compile(r'[^\s;&|(>={][ \t]*&(?=[\s)]|$)')
-LOOP = re.compile(r'\bfor\s+(\w+)\s+in\s([^\n;]{0,400})[;\n]\s*do\b(.*?)\bdone\b', re.S)
-LABEL = re.compile(r'(?m)^\S{1,200}?:[ \t]*(?=(?:Ran \d+ tests?|OK|FAILED|[1-9]\d* (?:passed|failed))\b)')
-TEST_LIST = re.compile(r'(?<![\w./\\-])pip\d?\s+\w|\s--(?:collect-only|co|version|help|list(?:Tests)?)(?![\w-])|\s-h(?![\w-])')
-NOT_A_RUN = re.compile(r'[ \t]*(?:git|printf|pip\d?|write-output|write-host)\b', re.I)
-TEST_FAILED = re.compile(r'(?im)\b[1-9]\d* (?:failed|failures?|errors?(?! of\b))\b|(?<!expected )\b(?:failures|errors)=[1-9]|^[ \t]*(?:--- )?FAIL(?:ED)?\b'
+PARALLEL = Pattern(r'[^\s;&|(>={][ \t]*&(?=[\s)]|$)')
+LOOP = Pattern(r'\bfor\s+(\w+)\s+in\s([^\n;]{0,400})[;\n]\s*do\b(.*?)\bdone\b', re.S)
+LABEL = Pattern(r'(?m)^\S{1,200}?:[ \t]*(?=(?:Ran \d+ tests?|OK|FAILED|[1-9]\d* (?:passed|failed))\b)')
+TEST_LIST = Pattern(r'(?<![\w./\\-])pip\d?\s+\w|\s--(?:collect-only|co|version|help|list(?:Tests)?)(?![\w-])|\s-h(?![\w-])')
+NOT_A_RUN = Pattern(r'[ \t]*(?:git|printf|pip\d?|write-output|write-host)\b', re.I)
+TEST_FAILED = Pattern(r'(?im)\b[1-9]\d* (?:failed|failures?|errors?(?! of\b))\b|(?<!expected )\b(?:failures|errors)=[1-9]|^[ \t]*(?:--- )?FAIL(?:ED)?\b'
                          r'|\bresult: FAILED\b|^npm (?:ERR!|error)|^Ran 0 tests\b|\bcollected 0 items\b|^No tests? (?:found|files)'
                          r'|^(?:[^a-z\s]\s*)?fail [1-9]|\bno tests ran\b')
-NOT_STARTED = re.compile(r'(?m)^Traceback |command not found|is not recognized')
-TEST_PASSED = re.compile(r'(?im)\b[1-9]\d* (?:tests? )?(?:passed|passing|pass|ok)\b|^[ \t]*OK\b|^ok\s|\btest result: ok\b|^[ \t]*PASS\b|\bpass [1-9]'
+NOT_STARTED = Pattern(r'(?m)^Traceback |command not found|is not recognized')
+TEST_PASSED = Pattern(r'(?im)\b[1-9]\d* (?:tests? )?(?:passed|passing|pass|ok)\b|^[ \t]*OK\b|^ok\s|\btest result: ok\b|^[ \t]*PASS\b|\bpass [1-9]'
                          r'|^[ \t]*Ran [1-9]\d* tests? in [\d.]+s[ \t]+OK\b|\bBUILD SUCCESS|\bPassed!|\bbad 0\b')
-ICM_PASSED = re.compile(r'\[PASS\] Cold-start Backend Track: \d')
-BACKGROUND = re.compile(r'background (?:with ID: |\(ID: )(\w+)\)?.*?Output is being written to: (.+?\.output)', re.S)
-HARMLESS = re.compile(r"""(?i)[ \t\r]*(?:$|(?:cd|ls|dir|pwd|cat|head|tail|rg|grep|wc|which|where|type|echo|sort|uniq(?=(?:\s+-\w+)*\s*$)|cut|jq|stat|date|true|sleep|test
+ICM_PASSED = Pattern(r'\[PASS\] Cold-start Backend Track: \d')
+BACKGROUND = Pattern(r'background (?:with ID: |\(ID: )(\w+)\)?.*?Output is being written to: (.+?\.output)', re.S)
+HARMLESS = Pattern(r"""(?i)[ \t\r]*(?:$|(?:cd|ls|dir|pwd|cat|head|tail|rg|grep|wc|which|where|type|echo|sort|uniq(?=(?:\s+-\w+)*\s*$)|cut|jq|stat|date|true|sleep|test
     |Get-(?:Content|ChildItem|Item|Location|Command|Date)|Select-(?:String|Object)|Test-Path|Set-Location|Format-\w+|Measure-Object|sed\s+-n
     |gh\s+(?:search|repo\s+view|(?:pr|run|issue)\s+(?:view|list|diff|checks|status))|graphify\s+query
     |git\s+(?:-C\s+\S+\s+|--no-pager\s+)*(?:status|log|diff|show|blame|branch|rev-parse|ls-files|grep|remote|describe))(?:\s|$))""".replace('\n    ', ''))
-NO_FILE = re.compile(r'\d?>\s*(?:/dev/null|&\d|\$null)')
-HEREDOC = re.compile(r"""<<(-)?[ \t]*(['"]?)\\?(\w+)\2([^\n]*)\n(.*?)^(?(1)\t*)\3\r?$""", re.S | re.M)
-ASSIGN = re.compile(r"""(?:^|[;&\s])(?:export\s+|\$)?(\w+)\s*=\s*("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
+NO_FILE = Pattern(r'\d?>\s*(?:/dev/null|&\d|\$null)')
+HEREDOC = Pattern(r"""<<(-)?[ \t]*(['"]?)\\?(\w+)\2([^\n]*)\n(.*?)^(?(1)\t*)\3\r?$""", re.S | re.M)
+ASSIGN = Pattern(r"""(?:^|[;&\s])(?:export\s+|\$)?(\w+)\s*=\s*("[^"\n]*"|'[^'\n]*'|[^\s;&]+)""")
 CALL = r'''(?:^|[;&|(\n])[ \t]*(?:\$\w+[ \t]*=[ \t]*)?(?:["'][^"'\n]*[\\/]|\S*[\\/])?'''
 RUNNER = (r"""(?:^|[;&(\n]|\|\||\|[ \t]*xargs(?:\s+-\S+(?:\s+\d+)?)*\s)[ \t]*(?:(?:do|then|else|if|!|\$\w+[ \t]*=)[ \t]*)*(?:\w+=\S+\s+)*"""
           r"""(?:(?:time|timeout\s+\S+|npx(?:\.cmd)?|bunx|uvx|(?:pnpm|yarn|npm|uv|poetry|bun)(?:\s+(?:run|exec|dlx|x))?|(?:python[\d.]*|py)(?:\.exe)?(?=[^\n;|&]*\s-m\s))\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*){0,3}"""
           r"""(?:["'](?:[^"'\n]*[\\/])?|[^\s"']*[\\/])?""")
-ONLY_HELP = re.compile(r'\s(?:--?version|--?help|-[hV]|help)(?![\w-])|\s-v\s*$')
-SEARCH = re.compile(CALL + r'''(?:gh(?:\.exe)?\s+(?:search|api\s+\S*(?:search|repos))|yt-dlp|opencli|mcporter|(?:npx\s+)?ctx7
+ONLY_HELP = Pattern(r'\s(?:--?version|--?help|-[hV]|help)(?![\w-])|\s-v\s*$')
+SEARCH = Pattern(CALL + r'''(?:gh(?:\.exe)?\s+(?:search|api\s+\S*(?:search|repos))|yt-dlp|opencli|mcporter|(?:npx\s+)?ctx7
     |agent-reach(?:\.exe)?\s+(?!doctor|install|-)|(?:curl(?:\.exe)?|(?i:Invoke-WebRequest|Invoke-RestMethod|iwr|irm))\s[^\n;|]*https?://(?!localhost|127\.))'''.replace('\n    ', ''))
-SOURCE = re.compile(CALL + r'(?:python[\d.]*|py)(?:\.exe)?["\x27]?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\w+\s+)*-c\s[^\n]{0,400}?\binspect\.getsource(?:lines)?\(')
+SOURCE = Pattern(CALL + r'(?:python[\d.]*|py)(?:\.exe)?["\x27]?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\w+\s+)*-c\s[^\n]{0,400}?\binspect\.getsource(?:lines)?\(')
 VALUE = r"""(?:"[^"]*"?|'[^']*'?|[^\s"';&|]+)"""
 SAME_COMMAND = r"""(?:"[^"]*"|'[^']*'|[^\n;|&"'])*?"""
-SECRETS = [(re.compile('(?i)' + pattern), found) for pattern, found in (
+SECRETS = [(Pattern('(?i)' + pattern), found) for pattern, found in (
     (r'(://)[^\s/@"\']+@', r'\1***@'),
     (r'(https?://[^\s?"\']*\?)[^\s"\']+', r'\1***'),
     (r'((?:authorization|cookie)\s*:\s*|(?<![\w-])[\w-]*(?:token|api-?key|secret)\s*:\s+)[^"\'\n]+', r'\1***'),
@@ -101,18 +115,18 @@ SECRETS = [(re.compile('(?i)' + pattern), found) for pattern, found in (
     (r'(\baws\s+configure\s+set\s+\S+\s+|\bConvertTo-SecureString\s+(?:-String\s+)?)' + VALUE, r'\1***'),
     (r'(\bgh\s+secret\s+set\b)[^\n;|]*', r'\1 ***'),
     (r'\b(?:sk-|gh[opsu]_|github_pat_|xox[a-z]-|AKIA|AIza|eyJ)[\w.-]{8,}', '***'))]
-OUTSIDE = re.compile(r'https?://(?!localhost|127\.|\[::1\])')
-BARE_ADDRESS = re.compile(r'(?!localhost|127\.)[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)')
-LIBRARY = re.compile(r'[\\/](?:site-packages|node_modules|c?python[\w.-]*[\\/]lib|lib[\\/]python[\d.]+)[\\/]', re.I)
+OUTSIDE = Pattern(r'https?://(?!localhost|127\.|\[::1\])')
+BARE_ADDRESS = Pattern(r'(?!localhost|127\.)[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)')
+LIBRARY = Pattern(r'[\\/](?:site-packages|node_modules|c?python[\w.-]*[\\/]lib|lib[\\/]python[\d.]+)[\\/]', re.I)
 BOOT = ('import os, sys; path, mode = sys.argv[1:]; found = os.path.isfile(path); sys.path.insert(0, os.path.dirname(path)); '
         'found and __import__("rule_hooks").main(mode)')
 ICM, STE = DOCUMENT_SKILLS = 'icm-architect', 'asd-ste100'
 ROUTING = 'CONTEXT.md', 'AGENTS.md'
-UNCHECKED = re.compile(r'anti-claudex/gemini-plugin-cc/|\.claude/|\.specify/templates/')
-PIECE = re.compile(r'\w+|[^\w\s]')
-CHECKBOX = re.compile(r'\[[ xX]\]')
-VIETNAMESE = re.compile('[\u1ea0-\u1ef9ăđơư]')
-NOT_PROSE = re.compile(r'^[ \t>]*(`{3,}|~{3,}).*?(?:^[ \t>]*\1|\Z)|^[ \t]*>[^\n]*|\]\([^)\n]*\)|\b(?:Nguồn(?: cũ)?|Chưa nạp)(?=\W{0,4}:)'
+UNCHECKED = Pattern(r'anti-claudex/gemini-plugin-cc/|\.claude/|\.specify/templates/')
+PIECE = Pattern(r'\w+|[^\w\s]')
+CHECKBOX = Pattern(r'\[[ xX]\]')
+VIETNAMESE = Pattern('[\u1ea0-\u1ef9ăđơư]')
+NOT_PROSE = Pattern(r'^[ \t>]*(`{3,}|~{3,}).*?(?:^[ \t>]*\1|\Z)|^[ \t]*>[^\n]*|\]\([^)\n]*\)|\b(?:Nguồn(?: cũ)?|Chưa nạp)(?=\W{0,4}:)'
                        r'|``(?:[^`\n]|`(?!`)|\n(?!\s*\n))+``' + ''.join(rf'|{begin}(?:[^{end}\n]|\n(?!\s*\n))+{end}' for begin, end in ('``', '""', '“”')), re.S | re.M)
 AGENT = 'claude'
 FOLDERS = {'claude': ('.claude/skills',), 'codex': ('.codex/skills', '.agents/skills'),
@@ -125,18 +139,19 @@ BUILTIN = set("""add-dir agents autocompact btw clear color compact config conte
     tasks terminal-setup theme tmp undo upgrade usage usr var vim voice""".split())
 ALIASES = {'icm': 'icm-architect'}
 GENERIC = {'skill', 'skills', 'mcp'}
-WORD = re.compile(r'[^\W_]+')
-GAP = re.compile(r'[-_ ]{1,3}|[.:]')
-TAG = re.compile(r'<([a-z][\w-]*)[^<>]*>')
-UNTYPED = re.compile(r'```.*?(?:```|\Z)|\[[^\[\]\n]*\]\([^()\n]*\)|https?://\S+', re.S)
-TOKEN = re.compile(r'[\w.~$%@:+*/\\#=&?-]+')
-FILE_NAME = re.compile(r'[/\\~].*[/\\]|[^/\\][/\\]|\\|\.[^\W\d]')
-COMMAND = re.compile(r'(?<![\w/\\.:~-])/([a-z][\w:.-]*)', re.I)
-INLINE_SCRIPT = re.compile(r'(?ms)^# /// \w+$.*?^# ///$')
+WORD = Pattern(r'[^\W_]+')
+GAP = Pattern(r'[-_ ]{1,3}|[.:]')
+TARGET = Pattern(r'''(?i)(?<![\w-])(?:cho|của|for|of)[ \t]+(?:(?:cái|con|bản|app|the|my|this)[ \t]+){0,2}[`"'“‘*]*\Z''')
+TAG = Pattern(r'<([a-z][\w-]*)[^<>]*>')
+UNTYPED = Pattern(r'```.*?(?:```|\Z)|\[[^\[\]\n]*\]\([^()\n]*\)|https?://\S+', re.S)
+TOKEN = Pattern(r'[\w.~$%@:+*/\\#=&?-]+')
+FILE_NAME = Pattern(r'[/\\~].*[/\\]|[^/\\][/\\]|\\|\.[^\W\d]')
+COMMAND = Pattern(r'(?<![\w/\\.:~-])/([a-z][\w:.-]*)', re.I)
+INLINE_SCRIPT = Pattern(r'(?ms)^# /// \w+$.*?^# ///$')
 
 
 def mark(session, key):
-    name = hashlib.sha256(f'{session}|{key}'.encode()).hexdigest()[:32]
+    name = sha256(f'{session}|{key}'.encode()).hexdigest()[:32]
     return STATE / name
 
 
@@ -633,7 +648,8 @@ def named(text, cwd):
             continue
         after = stop
         near = re.search(r'(?i)(?<![\w-])(?:skill|tool|plugin)s?\W{1,3}$', text[max(0, start - 12):start]) or re.match(r'(?i)\W{1,3}(?:skill|tool|plugin)s?(?![\w-])', text[stop:stop + 12])
-        if not {squash(item['name']), key} & common or near:
+        target = {*item['kinds']} <= {'cli', 'mcp'} and TARGET.search(text[max(0, start - 40):start])
+        if (not {squash(item['name']), key} & common or near) and not target:
             found[start] = item
     return [*{item['name']: item for _, item in sorted(found.items(), key=lambda pair: pair[0])}.values()]
 
@@ -879,7 +895,7 @@ def stamp(path):
 
 
 def digest(text):
-    return hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()[:16]
+    return sha256(text.encode('utf-8', 'replace')).hexdigest()[:16]
 
 
 def file_text(path):

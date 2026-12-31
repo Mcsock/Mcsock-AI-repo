@@ -15,8 +15,9 @@ HOME = (Path.home() / '.gemini/config').resolve()
 rules.AGENT = 'agy'
 rules.SKILLS, rules.STATE, rules.SETTINGS = HOME / 'skills', HOME / 'mcsock-hooks/state', HOME / 'hooks.json'
 GROUP = 'mcsock-rules'
-EXIT = re.compile(r'\A(?:Duration: [^\r\n]+\r?\n)?Command exited with code (-?\d+)\.(?:\r?\n|\Z)')
-OUTPUT_HEAD = re.compile(r'\A\r?\n?Command output:\r?\n')
+EXIT = rules.Pattern(r"\A(?:The tool's output was truncated [^\r\n]+\s+Here is a preview [^\r\n]+\r?\n)?"
+                  r'(?:Duration: [^\r\n]+\r?\n)?Command exited with code (-?\d+)\.(?:\r?\n|\Z)')
+OUTPUT_HEAD = rules.Pattern(r'\A\r?\n?Command output:\r?\n')
 
 
 WATCH = '^(?:write_file|edit_file)$'
@@ -26,7 +27,7 @@ STEPS = """The user's standing rules for code work. Hooks check them.
 - Claude Code gave you this task and did the research. Reuse what the project already has.
 - After the last code change run the targeted tests and show that they pass.
 - No comments or docstrings in code. Put ponytail's `shortcut:` notes in the reply."""
-READ_ONLY = re.compile(r'<run_permissions>(?:(?!</run_permissions>).)*This run is read-only', re.S)
+READ_ONLY = rules.Pattern(r'<run_permissions>(?:(?!</run_permissions>).)*This run is read-only', re.S)
 
 
 def map_tool(name, args):

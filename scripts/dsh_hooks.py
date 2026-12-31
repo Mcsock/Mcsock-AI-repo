@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-import re
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -18,7 +17,7 @@ codex.adopt(lambda data: (True, [], []))
 lean.HOW = 'Load it with the `skill` tool (name: {skill})'
 lean.STEPS += '\n- In this harness the hooks cannot read your replies, so a `Nguồn cũ:` line does not count. Do one lookup for each request.'
 
-EXIT = re.compile(r'\[exit code: (-?\d+)\]')
+EXIT = rules.Pattern(r'\[exit code: (-?\d+)\]')
 NAMES = {'read': 'Read', 'write': 'Write', 'edit': 'Edit', 'grep': 'Grep', 'glob': 'Glob', 'bash': 'Bash', 'pwsh': 'Bash',
          'skill': 'Skill', 'web_search': 'mcp__dsh__web_search', 'web_fetch': 'mcp__dsh__navigate'}
 
@@ -41,6 +40,8 @@ def translate(data):
 
 
 def handle(data):
+    if data['hook_event_name'] == 'PreToolUse' and data['tool_name'] not in ('Write', 'Edit', 'apply_patch'):
+        return None
     if data.get('tool_name') == 'Skill' and data['hook_event_name'] == 'PostToolUse' and not data['tool_response']['isError']:
         codex.keep(data['session_id'], 'load', skill=data['tool_input']['skill'], child=data.get('agent_id') or '')
     return codex.handle(data)

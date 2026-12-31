@@ -109,7 +109,7 @@ def codex_edits(first):
 
 
 def agy_edits(first):
-    for file in (HOME / '.gemini/antigravity-cli/brain').glob('*/.system_generated/logs/transcript.jsonl'):
+    for file in (HOME / '.gemini').glob('antigravity*/brain/*/.system_generated/logs/transcript.jsonl'):
         if file.stat().st_mtime * 1000 >= first:
             began = next((agy_hooks.written(row) // 10**6 for row, _ in records(file, b'"created_at"')), None)
             yield file.parents[2].name, None, began, [
