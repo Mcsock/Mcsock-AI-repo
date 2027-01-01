@@ -70,64 +70,134 @@ const PLATFORM_MODULES: &[&str] = &[
     "AVFoundation",
     "AVKit",
     "Accelerate",
+    "ActivityKit",
+    "AdServices",
+    "AdSupport",
+    "AppClip",
     "AppIntents",
+    "AppTrackingTransparency",
+    "ApplicationServices",
     "AudioToolbox",
     "AuthenticationServices",
     "BackgroundTasks",
+    "BusinessChat",
+    "CFNetwork",
+    "CallKit",
+    "CarPlay",
+    "Charts",
+    "ClockKit",
     "CloudKit",
+    "Cocoa",
+    "ColorSync",
     "CommonCrypto",
     "Compression",
     "Contacts",
+    "ContactsUI",
     "CoreAudio",
     "CoreBluetooth",
+    "CoreHaptics",
     "CoreImage",
     "CoreLocation",
+    "CoreMIDI",
     "CoreML",
     "CoreMedia",
     "CoreMotion",
+    "CoreNFC",
     "CoreServices",
     "CoreSpotlight",
     "CoreTelephony",
     "CoreText",
+    "CoreTransferable",
     "CoreVideo",
+    "CoreWLAN",
+    "CryptoTokenKit",
+    "DeveloperToolsSupport",
+    "DeviceActivity",
+    "DeviceCheck",
+    "DiskArbitration",
     "EventKit",
+    "EventKitUI",
+    "ExtensionKit",
+    "ExternalAccessory",
+    "FamilyControls",
+    "FileProvider",
+    "FoundationModels",
+    "GameController",
+    "GameKit",
     "GameplayKit",
+    "GroupActivities",
     "HealthKit",
+    "HomeKit",
     "IOKit",
     "ImageIO",
     "Intents",
+    "IntentsUI",
+    "JavaScriptCore",
+    "LinkPresentation",
     "LocalAuthentication",
+    "MLCompute",
+    "ManagedSettings",
     "MapKit",
     "MediaPlayer",
     "MessageUI",
     "Metal",
+    "MetalFX",
     "MetalKit",
+    "MetalPerformanceShaders",
+    "MetricKit",
+    "MobileCoreServices",
+    "ModelIO",
+    "MultipeerConnectivity",
+    "MusicKit",
     "NaturalLanguage",
+    "NearbyInteraction",
     "Network",
     "NetworkExtension",
+    "NotificationCenter",
     "OSLog",
     "ObjectiveC",
     "PDFKit",
     "PassKit",
+    "PencilKit",
     "Photos",
     "PhotosUI",
+    "PushKit",
     "QuartzCore",
     "QuickLook",
+    "QuickLookThumbnailing",
+    "QuickLookUI",
+    "RealityKit",
+    "ReplayKit",
+    "RoomPlan",
     "SafariServices",
     "SceneKit",
+    "ScreenCaptureKit",
     "Security",
+    "SensorKit",
+    "ServiceManagement",
+    "ShazamKit",
+    "SoundAnalysis",
     "Speech",
     "SpriteKit",
     "StoreKit",
     "SwiftData",
     "SystemConfiguration",
+    "TabularData",
+    "TipKit",
+    "Translation",
     "UniformTypeIdentifiers",
     "UserNotifications",
+    "UserNotificationsUI",
+    "VideoToolbox",
     "Vision",
+    "VisionKit",
     "WatchConnectivity",
     "WatchKit",
+    "WeatherKit",
     "WebKit",
     "WidgetKit",
+    "WorkoutKit",
+    "simd",
 ];
 
 /// UI frameworks: a file that imports one is UI, flagged and not ported.
@@ -157,6 +227,42 @@ pub fn package_dependencies(manifest: &str) -> Vec<String> {
             && !out.contains(&name)
         {
             out.push(name);
+        }
+    });
+    out
+}
+
+/// `NukeUI=Nuke` for every `.product(name: "NukeUI", package: "Nuke")` of a manifest.
+fn package_products(manifest: &str) -> Vec<String> {
+    let manifest = super::without_bom(manifest);
+    let tree = syntax::parse(&language(), manifest).expect("Swift grammar must load");
+    let mut out = Vec::new();
+    syntax::walk(tree.root_node(), |node| {
+        if node.kind() != "call_expression" {
+            return;
+        }
+        let Some(callee) = named_children(node)
+            .into_iter()
+            .find(|c| !matches!(c.kind(), "comment" | "multiline_comment"))
+        else {
+            return;
+        };
+        if !strip_comments(callee, manifest, callee.byte_range())
+            .trim_end()
+            .ends_with(".product")
+        {
+            return;
+        }
+        let call = strip_comments(node, manifest, callee.end_byte()..node.end_byte());
+        if let (Some(name), Some(package)) =
+            (quoted_arg(&call, "name"), quoted_arg(&call, "package"))
+            && !name.is_empty()
+            && !package.is_empty()
+        {
+            let mapping = format!("{name}={package}");
+            if !out.contains(&mapping) {
+                out.push(mapping);
+            }
         }
     });
     out
@@ -224,7 +330,25 @@ fn skip_swift_string(s: &str) -> Option<&str> {
         }
         if ch == '\\' && rest[1..].starts_with(hash_slice) {
             rest = &rest[1 + hashes..];
-            if let Some(next) = rest.chars().next() {
+            if let Some(after_open) = rest.strip_prefix('(') {
+                rest = after_open;
+                let mut paren_depth = 1usize;
+                while paren_depth > 0 {
+                    let Some(ic) = rest.chars().next() else {
+                        return Some("");
+                    };
+                    if let Some(after_nested) = skip_swift_string(rest) {
+                        rest = after_nested;
+                        continue;
+                    }
+                    if ic == '(' {
+                        paren_depth += 1;
+                    } else if ic == ')' {
+                        paren_depth -= 1;
+                    }
+                    rest = &rest[ic.len_utf8()..];
+                }
+            } else if let Some(next) = rest.chars().next() {
                 rest = &rest[next.len_utf8()..];
             }
         } else {
@@ -234,27 +358,41 @@ fn skip_swift_string(s: &str) -> Option<&str> {
     Some("")
 }
 
-fn package_name(call: &str) -> Option<String> {
-    let quoted = |key: &str| -> Option<String> {
-        let mut rest = call;
-        while let Some(ch) = rest.chars().next() {
-            if let Some(after_str) = skip_swift_string(rest) {
-                rest = after_str;
-                continue;
-            }
-            if rest.starts_with(key)
-                && !call[..call.len() - rest.len()]
-                    .chars()
-                    .next_back()
-                    .is_some_and(|c| c.is_alphanumeric() || c == '_')
-                && let Some(after) = rest[key.len()..].trim_start().strip_prefix(':')
-            {
-                return decode_swift_string(after.trim_start());
-            }
-            rest = &rest[ch.len_utf8()..];
+fn quoted_arg(call: &str, key: &str) -> Option<String> {
+    let mut rest = call;
+    let mut depth = 0usize;
+    while let Some(ch) = rest.chars().next() {
+        if let Some(after_str) = skip_swift_string(rest) {
+            rest = after_str;
+            continue;
         }
-        None
-    };
+        if ch == '(' {
+            depth += 1;
+            rest = &rest[1..];
+            continue;
+        }
+        if ch == ')' {
+            depth = depth.saturating_sub(1);
+            rest = &rest[1..];
+            continue;
+        }
+        if depth == 1
+            && rest.starts_with(key)
+            && !call[..call.len() - rest.len()]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            && let Some(after) = rest[key.len()..].trim_start().strip_prefix(':')
+        {
+            return decode_swift_string(after.trim_start());
+        }
+        rest = &rest[ch.len_utf8()..];
+    }
+    None
+}
+
+fn package_name(call: &str) -> Option<String> {
+    let quoted = |key: &str| quoted_arg(call, key);
     quoted("name")
         .filter(|s| !s.trim().is_empty())
         .or_else(|| {
@@ -390,7 +528,7 @@ pub fn discover(root: &Path) -> Result<Workspace> {
                 dir,
                 deps: package_dependencies(&text),
                 dev_deps: Vec::new(),
-                namespaces: Vec::new(),
+                namespaces: package_products(&text),
             });
         } else if name.ends_with(".swift") {
             let kind = if is_test(&rel, name) {
@@ -515,6 +653,35 @@ fn is_string_join(node: Node, source: &str, joins: &mut HashMap<usize, bool>) ->
     joins.get(&node.id()) == Some(&true)
 }
 
+const FLOAT_TYPES: &[&str] = &[
+    "Double", "Float", "Float16", "Float32", "Float64", "Float80", "CGFloat",
+];
+
+fn uses_float_values(root: Node<'_>, source: &str) -> bool {
+    let mut found = false;
+    syntax::walk(root, |node| {
+        if found {
+            return;
+        }
+        match node.kind() {
+            "real_literal" => found = true,
+            "type_identifier" if FLOAT_TYPES.contains(&text(node, source)) => found = true,
+            "simple_identifier" if FLOAT_TYPES.contains(&text(node, source)) => {
+                found = node.parent().is_some_and(|parent| match parent.kind() {
+                    "navigation_suffix" | "array_literal" | "dictionary_literal"
+                    | "tuple_expression" => true,
+                    "call_expression" | "navigation_expression" => {
+                        parent.named_child(0).is_some_and(|c| c.id() == node.id())
+                    }
+                    _ => false,
+                });
+            }
+            _ => {}
+        }
+    });
+    found
+}
+
 pub fn scan(source: &str) -> FileFacts {
     let mut facts = FileFacts {
         loc: syntax::loc(source, crate::lang::Lang::Swift),
@@ -525,7 +692,7 @@ pub fn scan(source: &str) -> FileFacts {
     };
     let root = tree.root_node();
     facts.parse_errors = usize::from(root.has_error());
-    let uses_floats = source.contains("Double") || source.contains("Float");
+    let uses_floats = uses_float_values(root, source);
     let add = |facts: &mut FileFacts, risk: Risk, node: Node| {
         facts
             .risks
@@ -643,18 +810,23 @@ pub fn scan(source: &str) -> FileFacts {
                 _ => {}
             }
         }
+        "function_declaration"
+        | "protocol_function_declaration"
+        | "init_declaration"
+        | "getter_specifier"
+        | "property_declaration"
+            if has_direct_async(node) =>
+        {
+            add(&mut facts, Risk::Async, node)
+        }
         _ => {}
     });
-    let async_fn = |n: Node| {
-        let mut cursor = n.walk();
-        n.children(&mut cursor).any(|c| c.kind() == "async")
-    };
-    for decl in named_children(root) {
-        if decl.kind() == "function_declaration" && async_fn(decl) {
-            add(&mut facts, Risk::Async, decl);
-        }
-    }
     facts
+}
+
+fn has_direct_async(node: Node) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor).any(|c| c.kind() == "async")
 }
 
 /// Whether the file holds a regex literal, wherever it sits: a bare `/…/` or extended `#/…/#`.
@@ -685,11 +857,35 @@ pub fn resolve(spec: &str, index: &HashMap<&str, usize>, ws: &Workspace) -> supe
             return super::Resolution::File(*i);
         }
     }
+    // a package can have the name of a framework, like the `Charts` of danielgindi
+    if let Some(declared) = package_of(module, ws) {
+        return super::Resolution::External(declared.to_string());
+    }
+
     if PLATFORM_MODULES.contains(&module) {
         return super::Resolution::Stdlib;
     }
 
     super::Resolution::External(module.to_string())
+}
+
+/// The declared package of a module: `NukeUI` through `.product(name: "NukeUI", package: "Nuke")`,
+/// and `KeychainSwift` through a package called `keychain-swift`.
+fn package_of<'a>(module: &str, ws: &'a Workspace) -> Option<&'a str> {
+    let plain = |name: &str| name.replace(['-', '_'], "").to_ascii_lowercase();
+    let deps = || ws.packages.iter().flat_map(|p| &p.deps);
+    let product = ws
+        .packages
+        .iter()
+        .flat_map(|p| &p.namespaces)
+        .filter_map(|line| line.split_once('='))
+        .find(|(name, _)| *name == module)
+        .map(|(_, package)| package);
+
+    product
+        .and_then(|package| deps().find(|dep| dep.eq_ignore_ascii_case(package)))
+        .or_else(|| deps().find(|dep| plain(dep) == plain(module)))
+        .map(String::as_str)
 }
 
 pub fn lookup(name: &str) -> Option<CrateMatch> {
@@ -1097,6 +1293,36 @@ fn has_attribute(function: Node, source: &str, name: &str) -> bool {
         })
 }
 
+/// Whether the declaration is unavailable on every platform (`@available(*, unavailable)`): no
+/// caller, including the generated driver, can compile a call to it. A platform-specific or
+/// `deprecated` attribute still leaves a call the driver can make.
+fn universally_unavailable(function: Node, source: &str) -> bool {
+    named_children(function)
+        .into_iter()
+        .filter(|n| n.kind() == "modifiers")
+        .flat_map(named_children)
+        .filter(|n| n.kind() == "attribute")
+        .any(|attr| {
+            let Some(name) = named_children(attr)
+                .into_iter()
+                .find(|n| n.kind() == "user_type")
+            else {
+                return false;
+            };
+            if text(name, source).split_whitespace().collect::<String>() != "available" {
+                return false;
+            }
+            let mut cursor = attr.walk();
+            let all_platforms = attr
+                .children(&mut cursor)
+                .any(|n| !n.is_named() && n.kind() == "*");
+            all_platforms
+                && named_children(attr)
+                    .iter()
+                    .any(|n| n.kind() == "simple_identifier" && text(*n, source) == "unavailable")
+        })
+}
+
 /// The functions a declaration's body calls, by the name written at the call.
 fn calls(function: Node, source: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -1350,6 +1576,11 @@ fn function_export(
     }
     if has_attribute(function, source, "@objc") {
         blocker.get_or_insert_with(|| "is `@objc`: Objective-C callers bind it by selector".into());
+    }
+    if universally_unavailable(function, source) {
+        blocker.get_or_insert_with(|| {
+            "is `@available(*, unavailable)`: the generated driver cannot call it".into()
+        });
     }
     // The driver that records a unit calls every function from a plain `fileprivate func`, which is
     // nonisolated and synchronous: `swiftc` refuses to call a main-actor function from there, and the
@@ -2013,7 +2244,16 @@ func rawGreet(_ name: String, note: String = #"hi \#(defaultWidth)"#) -> String 
             files: Vec::new(),
         };
         let index = HashMap::from([("Sources/Network/Client.swift", 0usize)]);
-        for module in ["CoreLocation", "Security", "OSLog", "WebKit"] {
+        for module in [
+            "CoreLocation",
+            "Security",
+            "OSLog",
+            "WebKit",
+            "Charts",
+            "CoreHaptics",
+            "FoundationModels",
+            "RealityKit",
+        ] {
             assert!(
                 matches!(
                     resolve(module, &index, &ws),
@@ -2030,6 +2270,22 @@ func rawGreet(_ name: String, note: String = #"hi \#(defaultWidth)"#) -> String 
         assert!(matches!(
             resolve("Alamofire", &index, &ws),
             crate::lang::Resolution::External(_)
+        ));
+        // So does a package the project declares.
+        let mut ws = ws;
+        ws.packages[0].deps.push("charts".into());
+        assert!(matches!(
+            resolve("Charts", &index, &ws),
+            crate::lang::Resolution::External(name) if name == "charts"
+        ));
+        let package = &mut ws.packages[0];
+        package.deps.push("swift-translation".into());
+        package
+            .namespaces
+            .push("Translation=swift-translation".into());
+        assert!(matches!(
+            resolve("Translation", &index, &ws),
+            crate::lang::Resolution::External(name) if name == "swift-translation"
         ));
     }
 
@@ -2552,6 +2808,40 @@ let package = Package(
     }
 
     #[test]
+    fn a_module_names_the_package_that_has_it() {
+        let manifest = r#"let package = Package(name: "App", dependencies: [
+    .package(url: "https://github.com/kean/Nuke", from: "12.0.0"),
+    .package(url: "https://github.com/evgenyneu/keychain-swift", from: "20.0.0"),
+], targets: [.target(name: "App", dependencies: [
+    .product(name: "NukeUI", package: "Nuke"),
+    .product(name: "Gone", package: "removed"),
+])])"#;
+        let ws = Workspace {
+            packages: vec![Package {
+                name: "App".into(),
+                dir: "".into(),
+                src_root: "Sources".into(),
+                deps: package_dependencies(manifest),
+                dev_deps: Vec::new(),
+                namespaces: package_products(manifest),
+            }],
+            files: Vec::new(),
+        };
+        for (module, expected) in [
+            ("NukeUI", "Nuke"),
+            ("Nuke", "Nuke"),
+            ("KeychainSwift", "keychain-swift"),
+            ("Gone", "Gone"),
+            ("Alamofire", "Alamofire"),
+        ] {
+            match resolve(module, &HashMap::new(), &ws) {
+                crate::lang::Resolution::External(name) => assert_eq!(name, expected),
+                _ => panic!("{module}: not external"),
+            }
+        }
+    }
+
+    #[test]
     fn has_attribute_matches_attribute_ast_nodes_only() {
         let src = r#"
 @available(*, deprecated, message: "Use @MainActor instead")
@@ -2612,5 +2902,171 @@ public func namedObjc(_ x: Int) -> Int { x }
                 .unwrap_or("")
                 .contains("@objc")
         );
+    }
+
+    #[test]
+    fn double_formatting_detects_float_usage_from_ast() {
+        for src in [
+            "// Double-check formatting\nfunc fmt(_ n: Int) -> String { String(n) }",
+            r#"func makeDoubleQuoted(_ s: String) -> String { "Double: \(s)" }"#,
+            "struct FloatLabel { func fmt(_ n: Int) -> String { String(n) } }",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::DoubleFormatting), "{src}");
+        }
+
+        for src in [
+            r#"let ratio = 1.5; let s = "\(ratio)""#,
+            "func fmt(_ n: Int) -> String { String(Double(n)) }",
+            r#"func fmt(_ x: Float16) -> String { "\(x)" }"#,
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::DoubleFormatting), "{src}");
+        }
+    }
+
+    #[test]
+    fn a_float_type_counts_wherever_an_expression_names_it() {
+        let missed: Vec<&str> = [
+            "[Double]()",
+            "[[Double]]()",
+            "[String: Double]()",
+            "[Double?](repeating: nil, count: 3)",
+            "Array<Double>()",
+            "[CGFloat](repeating: 0, count: 3)",
+            "[(Int, Double)]()",
+            "values.map(Double.init)",
+            "row.compactMap(Double.init(_:))",
+            "try decoder.decode(Double.self, from: data)",
+            "Swift.Double(n)",
+        ]
+        .into_iter()
+        .filter(|value| {
+            let facts = scan(&format!("let x = {value}; print(\"\\(x)\")"));
+            facts.parse_errors > 0 || !facts.risks.contains_key(&Risk::DoubleFormatting)
+        })
+        .collect();
+        assert!(missed.is_empty(), "{missed:?}");
+    }
+
+    #[test]
+    fn universally_unavailable_functions_stay_in_swift() {
+        let src = r#"
+@available(*, unavailable)
+public func removed(_ x: Int) -> Int { x }
+
+@available(*, unavailable, renamed: "replacement")
+public func renamed(_ x: Int) -> Int { x }
+
+@available(*, deprecated, message: "unavailable in the next release")
+public func deprecated(_ x: Int) -> Int { x }
+
+@available(iOS, unavailable)
+public func iosOnly(_ x: Int) -> Int { x }
+"#;
+        let out = exports("Sources/App/Unavailable.swift", src);
+        let find = |name: &str| {
+            out.iter()
+                .find(|f| f.name == name)
+                .unwrap_or_else(|| panic!("{name} not in {out:?}"))
+        };
+        for name in ["removed", "renamed"] {
+            assert!(
+                find(name)
+                    .blocker
+                    .as_deref()
+                    .is_some_and(|b| b.contains("@available(*, unavailable)")),
+                "{name}: {:?}",
+                find(name)
+            );
+        }
+        assert_eq!(find("deprecated").blocker, None);
+        assert_eq!(find("iosOnly").blocker, None);
+    }
+
+    #[test]
+    fn async_risk_detects_nested_and_member_declarations() {
+        for src in [
+            "struct Client { func fetch() async -> Int { 1 } }\n",
+            "func outer() { func inner() async -> Int { 1 } }\n",
+            "protocol Service { func fetch() async -> Int }\n",
+            "struct Client { init() async {} }\n",
+            "struct Client { var value: Int { get async { 1 } } }\n",
+            "func load() async { async let x = fetch(); _ = await x }\n",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(
+                facts.risks.contains_key(&Risk::Async),
+                "expected Risk::Async for {src}"
+            );
+        }
+
+        // Verify `async let` triggers Risk::Async even without an outer async func.
+        let async_let = scan("func load() { async let x = fetch() }\n");
+        assert_eq!(async_let.parse_errors, 0);
+        assert!(async_let.risks.contains_key(&Risk::Async));
+
+        for src in [
+            "func async() -> Int { 1 }\n",
+            "let async = 1\n",
+            "// async\nlet x = 1\n",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(
+                !facts.risks.contains_key(&Risk::Async),
+                "unexpected Risk::Async for {src}"
+            );
+        }
+    }
+
+    #[test]
+    fn package_products_use_ast_and_ignore_comments_strings_and_nested_args() {
+        let manifest = r###"
+// .product(name: "NukeUI", package: "Nuke")
+/* .product(name: "OldUI", package: "OldPkg") */
+let doc = #".product(name: "FakeUI", package: "FakePkg")"#
+let package = Package(
+    name: "App",
+    targets: [
+        .target(
+            name: "App",
+            dependencies: [
+                .product(name: /* UI */ "NukeUI", package: "Nuke"),
+                .product(name: #"RawUI"#, package: #"RawPkg"#),
+                .product(name: "Esc\u{55}I", package: "EscPkg"),
+                .product(condition: foo(name: "Wrong"), name: "RealUI", package: "RealPkg"),
+                .product(name: "NukeUI", package: "Nuke"),
+            ]
+        )
+    ]
+)
+"###;
+        assert_eq!(
+            package_products(manifest),
+            vec![
+                "NukeUI=Nuke",
+                "RawUI=RawPkg",
+                "EscUI=EscPkg",
+                "RealUI=RealPkg",
+            ]
+        );
+    }
+
+    #[test]
+    fn package_dependencies_skip_interpolated_name_strings_with_parens() {
+        let manifest = r###"
+let package = Package(
+    name: "App",
+    dependencies: [
+        .package(name: "\(String(")"))", url: "https://example.test/Actual.git", from: "1.0.0"),
+        .package(name: #"\#(String(#")"#))"#, url: "https://example.test/RawActual.git", from: "1.0.0"),
+    ]
+)
+"###;
+        assert_eq!(package_dependencies(manifest), vec!["Actual", "RawActual"]);
     }
 }

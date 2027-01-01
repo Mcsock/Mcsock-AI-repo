@@ -4,8 +4,8 @@ import {
     invariant,
     MotionGlobalConfig,
     noop,
-    pipe,
     progress,
+    reverseEasing,
 } from "motion-utils"
 import { mix } from "./mix"
 import { Mixer, MixerFactory } from "./mix/types"
@@ -20,6 +20,15 @@ export interface InterpolateOptions<T> {
     mixer?: (from: T, to: T) => Mixer<T> | undefined
 }
 
+/**
+ * Outside the loop that calls it, so a mixer without easing doesn't
+ * allocate a scope for this closure.
+ */
+const easeMixer =
+    <T>(mixer: Mixer<T>, easing: EasingFunction): Mixer<T> =>
+    (p) =>
+        mixer(easing(p))
+
 function createMixers<T>(
     output: T[],
     ease?: EasingFunction | EasingFunction[],
@@ -30,16 +39,12 @@ function createMixers<T>(
     const numMixers = output.length - 1
 
     for (let i = 0; i < numMixers; i++) {
-        let mixer =
+        const mixer =
             customMixer?.(output[i], output[i + 1]) ||
             mixerFactory(output[i], output[i + 1])
+        const easing = Array.isArray(ease) ? ease[i] : ease
 
-        if (ease) {
-            const easingFunction = Array.isArray(ease) ? ease[i] || noop : ease
-            mixer = pipe(easingFunction, mixer) as Mixer<T>
-        }
-
-        mixers.push(mixer)
+        mixers.push(easing ? easeMixer(mixer, easing) : mixer)
     }
 
     return mixers
@@ -87,33 +92,42 @@ export function interpolate<T>(
 
     const isZeroDeltaRange = input[0] === input[1]
 
-    // If input runs highest -> lowest, reverse both arrays
+    /**
+     * If input runs highest -> lowest, reverse both arrays. Each segment
+     * now runs the other way, so its easing is reversed too.
+     */
     if (input[0] > input[inputLength - 1]) {
         input = [...input].reverse()
         output = [...output].reverse()
+
+        const eases = ease
+        if (eases) {
+            ease = Array.isArray(eases)
+                ? input
+                      .slice(1)
+                      .map((_, i) =>
+                          reverseEasing(eases[inputLength - 2 - i] || noop)
+                      )
+                : reverseEasing(eases)
+        }
     }
 
     const mixers = createMixers(output, ease, mixer)
     const numMixers = mixers.length
 
-    const interpolator = (v: number): T => {
+    return (v: number): T => {
+        if (isClamp) v = clamp(input[0], input[inputLength - 1], v)
+
         if (isZeroDeltaRange && v < input[0]) return output[0]
 
         let i = 0
 
         if (numMixers > 1) {
-            for (; i < input.length - 2; i++) {
+            for (; i < inputLength - 2; i++) {
                 if (v < input[i + 1]) break
             }
         }
 
-        const progressInRange = progress(input[i], input[i + 1], v)
-
-        return mixers[i](progressInRange)
+        return mixers[i](progress(input[i], input[i + 1], v))
     }
-
-    return isClamp
-        ? (v: number) =>
-              interpolator(clamp(input[0], input[inputLength - 1], v))
-        : interpolator
 }

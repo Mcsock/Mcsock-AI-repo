@@ -94,7 +94,30 @@ pub struct Decision {
     pub recommendation: String,
 }
 
-const SERVER: &str = r#"WebApplication\.Create(?:Slim)?Builder|\bHttpListener\(|\.UseKestrel\(|\$_SERVER\[\s*['"]REQUEST_(?:METHOD|URI)|\$_(?:GET|POST)\[|\.listen\(|createServer\(|ListenAndServe|HTTPServer\(|HttpServer\.create|uvicorn\.run|\bapp\.run\(|SpringApplication\.run|TCPServer\.new|WEBrick::HTTPServer|Sinatra::Base|FastAPI\(|Flask\(|\bexpress\(\)|\blisten\(\s*\w+\s*,\s*\w+\s*\)|\bserve\(\s*listener|\bembeddedServer\(|\brunApplication<|\b(?:Bun|Deno)\.serve\(|\bweb\.run_app\(|\.(?:Run|Start|Listen)\(\s*"(?:localhost|\d+(?:\.\d+){3})?:\d+""#;
+const SERVER: &str = r#"WebApplication\.Create(?:Slim)?Builder|\bHttpListener\(|\.UseKestrel\(|\$_SERVER\[\s*['"]REQUEST_(?:METHOD|URI)|\$_(?:GET|POST)\[|\.listen\(|createServer\(|ListenAndServe|HTTPServer\(|HttpServer\.create|uvicorn\.run|\bapp\.run\(|SpringApplication\.run|TCPServer\.new|WEBrick::HTTPServer|Sinatra::Base|FastAPI\(|Flask\(|\bexpress\(\)|new Hono\(|new Koa\(|new Elysia\(|\blisten\(\s*\w+\s*,\s*\w+\s*\)|\bserve\(\s*listener|\bembeddedServer\(|\brunApplication<|\b(?:Bun|Deno)\.serve\(|\bweb\.run_app\(|[=(,:]\s*get_[aw]sgi_application\(|\.(?:Run|Start|Listen)\(\s*"(?:localhost|\d+(?:\.\d+){3})?:\d+""#;
+
+/// How an app of a web framework starts when it calls none of `SERVER`.
+fn framework_pattern(lang: Lang) -> Option<&'static str> {
+    Some(match lang {
+        Lang::Ts => {
+            r"\bNestFactory\.create(?:Microservice)?(?:<[^(]*>)?\(|(?:=>?|\breturn|\bdefault)\s*(?:await\s+)?[Ff]astify(?:<[^(]*>)?\(|\bHapi\.server\(|(?:=>?|\breturn|\bdefault)\s*polka\(|\bnew Polka\(|(?:=>?|\breturn|\bdefault)\s*(?:await\s+)?feathers\(|\bsails\.lift\("
+        }
+        Lang::Go => {
+            r"\b(?:gin\.(?:Default|New)|echo\.New|fiber\.New|iris\.(?:Default|New)|grpc\.NewServer|chi\.New(?:Router|Mux)|mux\.NewRouter|rest\.MustNewServer|buffalo\.New|martini\.(?:Classic|New)|httprouter\.New|macaron\.(?:Classic|New)|kratos\.New)\("
+        }
+        Lang::Python => {
+            r"\b(?:Starlette|Litestar|Quart|Sanic|falcon\.(?:asgi\.)?App|falcon\.API)\(|\bBottle\(\)|\bNinjaAPI\(|\bweb\.Application\(|\bcherrypy\.quickstart\(|\.make_wsgi_app\("
+        }
+        Lang::Ruby => {
+            r#"(?m)^require\s+["']sinatra["']|Grape::API|^\s*class\s+[\w:]+\s*<\s*Roda\s*(?:$|[;#])|Hanami::Application|^\s*class\s+[\w:]+\s*<\s*Hanami::App\s*(?:$|[;#])"#
+        }
+        Lang::Java | Lang::Kotlin => {
+            r"\b(?:Javalin\.create\(|Micronaut\.run\(|Quarkus\.(?:run\(\s*(?:\*?\w+\s*)?\)|waitForExit\()|Jooby\.runApp\(|\bextends Jooby\b|spark\.Spark\b|\bSpark\.(?:get|post|put|delete|port)\(|RatpackServer\.(?:start|of)\(|WebServer\.builder\(|Vertx\.vertx\(|Undertow\.builder\()"
+        }
+        Lang::Php => r"Swoole\\Http\\Server|\bAppFactory::create(?:FromContainer)?\(",
+        _ => return None,
+    })
+}
 
 fn main_pattern(lang: Lang) -> Option<&'static str> {
     Some(match lang {
@@ -170,7 +193,7 @@ fn is_go_command(dir: &Path) -> bool {
 
 /// What a script entry of pyproject.toml runs: a string, or the `reference` (`callable` in older
 /// Poetry) of a table.
-fn script_target(item: &toml_edit::Item) -> &str {
+pub(crate) fn script_target(item: &toml_edit::Item) -> &str {
     item.as_str()
         .or_else(|| {
             let table = item.as_table_like()?;
@@ -180,6 +203,37 @@ fn script_target(item: &toml_edit::Item) -> &str {
                 .as_str()
         })
         .unwrap_or_default()
+}
+
+const ASTRO_ADAPTERS: [&str; 5] = [
+    "@astrojs/cloudflare",
+    "@astrojs/netlify",
+    "@astrojs/node",
+    "@astrojs/vercel",
+    "@deno/astro-adapter",
+];
+
+/// The script that starts an app whose framework brings the server, like `next start`.
+fn framework_command(pkg: &Value) -> Option<String> {
+    let starts = Regex::new(
+        r"(?:^|[\s;&/])(?:((?:next|nuxt|astro)\s+(?:start|dev|preview))(?:\s*(?:$|[;&|])|\s+-)|((?:remix|react-router)-serve|(?:node\s+)?ace\s+serve|strapi\s+(?:start|develop)|gatsby\s+(?:develop|serve))(?:$|[\s;&]))",
+    )
+    .expect("valid regex");
+    let astro_serves = ["dependencies", "devDependencies"].iter().any(|group| {
+        ASTRO_ADAPTERS
+            .iter()
+            .any(|adapter| pkg[*group].get(*adapter).is_some())
+    });
+    pkg["scripts"]
+        .as_object()?
+        .values()
+        .filter_map(Value::as_str)
+        .filter(|script| !script.contains("cd "))
+        .find_map(|script| {
+            let found = starts.captures(script)?;
+            let command = found.get(1).or(found.get(2))?.as_str();
+            (astro_serves || !command.starts_with("astro")).then(|| command.to_string())
+        })
 }
 
 /// Entry points named by the manifests.
@@ -209,6 +263,16 @@ fn manifest_entries(root: &Path, lang: Lang) -> Vec<EntryPoint> {
                 }
             }
             _ => {}
+        }
+        if lang == Lang::Ts
+            && let Some(command) = framework_command(&pkg)
+        {
+            out.push(EntryPoint {
+                kind: "server",
+                path: "package.json".into(),
+                name: Some(name.to_string()),
+                evidence: format!("package.json runs `{command}`"),
+            });
         }
     }
     let pyproject = read(root, "pyproject.toml");
@@ -248,6 +312,16 @@ fn manifest_entries(root: &Path, lang: Lang) -> Vec<EntryPoint> {
                 evidence: format!("{manifest} entry points"),
             });
         }
+    }
+    if lang == Lang::Ts
+        && let Some((file, script)) = worker_script(root)
+    {
+        out.push(EntryPoint {
+            kind: "server",
+            path: script.trim_start_matches("./").to_string(),
+            name: None,
+            evidence: format!("`{file}` runs it as a Worker"),
+        });
     }
     if lang == Lang::Go
         && let Ok(entries) = std::fs::read_dir(root.join("cmd"))
@@ -316,6 +390,13 @@ fn manifest_entries(root: &Path, lang: Lang) -> Vec<EntryPoint> {
                     path: dir,
                     name: Some(name),
                     evidence: format!("`{project}` uses the web SDK"),
+                });
+            } else if uses_sdk(&text, "Functions") {
+                out.push(EntryPoint {
+                    kind: "server",
+                    path: dir,
+                    name: Some(name),
+                    evidence: format!("`{project}` uses the functions SDK"),
                 });
             } else if uses_sdk(&text, "Worker") {
                 // The SDK sets `OutputType` to `Exe`, so the project file does not say it.
@@ -584,6 +665,7 @@ fn runs_by_name(lang: Lang, file: &str) -> bool {
 /// Entry points found in the code: a `main`, or a server starting.
 fn code_entries(root: &Path, report: &Report) -> Vec<EntryPoint> {
     let server = Regex::new(SERVER).expect("valid regex");
+    let framework = framework_pattern(report.language).map(|p| Regex::new(p).expect("valid regex"));
     let main = main_pattern(report.language).map(|p| {
         regex::RegexBuilder::new(p)
             .multi_line(true)
@@ -610,7 +692,9 @@ fn code_entries(root: &Path, report: &Report) -> Vec<EntryPoint> {
         if report.language == Lang::Go && !code.contains("package main") {
             continue;
         }
-        if let Some(m) = match_in_code(&server, &text, &code) {
+        let served = match_in_code(&server, &text, &code)
+            .or_else(|| match_in_code(framework.as_ref()?, &text, &code));
+        if let Some(m) = served {
             out.push(EntryPoint {
                 kind: "server",
                 path: file.clone(),
@@ -636,6 +720,21 @@ fn code_entries(root: &Path, report: &Report) -> Vec<EntryPoint> {
         }
     }
     out
+}
+
+/// The wrangler config of a Cloudflare Worker, and the script it names as `main`.
+fn worker_script(root: &Path) -> Option<(&'static str, String)> {
+    let toml = read(root, "wrangler.toml").parse::<DocumentMut>().ok();
+    if let Some(main) = toml.as_ref().and_then(|doc| doc.get("main")?.as_str()) {
+        return Some(("wrangler.toml", main.to_string()));
+    }
+
+    ["wrangler.json", "wrangler.jsonc"]
+        .into_iter()
+        .find_map(|file| {
+            let config: Value = json5::from_str(&read(root, file)).ok()?;
+            Some((file, config["main"].as_str()?.to_string()))
+        })
 }
 
 /// Project files under `root`, relative to it, outside build output.
@@ -692,6 +791,23 @@ pub fn whole_app(root: &Path, report: &Report) -> WholeApp {
 pub fn whole_app_in(root: &Path, report: &Report, workspace: &Workspace) -> WholeApp {
     plan(root, report, declared_in(workspace))
 }
+
+/// What `gem "rails"` installs, by the name that code requires.
+const RAILS_PARTS: &[&str] = &[
+    "action_cable",
+    "action_controller",
+    "action_dispatch",
+    "action_mailbox",
+    "action_mailer",
+    "action_pack",
+    "action_text",
+    "action_view",
+    "active_job",
+    "active_model",
+    "active_record",
+    "active_storage",
+    "active_support",
+];
 
 fn plan(root: &Path, report: &Report, declared: BTreeSet<String>) -> WholeApp {
     let lang = report.language;
@@ -750,7 +866,10 @@ fn plan(root: &Path, report: &Report, declared: BTreeSet<String>) -> WholeApp {
         if !dep.names.contains(name) {
             dep.names.push(name.clone());
         }
-        dep.declared |= declared.contains(name);
+        dep.declared |= declared.contains(name)
+            || (lang == Lang::Ruby
+                && declared.contains("rails")
+                && RAILS_PARTS.contains(&name.split('/').next().unwrap_or(name)));
     }
     for unit in &report.units {
         let keys: BTreeSet<_> = unit.external_deps.iter().map(|n| key(n)).collect();
@@ -1458,6 +1577,16 @@ mod tests {
                 "main.go",
                 "package main\n\nfunc main() {\n\tr := gin.Default()\n\tr.Run(\":8080\")\n}\n",
             ),
+            (
+                Lang::Python,
+                "shop/wsgi.py",
+                "from django.core.wsgi import get_wsgi_application\n\napplication = get_wsgi_application()\n",
+            ),
+            (
+                Lang::Python,
+                "shop/asgi.py",
+                "from django.core.asgi import get_asgi_application\n\napplication = get_asgi_application()\n",
+            ),
         ] {
             let dir = repo(&[(file, text)]);
             let report = crate::analyze::analyze_lang(&dir, lang).unwrap();
@@ -1659,6 +1788,52 @@ mod tests {
     }
 
     #[test]
+    fn a_next_app_is_a_server() {
+        for (scripts, shape) in [
+            (
+                r#"{"dev": "next dev --turbo", "build": "next build"}"#,
+                "server",
+            ),
+            (r#"{"start": "NODE_ENV=production nuxt start"}"#, "server"),
+            (r#"{"start": "remix-serve build/index.js"}"#, "server"),
+            (
+                r#"{"dev": "vite", "build": "next-sitemap start"}"#,
+                "library",
+            ),
+            (r#"{"dev": "nuxt dev playground"}"#, "library"),
+            (r#"{"docs": "cd docs && next dev"}"#, "library"),
+        ] {
+            let dir = repo(&[
+                (
+                    "package.json",
+                    &format!(r#"{{"name": "shop", "scripts": {scripts}}}"#),
+                ),
+                ("lib/price.ts", "export const total = (a: number) => a;\n"),
+            ]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{scripts}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_next_app_keeps_the_server_in_its_code() {
+        let dir = repo(&[
+            (
+                "package.json",
+                r#"{"name": "shop", "scripts": {"dev": "next dev"}}"#,
+            ),
+            ("server/index.ts", "createServer(handle).listen(4000);\n"),
+        ]);
+        let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+        let plan = whole_app(&dir, &report);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let paths: Vec<&str> = plan.entry_points.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, ["package.json", "server/index.ts"]);
+    }
+
+    #[test]
     fn a_java_main_takes_its_modifiers_in_any_order() {
         let main = Regex::new(main_pattern(Lang::Java).unwrap()).unwrap();
         for source in [
@@ -1697,6 +1872,817 @@ extra = { callable = "demo.extra:main", extras = ["x"] }
     }
 
     #[test]
+    fn a_cloudflare_worker_is_a_server() {
+        for (file, text, shape) in [
+            (
+                "wrangler.toml",
+                "name = \"shop\"\nmain = \"./src/index.ts\"\n",
+                "server",
+            ),
+            (
+                "wrangler.jsonc",
+                "{\n  // the script\n  \"main\": \"src/index.ts\",\n}\n",
+                "server",
+            ),
+            (
+                "wrangler.toml",
+                "name = \"docs\"\n[assets]\ndirectory = \"dist\"\n",
+                "library",
+            ),
+        ] {
+            let dir = repo(&[
+                (file, text),
+                (
+                    "src/index.ts",
+                    "export default { fetch: () => new Response('') };\n",
+                ),
+            ]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{text}: {:?}", plan.entry_points);
+            if shape == "server" {
+                assert_eq!(plan.entry_points[0].path, "src/index.ts");
+            }
+        }
+    }
+
+    #[test]
+    fn an_astro_app_with_a_server_adapter_is_a_server() {
+        for (scripts, packages, shape) in [
+            (
+                r#"{"dev": "astro dev"}"#,
+                r#"{"astro": "^5.0.0", "@astrojs/node": "^9.0.0"}"#,
+                "server",
+            ),
+            (
+                r#"{"preview": "astro preview --host"}"#,
+                r#"{"astro": "^5.0.0", "@astrojs/cloudflare": "^12.0.0"}"#,
+                "server",
+            ),
+            (
+                r#"{"dev": "astro dev", "preview": "astro preview"}"#,
+                r#"{"astro": "^5.0.0", "@astrojs/rss": "^4.0.0"}"#,
+                "library",
+            ),
+            (
+                r#"{"docs": "astro dev --root docs"}"#,
+                r#"{"astro": "^5.0.0"}"#,
+                "library",
+            ),
+            (
+                r#"{"build": "astro check"}"#,
+                r#"{"astro": "^5.0.0", "@astrojs/node": "^9.0.0"}"#,
+                "library",
+            ),
+        ] {
+            let dir = repo(&[
+                (
+                    "package.json",
+                    &format!(
+                        r#"{{"name": "shop", "scripts": {scripts}, "dependencies": {packages}}}"#
+                    ),
+                ),
+                ("src/index.ts", "export const total = (a: number) => a;\n"),
+            ]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{scripts}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_nest_app_is_a_server() {
+        for (start, shape) in [
+            (
+                "const app = await NestFactory.create(AppModule);\nawait app.init();\n",
+                "server",
+            ),
+            (
+                "const app = await NestFactory.create<NestExpressApplication>(AppModule);\n",
+                "server",
+            ),
+            (
+                "const jobs = await NestFactory.createApplicationContext(JobsModule);\n",
+                "library",
+            ),
+            ("await CommandFactory.run(AppModule);\n", "library"),
+        ] {
+            let dir = repo(&[
+                (
+                    "package.json",
+                    r#"{"name": "shop", "scripts": {"start": "nest start"}}"#,
+                ),
+                ("src/main.ts", start),
+            ]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{start}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_hono_app_is_a_server() {
+        let dir = repo(&[(
+            "src/index.ts",
+            "import { Hono } from 'hono';\nexport default new Hono();\n",
+        )]);
+        let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+        let plan = whole_app(&dir, &report);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(plan.shape, "server", "{:?}", plan.entry_points);
+        assert_eq!(plan.entry_points[0].path, "src/index.ts");
+    }
+
+    #[test]
+    fn a_fastify_app_is_a_server() {
+        for (path, code, lang, shape) in [
+            (
+                "src/app.js",
+                "import Fastify from 'fastify';\nexport const app = Fastify({ logger: true });\n",
+                Lang::Ts,
+                "server",
+            ),
+            (
+                "src/app.ts",
+                "export function build() {\n  return fastify<Server>({ logger: true });\n}\n",
+                Lang::Ts,
+                "server",
+            ),
+            (
+                "src/build.ts",
+                "export const build = () => fastify({ logger: true });\n",
+                Lang::Ts,
+                "server",
+            ),
+            (
+                "src/adapters.ts",
+                "export function fastify(handler: Handler) {\n  return (req, reply) => reply.send(handler(req));\n}\n",
+                Lang::Ts,
+                "library",
+            ),
+            (
+                "speed.py",
+                "def fastify(fn):\n    return fn\n\ntotal = fastify(sum)\n",
+                Lang::Python,
+                "library",
+            ),
+        ] {
+            let dir = repo(&[(path, code)]);
+            let report = crate::analyze::analyze_lang(&dir, lang).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{path}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_chi_router_is_a_server() {
+        for (call, shape) in [
+            ("chi.NewRouter()", "server"),
+            ("chi.NewMux()", "server"),
+            ("chi.New(3)", "cli"),
+        ] {
+            let main = format!("package main\n\nfunc main() {{\n\tr := {call}\n\t_ = r\n}}\n");
+            let dir = repo(&[("main.go", &main)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Go).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{call}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_gorilla_mux_router_is_a_server() {
+        let dir = repo(&[(
+            "main.go",
+            "package main\n\nfunc main() {\n\tr := mux.NewRouter()\n\t_ = r\n}\n",
+        )]);
+        let report = crate::analyze::analyze_lang(&dir, Lang::Go).unwrap();
+        let plan = whole_app(&dir, &report);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(plan.shape, "server", "{:?}", plan.entry_points);
+    }
+
+    #[test]
+    fn a_koa_app_is_a_server() {
+        let dir = repo(&[(
+            "app.ts",
+            "import Koa from 'koa';\nconst app = new Koa();\nexport default app;\n",
+        )]);
+        let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+        let plan = whole_app(&dir, &report);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(plan.shape, "server", "{:?}", plan.entry_points);
+    }
+
+    #[test]
+    fn a_tornado_app_is_a_server() {
+        let dir = repo(&[(
+            "app.py",
+            "import tornado.web\n\napp = tornado.web.Application([])\n",
+        )]);
+        let report = crate::analyze::analyze_lang(&dir, Lang::Python).unwrap();
+        let plan = whole_app(&dir, &report);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(plan.shape, "server", "{:?}", plan.entry_points);
+    }
+
+    #[test]
+    fn a_quarkus_app_is_a_server() {
+        for (start, shape) in [
+            ("Quarkus.run(args);", "server"),
+            ("Quarkus.run(Hello.class, args);", "cli"),
+            (
+                "Quarkus.run(Hello.class, args);\n    Quarkus.waitForExit();",
+                "server",
+            ),
+        ] {
+            let app = format!(
+                "import io.quarkus.runtime.Quarkus;\npublic class App {{\n  public static void main(String[] args) {{\n    {start}\n  }}\n}}\n"
+            );
+            let dir = repo(&[("src/main/java/App.java", &app)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Java).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{start}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn an_azure_functions_project_is_a_server() {
+        let dir = repo(&[
+            (
+                "Functions.csproj",
+                "<Project Sdk=\"Microsoft.NET.Sdk.Functions\"></Project>\n",
+            ),
+            (
+                "Hello.cs",
+                "public static class Hello { public static void Run() {} }\n",
+            ),
+        ]);
+        let report = crate::analyze::analyze(&dir).unwrap();
+        let plan = whole_app(&dir, &report);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(plan.shape, "server", "{:?}", plan.entry_points);
+        assert_eq!(plan.entry_points[0].kind, "server");
+    }
+
+    #[test]
+    fn an_elysia_app_is_a_server() {
+        let dir = repo(&[(
+            "src/index.ts",
+            "import { Elysia } from 'elysia';\nexport default new Elysia();\n",
+        )]);
+        let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+        let plan = whole_app(&dir, &report);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(plan.shape, "server", "{:?}", plan.entry_points);
+        assert_eq!(plan.entry_points[0].path, "src/index.ts");
+    }
+
+    #[test]
+    fn a_hapi_app_is_a_server() {
+        for (start, shape) in [
+            (
+                "const server = Hapi.server({ port: 3000 });\nawait server.start();\n",
+                "server",
+            ),
+            ("export const name = 'Hapi';\n", "library"),
+        ] {
+            let dir = repo(&[("src/server.ts", start)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{start}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn an_adonis_app_is_a_server() {
+        for (scripts, shape) in [
+            (r#"{"dev": "node ace serve --watch"}"#, "server"),
+            (r#"{"start": "ace serve"}"#, "server"),
+            (r#"{"test": "node ace test"}"#, "library"),
+            (r#"{"docs": "cd docs && node ace serve"}"#, "library"),
+        ] {
+            let dir = repo(&[
+                (
+                    "package.json",
+                    &format!(r#"{{"name": "shop", "scripts": {scripts}}}"#),
+                ),
+                (
+                    "start/routes.ts",
+                    "export const total = (a: number) => a;\n",
+                ),
+            ]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{scripts}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_buffalo_app_is_a_server() {
+        for (call, shape) in [
+            ("buffalo.New(buffalo.Options{Env: env})", "server"),
+            ("other.New(buffalo.Options{})", "cli"),
+        ] {
+            let main = format!("package main\n\nfunc main() {{\n\tapp := {call}\n\t_ = app\n}}\n");
+            let dir = repo(&[("main.go", &main)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Go).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{call}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_go_zero_rest_server_is_a_server() {
+        for (call, shape) in [
+            ("rest.MustNewServer(c.RestConf)", "server"),
+            ("rest.NewServer(c)", "cli"),
+        ] {
+            let main = format!("package main\n\nfunc main() {{\n\ts := {call}\n\ts.Start()\n}}\n");
+            let dir = repo(&[("main.go", &main)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Go).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{call}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn an_aiohttp_app_is_a_server() {
+        for (text, shape) in [
+            (
+                "from aiohttp import web\n\napp = web.Application()\n",
+                "server",
+            ),
+            (
+                "import aiohttp.web\n\napp = aiohttp.web.Application()\n",
+                "server",
+            ),
+            ("def Application():\n    return 1\n", "library"),
+            ("import myweb\n\napp = myweb.Application()\n", "library"),
+        ] {
+            let dir = repo(&[("app.py", text)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Python).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{text}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_django_ninja_api_is_a_server() {
+        for (text, shape) in [
+            ("from ninja import NinjaAPI\n\napi = NinjaAPI()\n", "server"),
+            ("def ninja():\n    return 1\n", "library"),
+        ] {
+            let dir = repo(&[("api.py", text)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Python).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{text}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_grape_api_is_a_server() {
+        for (text, shape) in [
+            (
+                "class API < Grape::API\n  get :hello do\n    { hello: 'world' }\n  end\nend\n",
+                "server",
+            ),
+            ("class API\n  def hello\n  end\nend\n", "library"),
+        ] {
+            let dir = repo(&[("api.rb", text)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ruby).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{text}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_spark_java_app_is_a_server() {
+        for (start, shape) in [
+            (
+                "import static spark.Spark.get;\npublic class App {\n  public static void main(String[] args) {\n    get(\"/hello\", (req, res) -> \"ok\");\n  }\n}\n",
+                "server",
+            ),
+            (
+                "import spark.Spark;\npublic class App {\n  public static void main(String[] args) {\n    Spark.port(8080);\n  }\n}\n",
+                "server",
+            ),
+            (
+                "public class App {\n  public static void main(String[] args) {\n    System.out.println(\"ok\");\n  }\n}\n",
+                "cli",
+            ),
+        ] {
+            let dir = repo(&[("src/main/java/App.java", start)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Java).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{start}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_jooby_app_is_a_server() {
+        for (start, shape) in [
+            (
+                "public class App extends Jooby {\n  { get(\"/\", ctx -> \"ok\"); }\n  public static void main(String[] args) {\n    runApp(args, App::new);\n  }\n}\n",
+                "server",
+            ),
+            (
+                "public class App {\n  public static void main(String[] args) {\n    Jooby.runApp(args, App::new);\n  }\n}\n",
+                "server",
+            ),
+            (
+                "public class App {\n  public static void main(String[] args) {}\n}\n",
+                "cli",
+            ),
+        ] {
+            let dir = repo(&[("src/main/java/App.java", start)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Java).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{start}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_strapi_app_is_a_server() {
+        for (scripts, shape) in [
+            (r#"{"start": "strapi start"}"#, "server"),
+            (r#"{"dev": "strapi develop"}"#, "server"),
+            (r#"{"build": "strapi build"}"#, "library"),
+            (r#"{"docs": "cd docs && strapi start"}"#, "library"),
+        ] {
+            let dir = repo(&[
+                (
+                    "package.json",
+                    &format!(r#"{{"name": "shop", "scripts": {scripts}}}"#),
+                ),
+                ("src/index.ts", "export const total = (a: number) => a;\n"),
+            ]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{scripts}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_falcon_api_is_a_server() {
+        for (text, shape) in [
+            ("import falcon\n\napi = falcon.API()\n", "server"),
+            ("import falcon\n\napp = falcon.App()\n", "server"),
+            ("def API():\n    return 1\n", "library"),
+        ] {
+            let dir = repo(&[("app.py", text)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Python).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{text}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn an_httprouter_is_a_server() {
+        for (call, shape) in [
+            ("httprouter.New()", "server"),
+            ("httprouter.CleanPath(p)", "cli"),
+        ] {
+            let main = format!("package main\n\nfunc main() {{\n\tr := {call}\n\t_ = r\n}}\n");
+            let dir = repo(&[("main.go", &main)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Go).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{call}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_roda_app_is_a_server() {
+        for (text, shape) in [
+            (
+                "class App < Roda\n  route do |r|\n    r.root { \"ok\" }\n  end\nend\n",
+                "server",
+            ),
+            ("class App\n  def hello\n  end\nend\n", "library"),
+        ] {
+            let dir = repo(&[("app.rb", text)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ruby).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{text}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_vertx_app_is_a_server() {
+        for (start, shape) in [
+            (
+                "import io.vertx.core.Vertx;\npublic class App {\n  public static void main(String[] args) {\n    Vertx vertx = Vertx.vertx();\n  }\n}\n",
+                "server",
+            ),
+            (
+                "public class App {\n  public static void main(String[] args) {\n    System.out.println(\"ok\");\n  }\n}\n",
+                "cli",
+            ),
+        ] {
+            let dir = repo(&[("src/main/java/App.java", start)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Java).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{start}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_polka_app_is_a_server() {
+        for (code, shape) in [
+            (
+                "import polka from 'polka';\nconst app = polka();\nexport default app;\n",
+                "server",
+            ),
+            ("const app = new Polka();\nexport default app;\n", "server"),
+            (
+                "export function polka(handler) {\n  return handler;\n}\n",
+                "library",
+            ),
+        ] {
+            let dir = repo(&[("src/app.ts", code)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{code}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_martini_app_is_a_server() {
+        for (call, shape) in [
+            ("martini.Classic()", "server"),
+            ("martini.New()", "server"),
+            ("martini.Env = martini.Dev", "cli"),
+        ] {
+            let main = format!("package main\n\nfunc main() {{\n\tm := {call}\n\t_ = m\n}}\n");
+            let dir = repo(&[("main.go", &main)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Go).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{call}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_helidon_app_is_a_server() {
+        for (start, shape) in [
+            (
+                "import io.helidon.webserver.WebServer;\npublic class App {\n  public static void main(String[] args) {\n    WebServer.builder().port(8080).build();\n  }\n}\n",
+                "server",
+            ),
+            (
+                "public class App {\n  public static void main(String[] args) {\n    System.out.println(\"ok\");\n  }\n}\n",
+                "cli",
+            ),
+        ] {
+            let dir = repo(&[("src/main/java/App.java", start)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Java).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{start}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_ratpack_app_is_a_server() {
+        for (start, shape) in [
+            (
+                "import ratpack.server.RatpackServer;\npublic class App {\n  public static void main(String[] args) throws Exception {\n    RatpackServer.start(s -> s.handlers(c -> c.get(ctx -> ctx.render(\"ok\"))));\n  }\n}\n",
+                "server",
+            ),
+            (
+                "import ratpack.server.RatpackServer;\npublic class App {\n  public static void main(String[] args) {\n    RatpackServer.of(s -> s);\n  }\n}\n",
+                "server",
+            ),
+            (
+                "public class App {\n  public static void main(String[] args) {\n    System.out.println(\"ok\");\n  }\n}\n",
+                "cli",
+            ),
+        ] {
+            let dir = repo(&[("src/main/java/App.java", start)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Java).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{start}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_swoole_http_server_is_a_server() {
+        for (text, shape) in [
+            (
+                "<?php\n$http = new Swoole\\Http\\Server(\"127.0.0.1\", 9501);\n$http->start();\n",
+                "server",
+            ),
+            ("<?php\necho \"ok\";\n", "library"),
+        ] {
+            let dir = repo(&[("server.php", text)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Php).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{text}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_feathers_app_is_a_server() {
+        for (code, shape) in [
+            (
+                "import feathers from '@feathersjs/feathers';\nconst app = feathers();\nexport default app;\n",
+                "server",
+            ),
+            ("export default feathers();\n", "server"),
+            (
+                "export function feathers(handler) {\n  return handler;\n}\n",
+                "library",
+            ),
+        ] {
+            let dir = repo(&[("src/app.ts", code)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{code}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_sails_app_is_a_server() {
+        for (code, shape) in [
+            (
+                "import sails from 'sails';\nsails.lift({\n  port: 1337,\n});\n",
+                "server",
+            ),
+            (
+                "export function lift(opts) {\n  return opts;\n}\n",
+                "library",
+            ),
+        ] {
+            let dir = repo(&[("src/app.ts", code)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{code}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_gatsby_app_is_a_server() {
+        for (scripts, shape) in [
+            (r#"{"develop": "gatsby develop"}"#, "server"),
+            (r#"{"start": "gatsby serve"}"#, "server"),
+            (r#"{"build": "gatsby build"}"#, "library"),
+            (r#"{"docs": "cd docs && gatsby develop"}"#, "library"),
+        ] {
+            let dir = repo(&[
+                (
+                    "package.json",
+                    &format!(r#"{{"name": "shop", "scripts": {scripts}}}"#),
+                ),
+                ("src/index.ts", "export const total = (a: number) => a;\n"),
+            ]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ts).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{scripts}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_macaron_app_is_a_server() {
+        for (call, shape) in [
+            ("macaron.Classic()", "server"),
+            ("macaron.New()", "server"),
+            ("macaron.Env = macaron.DEV", "cli"),
+        ] {
+            let main = format!("package main\n\nfunc main() {{\n\tm := {call}\n\t_ = m\n}}\n");
+            let dir = repo(&[("main.go", &main)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Go).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{call}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_kratos_app_is_a_server() {
+        for (call, shape) in [("kratos.New()", "server"), ("other.New()", "cli")] {
+            let main = format!("package main\n\nfunc main() {{\n\ta := {call}\n\t_ = a\n}}\n");
+            let dir = repo(&[("main.go", &main)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Go).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{call}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_cherrypy_app_is_a_server() {
+        for (text, shape) in [
+            ("import cherrypy\n\ncherrypy.quickstart(Root())\n", "server"),
+            ("def quickstart():\n    return 1\n", "library"),
+        ] {
+            let dir = repo(&[("app.py", text)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Python).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{text}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_pyramid_app_is_a_server() {
+        for (text, shape) in [
+            (
+                "from pyramid.config import Configurator\n\nconfig = Configurator()\napp = config.make_wsgi_app()\n",
+                "server",
+            ),
+            ("def make_wsgi_app():\n    return 1\n", "library"),
+        ] {
+            let dir = repo(&[("app.py", text)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Python).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{text}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_slim_app_is_a_server() {
+        for (text, shape) in [
+            (
+                "<?php\n$app = Slim\\Factory\\AppFactory::create();\n$app->run();\n",
+                "server",
+            ),
+            (
+                "<?php\nuse Slim\\Factory\\AppFactory;\n$app = AppFactory::createFromContainer($c);\n",
+                "server",
+            ),
+            ("<?php\n$app = OrderAppFactory::create();\n", "library"),
+            ("<?php\necho \"ok\";\n", "library"),
+        ] {
+            let dir = repo(&[("src/app.php", text)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Php).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{text}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn a_hanami_app_is_a_server() {
+        for (text, shape) in [
+            ("class App < Hanami::Application\nend\n", "server"),
+            ("class App < Hanami::App\nend\n", "server"),
+            ("class App\n  def hello\n  end\nend\n", "library"),
+        ] {
+            let dir = repo(&[("app.rb", text)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ruby).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{text}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
+    fn an_undertow_app_is_a_server() {
+        for (start, shape) in [
+            (
+                "import io.undertow.Undertow;\npublic class App {\n  public static void main(String[] args) {\n    Undertow.builder().addHttpListener(8080, \"localhost\").build();\n  }\n}\n",
+                "server",
+            ),
+            (
+                "public class App {\n  public static void main(String[] args) {\n    System.out.println(\"ok\");\n  }\n}\n",
+                "cli",
+            ),
+        ] {
+            let dir = repo(&[("src/main/java/App.java", start)]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Java).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{start}: {:?}", plan.entry_points);
+        }
+    }
+
+    #[test]
     fn a_rack_app_is_a_server() {
         let shape = |files: &[(&str, &str)]| {
             let dir = repo(files);
@@ -1719,6 +2705,28 @@ extra = { callable = "demo.extra:main", extras = ["x"] }
             shape(&[app, gem, ("config.ru", "run Combustion::Application\n")]),
             "library"
         );
+    }
+
+    #[test]
+    fn the_rails_gem_declares_its_parts() {
+        let declared = |gemfile: &str| {
+            let dir = repo(&[
+                ("Gemfile", gemfile),
+                (
+                    "lib/a.rb",
+                    "require \"active_support/core_ext\"\nmodule A\n  def self.total(a) = a\nend\n",
+                ),
+            ]);
+            let report = crate::analyze::analyze_lang(&dir, Lang::Ruby).unwrap();
+            let app = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            app.dependencies
+                .iter()
+                .find(|d| d.name == "active_support")
+                .map(|d| d.declared)
+        };
+        assert_eq!(declared("gem \"rails\"\n"), Some(true));
+        assert_eq!(declared("gem \"sinatra\"\n"), Some(false));
     }
 
     #[test]
@@ -1958,6 +2966,55 @@ s.executables = ["de\x6do", 'it\'s', "na\xc3\xafve"]"#;
             ("<OutputTypeName>Exe</OutputTypeName>", false),
         ] {
             assert_eq!(output_type_is_exe(csproj), exe, "{csproj}");
+        }
+    }
+
+    #[test]
+    fn an_app_of_a_web_framework_is_a_server() {
+        for (lang, file, text, shape) in [
+            (
+                Lang::Go,
+                "main.go",
+                "package main\n\nfunc main() {\n\tr := gin.Default()\n\tr.Run()\n}\n",
+                "server",
+            ),
+            (
+                Lang::Go,
+                "main.go",
+                "package main\n\nfunc main() {\n\ts := grpc.NewServer()\n\ts.Serve(l)\n}\n",
+                "server",
+            ),
+            (
+                Lang::Python,
+                "app.py",
+                "app = Starlette(routes=[])\n",
+                "server",
+            ),
+            (Lang::Python, "app.py", "box = Bottle(3)\n", "library"),
+            (
+                Lang::Ruby,
+                "app.rb",
+                "require \"sinatra\"\n\nget \"/\" do\n  \"hi\"\nend\n",
+                "server",
+            ),
+            (
+                Lang::Ruby,
+                "app.rb",
+                "# require \"sinatra\"\nmodule App; end\n",
+                "library",
+            ),
+            (
+                Lang::Java,
+                "App.java",
+                "class App { public static void main(String[] a) { Javalin.create().start(7070); } }\n",
+                "server",
+            ),
+        ] {
+            let dir = repo(&[(file, text)]);
+            let report = crate::analyze::analyze_lang(&dir, lang).unwrap();
+            let plan = whole_app(&dir, &report);
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(plan.shape, shape, "{text}: {:?}", plan.entry_points);
         }
     }
 

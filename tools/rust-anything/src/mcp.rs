@@ -916,7 +916,7 @@ const FAILURES: &[FailureKind] = &[
                 || t.contains("would not test the current port")
         },
         next: Some("rust-anything build {path}"),
-        next_for_repo: None,
+        next_for_repo: Some("build the port again, then make the same call"),
     },
     FailureKind {
         code: "not_built",
@@ -1228,10 +1228,166 @@ const TOOL_META: &[ToolMeta] = &[
     .note("Runs cargo and the built app against spec cases"),
 ];
 
+const SEARCH_WORDS: &[(&str, &str)] = &[
+    (
+        "analyze",
+        "start port, rewrite, migrate, migration, convert codebase, modules, functions, rank candidates, which first, risks, plan, assess, legacy",
+    ),
+    (
+        "bridge",
+        "port, rewrite, convert, translate one function, generate crate, stub, stubs, bindings, binding, extension, setup, napi, napi-rs, pyo3, wasm, ffi",
+    ),
+    (
+        "refresh",
+        "update bindings, signature changed, sync wrapper, regenerate",
+    ),
+    (
+        "record",
+        "save, capture, outputs, answers, current behavior, results, golden, snapshot, fixtures, baseline, test cases, characterization",
+    ),
+    (
+        "explore",
+        "class, object, methods, stateful, sequence of calls, transitions",
+    ),
+    (
+        "build",
+        "compile, native addon, node module, shared library, release",
+    ),
+    (
+        "diff",
+        "compare, comparison, output, outputs, results, same answers, match original, matches, mismatch, mismatches, parity, equal, verify port, rerun recorded cases",
+    ),
+    (
+        "projects",
+        "folders, workspace, which repository first, repositories, several repos, scan",
+    ),
+    (
+        "profile",
+        "slow function, functions, slowest, hot, hotspot, hotspots, bottleneck, performance, profiling, cpu time, where time goes",
+    ),
+    (
+        "worth_it",
+        "worthwhile, assess, evaluate, decide, decision, estimate speedup, benefit, gain, faster, rewrite, justify, cost",
+    ),
+    (
+        "go",
+        "port, rewrite, convert slowest function, hottest, hot path, hotspot, end to end, automatic, automatically, one command",
+    ),
+    (
+        "enable",
+        "turn on, activate, switch over, use Rust version, implementation, replace original function, callers, integrate",
+    ),
+    (
+        "disable",
+        "turn off, deactivate, undo, revert, roll back, rollback, go back, restore original function, previous implementation, old version, fallback",
+    ),
+    (
+        "report",
+        "summary, summarize, numbers, results, pull request, reviewers, share, markdown, chart",
+    ),
+    (
+        "bench",
+        "benchmark, benchmarks, faster, speed, speedup, measure time, timing, latency, performance, quicker, versus",
+    ),
+    (
+        "fuzz",
+        "random inputs, randomized, generated, differential testing, edge cases, find difference, differences, property, stress",
+    ),
+    (
+        "shadow",
+        "production, live traffic, real requests, run both versions, implementations, side by side, compare, parallel, canary, rollout, log differences",
+    ),
+    (
+        "gate",
+        "verify port, final check, finished, done, complete, completion, readiness, checklist, criteria, ready to merge, release, signoff, ci, clippy, prove",
+    ),
+    (
+        "selftest",
+        "works here, installation, sanity check, setup, planted bugs, inject faults",
+    ),
+    (
+        "drift",
+        "original changed, changes, source edits, edited, modified since, recording stale, outdated, out of date, still valid, upstream",
+    ),
+    (
+        "map",
+        "overview, progress, status, migration, which functions ported, per function, already in Rust, remaining, open, dashboard",
+    ),
+    (
+        "coverage",
+        "missing inputs, untested cases, uncovered, gaps, branches",
+    ),
+    ("confidence", "evidence, trust, how sure, proof, limits"),
+    (
+        "next",
+        "what now, step, steps, stuck, continue, resume migration, pick up, port status, unfinished, todo",
+    ),
+    (
+        "mutate",
+        "mutation, mutations, testing, tests catch mistakes, planted bugs, inject faults, test strength",
+    ),
+    ("cases", "list recorded inputs, examples, errors, how many"),
+    (
+        "rules",
+        "rule, remember correction, decision, policy, convention, conventions, guidelines, keep behavior, accepted differences, instructions, preference",
+    ),
+    (
+        "log",
+        "history, audit, timeline, who changed, when, events, actions, activity, changes",
+    ),
+    (
+        "package",
+        "publish, release, npm, pypi, wheel, wheels, maturin, registry, distribute, platforms, packages, packaging",
+    ),
+    (
+        "app_record",
+        "command line tool, cli, server, whole program, http api, requests, responses, save output, outputs, stdout, capture, snapshot, snapshots",
+    ),
+    (
+        "app_replay",
+        "test final binary, cli, server, whole program, run saved commands, recorded requests, sessions, regression, compare, end to end",
+    ),
+    (
+        "app_front_door",
+        "entry point, main, clap parser, cli arguments, http routes, skeleton",
+    ),
+    ("app_wire", "connect ported unit, command, route, crate"),
+    ("result", "truncated output, rest, more, too large"),
+    (
+        "obligations",
+        "options, flags, routes, endpoints, exports, features, commands, environment variables, inventory, list, api surface, public interface",
+    ),
+    (
+        "obligations_check",
+        "missing features, untested options, flags, routes, endpoints, uncovered, coverage, blockers, what is left",
+    ),
+    (
+        "obligations_fallbacks",
+        "which commands still run original, journal, remaining",
+    ),
+    (
+        "app_lift",
+        "remove original, old code, legacy, runtime, dependency, dependencies, delete, drop, retire, only Rust left, finish migration, cutover",
+    ),
+    (
+        "app_drift",
+        "original changed, source edits, recording stale, outdated, whole program, cli, server",
+    ),
+    (
+        "new",
+        "create, start, from scratch, greenfield, brand, init, bootstrap, scaffold, project, cli, spec first",
+    ),
+    (
+        "spec_check",
+        "verify new app, acceptance tests, examples pass, finished",
+    ),
+];
+
 fn tools() -> Value {
     let mut tools = tool_schemas();
     for tool in tools.as_array_mut().into_iter().flatten() {
         let name = tool["name"].as_str().unwrap_or_default();
+        let words = SEARCH_WORDS.iter().find(|(tool, _)| *tool == name);
         if let Some(m) = TOOL_META.iter().find(|m| m.name == name) {
             tool["title"] = json!(m.title);
             tool["annotations"] = json!({
@@ -1244,6 +1400,9 @@ fn tools() -> Value {
             if m.open_world {
                 tool["annotations"]["openWorldNote"] = json!(m.open_world_note);
             }
+        }
+        if let Some((_, words)) = words {
+            tool["_meta"] = json!({ "anthropic/searchHint": words });
         }
         for (key, property) in tool["inputSchema"]["properties"]
             .as_object_mut()
@@ -1575,6 +1734,7 @@ fn tool_schemas() -> Value {
             "inputSchema": { "type": "object", "properties": {
                 "crate": crate_dir,
                 "node_args": { "type": "array", "items": { "type": "string" }, "description": "Extra arguments for node, e.g. [\"--import=tsx\"]." },
+                "sandbox": { "type": "boolean", "description": "Limit network access and writes for the behavior replay and the held-out inputs, for a recording made with `record --sandbox`. Builds and batch checks run outside the sandbox." },
                 "accept_known_diffs": { "type": "integer", "description": "Number of entries added to known-diffs.jsonl since the last passing gate, or, when the entries accept more than a tenth of the cases, the number of cases they accept. Without it, those fail the gate." },
                 "accept_smaller_recording": { "type": "boolean", "description": "The recording has fewer cases than at the last passing gate, and that is meant." },
                 "accept_dropped": { "type": "integer", "description": "record could not record this many generated cases and you have looked at them." },
@@ -1582,7 +1742,7 @@ fn tool_schemas() -> Value {
                 "held_out_seed": { "type": "integer", "minimum": 0, "description": "Draw the held-out inputs from this seed to replay a failing run (the failure prints it); the clock otherwise, on every run." },
                 "accept_known_failures": { "type": "integer", "minimum": 0, "description": "Number of entries added to known-failures.txt since the last passing gate. Without it, those fail the gate: a case that starts failing is a regression." },
                 "accept_missing_baseline": { "type": "string", "description": "The tests baseline (.rust-anything/tests.json) is gone although the last gate here passed, for this reason, which goes into the verdict and the audit log." },
-                "build": { "type": "string", "description": "A port translated by hand (no rust-anything.json, recorded cases in rust/app-cases): the command line that runs its build, replayed against the cases as `app replay --build` does. Defaults to the build of the last full `app replay --build` that passed." },
+                "build": { "type": "string", "description": "A port translated by hand (no rust-anything.json, recorded cases in rust/app-cases): the command line that runs its build, replayed against the cases as `app replay --build` does. By default gate builds the crate's own program from the code as it is." },
                 "history": { "type": "boolean", "description": "Return the passing, known-failing and failing counts of the last gate runs (.rust-anything/progress.jsonl) instead of running the gate." },
             }, "required": ["crate"] },
         },
@@ -2678,6 +2838,11 @@ fn call(name: &str, args: &Value) -> Result<Value> {
             crate::enable::supported_in(&crate_dir, &manifest)?;
             let _lock = crate::fuzz::RecordingLock::take_recovered(&crate_dir)?;
             let manifest = bridge::Manifest::load(&crate_dir)?;
+            let _limits = if force {
+                None
+            } else {
+                gate::last_limits(&crate_dir)?
+            };
             // The recording and the cheat guard first, as `gate` reads them.
             let mut notes = crate::enable::guard_as(
                 &crate_dir,
@@ -2784,6 +2949,7 @@ fn call(name: &str, args: &Value) -> Result<Value> {
                 accept_known_failures: opt_usize(args, "accept_known_failures")?,
                 accept_missing_baseline: opt_string(args, "accept_missing_baseline")?,
                 build: opt_string(args, "build")?,
+                sandbox: opt_bool(args, "sandbox")?.unwrap_or(false),
                 trust: Default::default(),
             },
         )?)?,
@@ -2870,12 +3036,13 @@ fn call(name: &str, args: &Value) -> Result<Value> {
                 port: opt_u16(args, "port")?,
                 case: case.as_deref(),
             };
+            let tested = app::tested(&opts);
             let outcome = if redact {
                 app::replay_redacted(&opts)?
             } else {
                 app::replay(&opts)?
             };
-            app::save_passing_build(&opts, &outcome);
+            app::save_passing_build(&opts, &outcome, tested, false);
             serde_json::to_value(outcome)?
         }
         "app_front_door" => {
@@ -4301,6 +4468,25 @@ mod tests {
         );
         // The one that runs nothing keeps saying so.
         assert_eq!(by_name("disable")["openWorldHint"], false, "disable");
+    }
+
+    #[test]
+    fn every_tool_carries_search_words_its_name_lacks() {
+        let list = handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).unwrap();
+        for tool in list["result"]["tools"].as_array().unwrap() {
+            let name = tool["name"].as_str().unwrap();
+            let words = tool["_meta"]["anthropic/searchHint"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{name} has no search words"));
+            assert!(words.len() <= 200, "{name}: {}", words.len());
+            for part in name.split('_') {
+                assert!(
+                    !words.split([' ', ',']).any(|word| word == part),
+                    "{name} repeats {part}"
+                );
+            }
+        }
+        assert_eq!(SEARCH_WORDS.len(), TOOL_META.len());
     }
 
     #[test]
@@ -6121,6 +6307,7 @@ mod tests {
             ),
             ("diff", json!({ "crate": ".", "ignore_key_order": "false" })),
             ("diff", json!({ "crate": ".", "sandbox": "true" })),
+            ("gate", json!({ "crate": ".", "sandbox": "true" })),
             ("drift", json!({ "crate": "nonexistent", "all": "true" })),
             ("package", json!({ "crate": ".", "dry_run": "true" })),
             ("enable", json!({ "crate": ".", "partial": "true" })),

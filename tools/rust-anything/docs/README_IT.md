@@ -8,15 +8,28 @@
 
 <p align="center"><b>Verifica un port in Rust confrontandolo con il programma che sostituisce.</b></p>
 
+<p align="center"><a href="https://rustanything.ai/it"><b>rustanything.ai</b></a> · <a href="https://rustanything.ai/docs/introduction/quick-start"><b>Documentazione</b></a> · <a href="https://rustanything.ai/blog"><b>Blog</b></a> · <a href="https://rustanything.ai/pro"><b>Pro</b></a> · <a href="https://discord.gg/FXhUEA8eBR"><b>Discord</b></a></p>
+
 <p align="center">
 <a href="https://crates.io/crates/rust-anything"><img src="https://img.shields.io/crates/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=crates.io" alt="Versione su crates.io"></a>
 <a href="https://www.npmjs.com/package/rust-anything"><img src="https://img.shields.io/npm/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=npm" alt="Versione su npm"></a>
-<a href="https://github.com/erkamyaman/rust-anything/stargazers"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="Stelle su GitHub"></a>
+<a href="https://github.com/erkamyaman/rust-anything"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="Stelle su GitHub"></a>
 <a href="#licenza"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat&colorA=111111&colorB=b34a1a" alt="Licenza MIT"></a>
 <a href="../src"><img src="https://img.shields.io/badge/100%25-Rust-b34a1a?style=flat&colorA=111111&colorB=b34a1a" alt="100% Rust"></a>
 </p>
 
 Rust Anything registra ciò che fa un programma, riesegue gli stessi input contro Rust e ti mostra dove i due differiscono. Eseguilo in locale, con o senza un agente di programmazione. Niente account né telemetria.
+
+<p align="center">
+  <a href="https://rustanything.ai/docs/migrate/port-checker">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/port-checker/it-dark.svg">
+      <img src="assets/port-checker/it-light.svg" width="880" alt="Il tuo codice dà la stessa risposta in Rust? Incolla una funzione. Python: round(2.5) = 2. Rust: 2.5_f64.round() = 3.">
+    </picture>
+  </a>
+</p>
+
+<p align="center">Gratis anche: <a href="https://rustanything.ai/docs/migrate/speedup-calculator"><b>Quanto diventerebbe più veloce il tuo programma?</b></a> · <a href="https://rustanything.ai/docs/migrate/rewritten-in-rust"><b>244 programmi riscritti in Rust, e com'è andata</b></a></p>
 
 <table>
 <tr>
@@ -29,8 +42,8 @@ La CLI gratuita e open source. Registra l'originale, rieseguilo contro Rust, fai
 <td width="33%" valign="top">
 <img src="assets/pro-mark.svg" width="44" height="44" alt=""><br>
 <b>Rust Anything Pro</b><br>
-Vale la pena passare a Rust? Un intervallo realistico di accelerazione e il costo in token di ogni piano, più 52 skill di migrazione.<br>
-<a href="https://rustanything.ai/pro">Scopri Pro</a>
+Vale la pena passare il tuo codice a Rust? Un intervallo realistico di accelerazione e il costo in token prima di iniziare, più 52 skill di migrazione. 9 $ al mese, oppure 27 $ una volta sola per 90 giorni.<br>
+<a href="https://rustanything.ai/pro">Scopri Pro</a> · <a href="https://rustanything.ai/pro#speed-budget">Calcolatore gratuito</a>
 </td>
 <td width="33%" valign="top">
 <a href="https://github.com/erkamyaman/rustify"><img src="https://raw.githubusercontent.com/erkamyaman/rustify/main/assets/rustify.png" width="44" height="44" alt=""></a><br>
@@ -52,6 +65,10 @@ cargo install rust-anything
 rust-anything doctor
 rust-anything analyze .
 ```
+
+**Claude Code plugin:** `claude plugin install rust-anything --marketplace erkamyaman/rust-anything`
+
+**Codex plugin:** [rustanything.ai/docs/agents/codex](https://rustanything.ai/docs/agents/codex)
 
 `doctor` controlla i tuoi strumenti. Se segnala solo la configurazione dell'agente mancante, puoi comunque eseguire `analyze` e provare l'esempio qui sotto. `analyze` [ordina i candidati per dipendenza a runtime](how-it-works.md#reading-a-recommendation) e segnala i rischi senza usare un modello né modificare il tuo codice.
 
@@ -133,6 +150,7 @@ Per il tuo progetto, `rust-anything setup` collega il tuo agente. Se per esempio
 | La tua domanda | Primo passo |
 | --- | --- |
 | Vale la pena passare a Rust per il mio progetto? | Esegui `rust-anything worth-it . -- <your workload>`. Misura un'esecuzione reale e ti dice quando tenere l'originale. |
+| Quali righe darebbero un'altra risposta in Rust? | [Incolla una funzione](https://rustanything.ai/docs/migrate/port-checker) per vederle, ognuna con un input che lo mostra. Niente da installare, e il tuo codice resta nel browser. |
 | Quale modulo devo spostare per primo? | [Leggi il piano di migrazione](how-it-works.md#reading-a-recommendation) di `rust-anything analyze .`. |
 | Posso iniziare prima di scrivere Rust? | [Cattura il traffico HTTP locale](#applicazioni-intere). Salva richieste e risposte complete solo con dati sintetici. |
 | Entrambi i server hanno restituito 200. La risposta è cambiata? | [Guarda un titolo modificato far fallire il replay](https://rustanything.ai/verify#replay), poi [esegui lo stesso controllo](../demo/real-world/json-server-rs/README.md#check-the-verifier). |
@@ -300,7 +318,7 @@ Stai portando una codebase in Rust? Offro consulenza per le migrazioni a Rust: [
 <p align="center">
   Fatto in Türkiye 🇹🇷 da <a href="https://github.com/erkamyaman">erKam Yaman</a><br>
   X: <a href="https://x.com/RustAnything">@RustAnything</a> · <a href="https://x.com/erkamyaman_ng">@erkamyaman_ng</a><br>
-  Un altro mio progetto: <a href="https://github.com/erkamyaman/blood-native">Blood Native</a>, app iOS e Android nel linguaggio Blood<br>
+  Altri miei progetti: <a href="https://github.com/erkamyaman/unslop-anything">Unslop</a> (sistema le interfacce che sembrano fatte dall'IA), <a href="https://github.com/erkamyaman/sleepytoken">sleepytoken</a> (usa i token IA che ti avanzano mentre dormi), <a href="https://github.com/erkamyaman/safe-anything">safe-anything</a> (trova le falle di sicurezza) e <a href="https://github.com/erkamyaman/blood-native">Blood Native</a> (app iOS e Android nel linguaggio Blood)<br>
   Rust Anything è gratuito e open source. Se ti aiuta nel lavoro, la tua sponsorizzazione lo fa andare avanti.
 </p>
 
@@ -308,32 +326,15 @@ Stai portando una codebase in Rust? Offro consulenza per le migrazioni a Rust: [
 
 <p align="center"><sub><b>Non esiste nessuna moneta o token di Rust Anything.</b> Chi ne offre o ne vende uno non ha alcun legame con questo progetto né con me, quindi non fidarti di nulla di losco che usi questi nomi.</sub></p>
 
-<p align="center">
-  <a href="https://coderabbit.link/er-kam">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/company-dark.svg">
-      <img src="assets/sponsors/company-light.svg" width="800" alt="Sponsor aziendale: CodeRabbit">
-    </picture>
-  </a>
-</p>
+<!-- sponsors:start, made by scripts/sponsors.mjs -->
+
+<p align="center"><b>Sponsor platino</b></p>
 
 <p align="center">
-  <a href="https://www.hydralabs.ai/pricing" rel="sponsored">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/hydralabs-dark.svg">
-      <img src="assets/sponsors/hydralabs-light.svg" width="800" alt="Sponsor aziendale: HydraLabs">
-    </picture>
-  </a>
+  <a href="https://coderabbit.link/er-kam" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/coderabbit-dark.svg"><img src="assets/sponsors/wall/coderabbit-light.svg" width="360" alt="CodeRabbit"></picture></a>
 </p>
 
-<p align="center">
-  <a href="https://neon.com" rel="sponsored">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/neon-dark.svg">
-      <img src="assets/sponsors/neon-light.svg" width="800" alt="Sponsor aziendale: Neon">
-    </picture>
-  </a>
-</p>
+<p align="center"><b>Sponsor oro</b></p>
 
 <div align="center">
 
@@ -344,31 +345,35 @@ Sponsored by **Exa**, the search engine for AI. [Try Exa Search →](<https://ex
 </div>
 
 <p align="center">
-  <a href="https://contextmode.ai">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/partner-dark.svg">
-      <img src="assets/sponsors/partner-light.svg" width="800" alt="Partner: Context Mode">
-    </picture>
-  </a>
+  <a href="https://www.hydralabs.ai/pricing" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/hydralabs-dark.svg"><img src="assets/sponsors/wall/hydralabs-light.svg" width="190" alt="HydraLabs"></picture></a>
+  <a href="https://neon.com" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/neon-dark.svg"><img src="assets/sponsors/wall/neon-light.svg" width="190" alt="Neon"></picture></a>
 </p>
 
-<p align="center">
-  <a href="https://www.atakdomain.com/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/domain-dark.svg">
-      <img src="assets/sponsors/domain-light.svg" width="800" alt="Domain sponsor: Atak Domain">
-    </picture>
-  </a>
-</p>
+<p align="center"><b>Partner</b></p>
 
 <p align="center">
-  <a href="https://github.com/sponsors/erkamyaman">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sponsors-dark.svg">
-      <img src="assets/sponsors/sponsors-light.svg" width="800" alt="Sponsor: Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Ashley Hunter, Fatih Uzuntaş, bugrcvi, starwish.ing, omerrgoren, Azazel">
-    </picture>
-  </a>
+  <a href="https://contextmode.ai" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/context-mode-dark.svg"><img src="assets/sponsors/wall/context-mode-light.svg" width="190" alt="Context Mode"></picture></a>
 </p>
+
+<p align="center"><b>Sponsor del dominio</b></p>
+
+<p align="center">
+  <a href="https://www.atakdomain.com/" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/atak-domain-dark.svg"><img src="assets/sponsors/wall/atak-domain-light.svg" width="190" alt="Atak Domain"></picture></a>
+</p>
+
+<p align="center"><b>Sponsor</b></p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/people-dark.svg"><img src="assets/sponsors/wall/people-light.svg" width="800" alt="Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Fatih Uzuntaş, bugrcvi, Azazel, Poyraz Avsever, HyunJI"></picture></a>
+</p>
+
+<p align="center"><b>Ex sponsor</b></p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/past-dark.svg"><img src="assets/sponsors/wall/past-light.svg" width="800" alt="Ashley Hunter, starwish.ing, omerrgoren"></picture></a>
+</p>
+
+<!-- sponsors:end -->
 
 <p align="center">
   <a href="https://github.com/sponsors/erkamyaman"><img src="https://img.shields.io/badge/Become_a_sponsor-%E2%9D%A4-db61a2?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Become a sponsor"></a>

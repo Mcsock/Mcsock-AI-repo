@@ -15,7 +15,7 @@ An LLM agent parsing another agent's output is in a strikingly similar position 
 | Before | After |
 |---|---|
 | "This tool will attempt to synchronize state across the various backends that have been configured, and if a conflict is detected it may resolve it automatically depending on the strategy that has been set, or otherwise it will surface the conflict for manual review." | "The tool tries to synchronize state across the configured backends. If it finds a conflict, it reads the configured strategy. If the strategy allows automatic resolution, the tool may resolve the conflict without a user. If the tool does not resolve the conflict, it reports the conflict for manual review." |
-| "An error may have occurred while processing your request due to a possible mismatch in the expected data format, which could be caused by an outdated client version." | "Your request may have failed. The cause may be a data format that does not match what the server expects. An outdated client can cause this mismatch. Check your client version." |
+| "An error may have occurred while processing your request due to a possible mismatch in the expected data format, which could be caused by an outdated client version." | "Your request may have failed. The cause may be a data format that does not match what the server expects. An outdated client version could be the cause of this mismatch. Check your client version." |
 
 More examples, including illustrations of the official STE rules themselves, in [`examples/before-after.md`](examples/before-after.md).
 
@@ -69,6 +69,17 @@ git clone https://github.com/danyuchn/asd-ste100-skill ~/.claude/skills/asd-ste1
 
 This clones the repo into `~/.claude/skills/`, making the skill available in every Claude Code project. Best for contributors and anyone who wants a live checkout that updates with `git pull`.
 
+### Pin a reviewed version
+
+The commands above install the latest commit. To install a version that you reviewed, clone the repo and check out that commit. Replace `<commit>` with the full commit SHA:
+
+```bash
+git clone https://github.com/danyuchn/asd-ste100-skill ~/.claude/skills/asd-ste100
+git -C ~/.claude/skills/asd-ste100 checkout --detach <commit>
+```
+
+The skill stays at that commit until you check out a different one. After installation, the skill and its linter do not download code or instructions.
+
 ## Usage
 
 Trigger with a request to simplify or clarify English text:
@@ -96,6 +107,7 @@ One limit worth stating up front: this fixes the form of a text, not its substan
 - **German:** [paulschell/asd-ste100-german-skill](https://github.com/paulschell/asd-ste100-german-skill) adapts this skill for German technical text. It includes a German linter. ASD-STE100 defines English only, so the German rules are an adaptation, not an official standard.
 - **Hebrew:** [g4lb/asd-ste100-hebrew-skill](https://github.com/g4lb/asd-ste100-hebrew-skill) is a Hebrew port of this skill. It includes a Hebrew linter. ASD-STE100 defines English only, so the Hebrew rules are an adaptation, not an official standard.
 - **Indonesian:** [jshsinaga/asd-ste100-indonesian-skill](https://github.com/jshsinaga/asd-ste100-indonesian-skill) adapts this skill for Indonesian technical text. Its Indonesian rules are an adaptation, not an official ASD-STE100 standard.
+- **Portuguese (Brazilian):** [esantosfortes/asd-ste100-pt-br-skill](https://github.com/esantosfortes/asd-ste100-pt-br-skill) adapts this skill for Brazilian Portuguese technical text. It includes a Brazilian Portuguese linter. ASD-STE100 defines English only, so the Brazilian Portuguese rules are an adaptation, not an official standard.
 - **Russian:** [erwinete/asd-ste100-ru](https://github.com/erwinete/asd-ste100-ru) adapts this skill for Russian technical text. It includes a Russian linter. ASD-STE100 defines English only, so the Russian rules are an adaptation, not an official standard.
 - **Vietnamese:** [anvyxhq/asd-ste100-multilingual](https://github.com/anvyxhq/asd-ste100-multilingual) adapts this skill for Vietnamese technical text and adds a framework for more languages. It includes Vietnamese rules in the linter. ASD-STE100 defines English only, so the Vietnamese rules are an adaptation, not an official standard.
 

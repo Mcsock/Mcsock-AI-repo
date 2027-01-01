@@ -561,8 +561,12 @@ const DRIVER_RB: &str = r#"
 require "json"
 require "stringio"
 
+def rust_anything_strip_bom(text)
+  text.delete_prefix("\uFEFF")
+end
+
 def lines(path)
-  File.readlines(path, chomp: true).reject { |line| line.strip.empty? }.map { |l| JSON.parse(l) }
+  rust_anything_strip_bom(File.read(path)).lines(chomp: true).reject { |line| line.strip.empty? }.map { |l| JSON.parse(l) }
 end
 
 mode, targets_path, cases_path, out_path, min_ms, *files = ARGV
@@ -649,7 +653,7 @@ case mode
 when "record"
   progress = ENV["RUST_ANYTHING_PROGRESS"]
   File.open(out_path, "w") do |out|
-    JSON.parse(File.read(cases_path)).each_with_index do |c, index|
+    JSON.parse(rust_anything_strip_bom(File.read(cases_path))).each_with_index do |c, index|
       File.open(progress, "a") { |p| p.puts(index) } if progress
       line = { "fn" => c["fn"], "args" => c["args"] }
       line["kwargs"] = c["kwargs"] if c["kwargs"]
@@ -1317,6 +1321,7 @@ mod tests {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let rs = lib_rs(&m, &crate::codegen::PortApi::default()).unwrap();
         assert!(rs.contains("fn resolve_exception("), "{rs}");
@@ -1362,6 +1367,7 @@ mod tests {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         assert_eq!(m.exports.len(), 1, "{:?}", m.exports);
         let rb = module_functions(&m, "text", &crate::codegen::PortApi::default());
@@ -1403,6 +1409,7 @@ mod tests {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let rb = shadow(&m, &format!("{}_native", m.lib_name()));
         let start = rb.find("Tiny::Calc.singleton_class.prepend").unwrap();
@@ -1482,6 +1489,7 @@ end)";
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let rb = shadow(&m, "check_native");
         let report = &rb[rb.find("def report(").unwrap()..];
@@ -1590,6 +1598,7 @@ end)";
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let rb = shadow(&m, "check_native");
         for (fn_name, params) in [("plain", &plain_params[..]), ("loud", &effect_params[..])] {
@@ -1640,6 +1649,7 @@ end)";
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         if !have_ruby() {
             return;
@@ -1726,6 +1736,7 @@ end)";
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let dir = std::env::temp_dir().join(format!(
             "rust-anything-ruby-shadow-{name}-{}",
@@ -1815,6 +1826,7 @@ end)";
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let api = crate::codegen::parse_port(
             "/// Port of `Raft::Words.append`.\npub fn append(after: &mut Vec<String>, word: String) -> \
@@ -1964,6 +1976,7 @@ end)";
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let api = crate::codegen::parse_port(
             "pub fn pong() -> Result<String, String> { Ok(\"pong\".into()) }\n\
@@ -2001,6 +2014,7 @@ end)";
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let api = crate::codegen::parse_port(
             "pub fn append(after: &mut Vec<String>, word: String) -> Result<i64, String> {\n\
@@ -2047,5 +2061,21 @@ end)";
             assert!(!rs.contains(&format!("{name}: magnus::Value")), "{rs}");
             assert!(!rs.contains(&format!("{name}: String, ")), "{rs}");
         }
+    }
+    #[test]
+    fn the_driver_reads_a_cases_file_saved_with_a_utf8_bom() {
+        let d = driver();
+        assert!(
+            d.contains("def rust_anything_strip_bom(text)"),
+            "no BOM helper in the Ruby driver"
+        );
+        assert!(
+            d.contains("rust_anything_strip_bom(File.read(cases_path))"),
+            "record path does not strip the BOM"
+        );
+        assert!(
+            d.contains("rust_anything_strip_bom(File.read(path)).lines"),
+            "lines() does not strip the BOM"
+        );
     }
 }

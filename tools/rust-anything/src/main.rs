@@ -790,7 +790,7 @@ enum Cmd {
             "crate_dir", "json", "json_events", "history", "held_out_cases", "held_out_seed",
             "node_args", "accept_known_diffs", "accept_smaller_recording", "accept_dropped",
             "accept_known_failures", "accept_missing_baseline", "summary_file",
-            "base", "accept_trust_changes", "build"
+            "base", "accept_trust_changes", "build", "sandbox"
         ])]
         junit_from: Option<PathBuf>,
         /// Crate folder made by `bridge`. For a port translated by hand and checked with `app
@@ -814,6 +814,11 @@ enum Cmd {
         /// Extra arguments for node, e.g. `--node-arg=--import=tsx`.
         #[arg(long = "node-arg", allow_hyphen_values = true)]
         node_args: Vec<String>,
+        /// Run the behavior replay and the held-out inputs with the network and write limits of
+        /// `record --sandbox`, for a recording made with them. Builds and batch checks run
+        /// outside the sandbox.
+        #[arg(long)]
+        sandbox: bool,
         /// Number of entries added to known-diffs.jsonl since the last passing gate, or, when
         /// the entries accept more than a tenth of the cases, the number of cases they accept.
         /// Without it, those fail the gate.
@@ -849,7 +854,7 @@ enum Cmd {
         accept_trust_changes: Vec<String>,
         /// A port translated by hand (no rust-anything.json, recorded cases in rust/app-cases):
         /// the command line that runs its build, replayed against the cases as `app replay
-        /// --build` does. Defaults to the build of the last full `app replay --build` that passed.
+        /// --build` does. By default gate builds the crate's own program from the code as it is.
         #[arg(long, value_name = "COMMAND", conflicts_with = "history")]
         build: Option<String>,
         /// Print the passing, known-failing and failing counts of the last gate runs
@@ -923,8 +928,8 @@ enum Cmd {
         allow_loosening: bool,
     },
     /// Register rust-anything with your coding agents (Claude Code, Codex, Cursor, Gemini CLI,
-    /// OpenCode): the MCP server and, where the agent reads skills, the workflow skill. Keeps your
-    /// other settings; run it again any time.
+    /// OpenCode, AtomCode): the MCP server and, where the agent reads skills, the workflow skill.
+    /// Keeps your other settings; run it again any time.
     Setup {
         /// Agents to set up (repeatable); every agent found by default.
         #[arg(long = "agent", value_enum)]
@@ -1936,11 +1941,24 @@ fn shell_line(args: &[String]) -> String {
 /// Under `--json`, or on a subcommand that always prints JSON (`result`), a failure is JSON on
 /// stdout too, so a tool reading the output never has to parse a sentence from stderr.
 fn wants_json() -> bool {
-    let mut args = command_line().into_iter().take_while(|a| a != "--");
-    let first = args.next();
-    first.as_deref() == Some("result")
-        || matches!(first.as_deref(), Some("--json" | "--json-events"))
-        || args.any(|a| a == "--json" || a == "--json-events")
+    json_error_wanted(&command_line())
+}
+
+fn json_error_wanted(args: &[String]) -> bool {
+    let mut iter = args
+        .iter()
+        .take_while(|a| a.as_str() != "--")
+        .map(String::as_str);
+    let first = iter.next();
+    let rest: Vec<&str> = iter.collect();
+    first == Some("result")
+        || (first == Some("app")
+            && matches!(
+                rest.first().copied(),
+                Some("client-check" | "shadow-replay")
+            ))
+        || matches!(first, Some("--json" | "--json-events"))
+        || rest.iter().any(|a| *a == "--json" || *a == "--json-events")
 }
 
 fn error_code(e: &anyhow::Error) -> &'static str {
@@ -3416,6 +3434,11 @@ fn run() -> Result<ExitCode> {
             rust_anything::enable::supported_in(&crate_dir, &manifest)?;
             let _lock = rust_anything::fuzz::RecordingLock::take_recovered(&crate_dir)?;
             let manifest = bridge::Manifest::load(&crate_dir)?;
+            let _limits = if force {
+                None
+            } else {
+                gate::last_limits(&crate_dir)?
+            };
             // The recording and the cheat guard first, as `gate` reads them: a switch-on must not
             // be easier to get than a passing gate.
             let mut notes = rust_anything::enable::guard(
@@ -3452,11 +3475,12 @@ fn run() -> Result<ExitCode> {
                     let d = harness::diff(&diff_opts)?;
                     if d.failed > 0 || d.batches.iter().any(|b| !b.ok()) || !d.missing.is_empty() {
                         anyhow::bail!(
-                            "{}/{} recorded cases match{}; switch it on once they all do (`rust-anything diff {}` shows them), or pass --partial / --only / --force",
+                            "{}/{} recorded cases match{}; switch it on once they all do (`rust-anything diff {}{}` shows them), or pass --partial / --only / --force",
                             d.passed,
                             d.total,
                             rust_anything::batch_check::failure_summary_suffix(&d.batches),
-                            rust_anything::app::cli_path(&crate_dir)
+                            rust_anything::app::cli_path(&crate_dir),
+                            harness::sandbox_flag()
                         );
                     }
                     rust_anything::enable::guard_cases(
@@ -3708,6 +3732,7 @@ fn run() -> Result<ExitCode> {
             held_out_cases,
             held_out_seed,
             node_args,
+            sandbox,
             accept_known_diffs,
             accept_smaller_recording,
             accept_dropped,
@@ -3751,6 +3776,7 @@ fn run() -> Result<ExitCode> {
                     accept_known_failures,
                     accept_missing_baseline,
                     build,
+                    sandbox,
                     trust: rust_anything::guard::Trust {
                         base,
                         accepted: accept_trust_changes,
@@ -4443,12 +4469,13 @@ fn run_app(command: AppCmd) -> Result<ExitCode> {
                 port,
                 case: case.as_deref(),
             };
+            let tested = app::tested(&opts);
             let outcome = if redact {
                 app::replay_redacted(&opts)?
             } else {
                 app::replay(&opts)?
             };
-            let saved = app::save_passing_build(&opts, &outcome);
+            let saved = app::save_passing_build(&opts, &outcome, tested, false);
             if json {
                 say!("{}", serde_json::to_string_pretty(&outcome)?);
             } else {
@@ -5443,5 +5470,32 @@ mod tests {
             )),
             "result_not_kept"
         );
+    }
+}
+
+#[cfg(test)]
+mod wants_json_tests {
+    use super::json_error_wanted;
+
+    #[test]
+    fn subcommands_that_always_print_json_ask_for_json_errors() {
+        let args = |list: &[&str]| list.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        for expected in [
+            vec!["result"],
+            vec!["app", "client-check"],
+            vec!["app", "client-check", "transport"],
+            vec!["app", "shadow-replay", "--build", "x"],
+            vec!["gate", "--json"],
+            vec!["gate", "--x", "--json-events"],
+        ] {
+            assert!(json_error_wanted(&args(&expected)), "{expected:?}");
+        }
+        for expected in [
+            vec!["app", "record"],
+            vec!["gate", "--", "--json"],
+            vec!["gate"],
+        ] {
+            assert!(!json_error_wanted(&args(&expected)), "{expected:?}");
+        }
     }
 }

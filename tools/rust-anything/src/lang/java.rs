@@ -458,14 +458,15 @@ pub fn scan(source: &str) -> FileFacts {
         .into_iter()
         .filter(|n| n.kind() == "import_declaration")
         .any(|n| {
-            matches!(
-                text(n, source)
-                    .split_whitespace()
-                    .collect::<String>()
-                    .as_str(),
-                "importstaticjava.util.regex.Pattern.compile;"
-                    | "importstaticjava.util.regex.Pattern.*;"
-            )
+            let is_static = {
+                let mut cursor = n.walk();
+                n.children(&mut cursor).any(|c| c.kind() == "static")
+            };
+            is_static
+                && matches!(
+                    import_spec(n, source).as_str(),
+                    "java.util.regex.Pattern.compile" | "java.util.regex.Pattern.*"
+                )
         });
     facts.parse_errors = usize::from(root.has_error());
     let add = |facts: &mut FileFacts, risk: Risk, node: Node| {
@@ -541,30 +542,34 @@ pub fn scan(source: &str) -> FileFacts {
                 "compile"
                     if !node
                         .child_by_field_name("object")
-                        .map_or(static_compile, |n| {
-                            matches!(text(n, source), "Pattern" | "java.util.regex.Pattern")
-                        }) => {}
+                        .map_or(static_compile, |n| is_pattern_receiver(n, source)) => {}
                 "matches" | "replaceAll" | "replaceFirst" | "split" | "compile" => {
                     // Java regex is close to the `regex` crate; lookaround and backreferences are not.
-                    let pattern = node
+                    let args: Vec<_> = node
                         .child_by_field_name("arguments")
-                        .and_then(|a| named_children(a).into_iter().next())
-                        .map(|a| text(a, source).to_string());
-                    // `"[" + chars + "]"` starts with a quote, but it is not a literal.
-                    let literal = node
-                        .child_by_field_name("arguments")
-                        .and_then(|a| named_children(a).into_iter().next())
-                        .is_some_and(|a| a.kind() == "string_literal");
-                    match pattern {
-                        Some(p) if literal => {
-                            let unescaped = p.trim_matches('"').replace("\\\\", "\\");
+                        .map(named_children)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|c| !is_java_comment(*c))
+                        .collect();
+                    let takes_pattern = match name {
+                        "replaceAll" | "replaceFirst" => args.len() == 2,
+                        _ => !args.is_empty(),
+                    };
+                    if let Some(&first) = args.first().filter(|_| takes_pattern) {
+                        let first = unwrap_parens(first);
+                        // `"[" + chars + "]"` starts with a quote, but it is not a literal.
+                        if first.kind() == "string_literal" {
+                            let unescaped =
+                                text(first, source).trim_matches('"').replace("\\\\", "\\");
                             if regex_needs_fancy(&unescaped, "")
                                 || crate::risks::regex_classes_differ(&unescaped)
                             {
                                 add(&mut facts, Risk::RegexSyntax, node);
                             }
+                        } else {
+                            add(&mut facts, Risk::DynamicRegex, node);
                         }
-                        _ => add(&mut facts, Risk::DynamicRegex, node),
                     }
                 }
                 "hashCode" => add(&mut facts, Risk::IntegerSemantics, node),
@@ -657,6 +662,52 @@ const JDK_JAVAX: &[&str] = &[
     "xml",
 ];
 
+/// A library the crate table does not know, by the coordinates that declare it:
+/// `org.jsoup.nodes.Document` is in `org.jsoup:jsoup`. A group with several artifacts says nothing
+/// about which one it is.
+pub(super) fn with_coordinates(
+    found: super::Resolution,
+    lang: super::Lang,
+    spec: &str,
+    ws: &Workspace,
+) -> super::Resolution {
+    let name = library_name(spec);
+    let is_unknown = super::lookup(lang, &name).is_none();
+    if !is_unknown || !matches!(&found, super::Resolution::External(n) if *n == name) {
+        return found;
+    }
+
+    let mut declared: Vec<(&str, &String)> = ws
+        .packages
+        .iter()
+        .flat_map(|p| &p.deps)
+        .filter_map(|dep| Some((dep.split_once(':')?.0, dep)))
+        .filter(|(group, _)| {
+            spec.strip_prefix(group)
+                .is_some_and(|rest| group.contains('.') && rest.starts_with('.'))
+        })
+        .collect();
+    let longest = declared.iter().map(|(group, _)| group.len()).max();
+    declared.retain(|(group, _)| Some(group.len()) == longest);
+    declared.sort_unstable();
+    declared.dedup();
+
+    let path = spec.replace('.', "-");
+    let named = |dep: &&String| {
+        dep.split_once(':').is_some_and(|(_, artifact)| {
+            artifact.contains('-') && path.contains(&format!("-{artifact}-"))
+        })
+    };
+
+    match declared[..] {
+        [(_, dep)] => {
+            let named = ws.packages.iter().flat_map(|p| &p.deps).find(named);
+            super::Resolution::External(named.unwrap_or(dep).clone())
+        }
+        _ => found,
+    }
+}
+
 /// Whether an import names a package of the JDK.
 pub(crate) fn is_jdk(spec: &str) -> bool {
     let mut parts = spec.split('.');
@@ -678,16 +729,87 @@ pub(super) fn library_name(spec: &str) -> String {
     }
 }
 
+/// `R`, `BuildConfig` and the view bindings of an Android module are made by the build, so no
+/// file of the project holds them.
+pub(super) fn is_android_class(
+    spec: &str,
+    index: &HashMap<&str, usize>,
+    ws: &Workspace,
+    dirs: &DirIndex,
+) -> bool {
+    let parts: Vec<&str> = spec.split('.').collect();
+    let generated = |i: usize| {
+        i > 0
+            && (matches!(parts[i], "R" | "BuildConfig")
+                || (parts[i - 1] == "databinding" && parts[i].ends_with("Binding")))
+    };
+    let Some(last) = (0..parts.len()).find(|&i| generated(i)) else {
+        return false;
+    };
+    // the `R` of a library, as in `com.google.android.material.R`, belongs to its package
+    let end = last - usize::from(parts[last - 1] == "databinding");
+    let own = format!("/{}/", parts[..end.min(3)].join("/"));
+    let mut omitted = ws.packages.iter().flat_map(|p| &p.namespaces);
+    let is_own = dirs.0.keys().any(|dir| format!("/{dir}/").contains(&own))
+        || omitted.any(|package| {
+            spec.strip_prefix(package.as_str())
+                .is_some_and(|rest| rest.starts_with('.'))
+        });
+    if !is_own {
+        return false;
+    }
+
+    let path = parts[..=last].join("/");
+
+    !ws.packages.iter().any(|p| {
+        ["java", "kt"]
+            .iter()
+            .any(|ext| index.contains_key(join(&p.src_root, &format!("{path}.{ext}")).as_str()))
+    })
+}
+
 pub fn resolve(
     spec: &str,
     index: &HashMap<&str, usize>,
     ws: &Workspace,
     dirs: &DirIndex,
 ) -> super::Resolution {
-    if is_jdk(spec) {
+    if is_jdk(spec) || is_android_class(spec, index, ws, dirs) {
         return super::Resolution::Stdlib;
     }
-    let path = spec.strip_suffix(".*").unwrap_or(spec).replace('.', "/");
+    let mut path = spec.strip_suffix(".*").unwrap_or(spec).replace('.', "/");
+    let mut found = find_path(&path, index, ws, Some(dirs));
+    // `import static a.b.Price.total` and `import a.b.Price.Rate` name something inside
+    // `Price.java`.
+    while found.is_none()
+        && let Some((parent, _)) = path.rsplit_once('/')
+        && parent
+            .rsplit('/')
+            .next()
+            .is_some_and(|class| class.starts_with(char::is_uppercase))
+    {
+        path = parent.to_string();
+        found = find_path(&path, index, ws, None);
+    }
+    if let Some(i) = found {
+        return super::Resolution::File(i);
+    }
+    // The table's Java rows are keyed by import prefix (`com.google.common` for Guava), so the
+    // longest configured prefix is the library; two bare segments (`com.google`) name nothing.
+    // `lang/kotlin.rs` already resolves this way.
+    let external = crate::crates::longest_prefix("java", spec)
+        .map(str::to_string)
+        .unwrap_or_else(|| library_name(spec));
+    super::Resolution::External(external)
+}
+
+/// The file of the class `a/b/Price`, or with `folders` the first file of the package `a/b`.
+fn find_path(
+    path: &str,
+    index: &HashMap<&str, usize>,
+    ws: &Workspace,
+    folders: Option<&DirIndex>,
+) -> Option<usize> {
     for (package, p) in ws.packages.iter().enumerate() {
         // A root package can contain nested builds whose files belong to those builds.
         let owns_candidate = |i: usize| {
@@ -700,22 +822,16 @@ pub fn resolve(
         if let Some(&i) = index.get(file.as_str())
             && owns_candidate(i)
         {
-            return super::Resolution::File(i);
+            return Some(i);
         }
-        let dir = join(&p.src_root, &path);
-        if let Some(&(_, i)) = dirs.0.get(dir.as_str())
+        let dir = join(&p.src_root, path);
+        if let Some(&(_, i)) = folders.and_then(|f| f.0.get(dir.as_str()))
             && owns_candidate(i)
         {
-            return super::Resolution::File(i);
+            return Some(i);
         }
     }
-    // The table's Java rows are keyed by import prefix (`com.google.common` for Guava), so the
-    // longest configured prefix is the library; two bare segments (`com.google`) name nothing.
-    // `lang/kotlin.rs` already resolves this way.
-    let external = crate::crates::longest_prefix("java", spec)
-        .map(str::to_string)
-        .unwrap_or_else(|| library_name(spec));
-    super::Resolution::External(external)
+    None
 }
 
 /// Rust counterparts of common Java libraries, by import prefix or Maven coordinates.
@@ -914,6 +1030,70 @@ fn imports_own_class(imports: &[(String, bool)], name: &str) -> bool {
             class == name && package != "java.math" && (!*is_static || !has_single_type_import)
         })
     })
+}
+
+fn is_java_comment(node: Node<'_>) -> bool {
+    node.is_extra() || matches!(node.kind(), "line_comment" | "block_comment")
+}
+
+fn unwrap_parens(mut node: Node<'_>) -> Node<'_> {
+    while node.kind() == "parenthesized_expression" {
+        let mut inner = named_children(node)
+            .into_iter()
+            .filter(|c| !is_java_comment(*c));
+        let Some(first) = inner.next() else {
+            break;
+        };
+        if inner.next().is_some() {
+            break;
+        }
+        node = first;
+    }
+    node
+}
+
+fn is_pattern_receiver(mut node: Node<'_>, source: &str) -> bool {
+    let mut parts = Vec::new();
+    loop {
+        match node.kind() {
+            "identifier" => {
+                parts.push(text(node, source));
+                break;
+            }
+            "field_access" => {
+                let Some(field) = node.child_by_field_name("field") else {
+                    return false;
+                };
+                if field.kind() != "identifier" {
+                    return false;
+                }
+                parts.push(text(field, source));
+                let Some(obj) = node.child_by_field_name("object") else {
+                    return false;
+                };
+                node = obj;
+            }
+            "scoped_identifier" => {
+                let Some(name) = node.child_by_field_name("name") else {
+                    return false;
+                };
+                if name.kind() != "identifier" {
+                    return false;
+                }
+                parts.push(text(name, source));
+                let Some(scope) = node.child_by_field_name("scope") else {
+                    return false;
+                };
+                node = scope;
+            }
+            _ => return false,
+        }
+    }
+    parts.reverse();
+    matches!(
+        parts.as_slice(),
+        ["Pattern"] | ["java", "util", "regex", "Pattern"]
+    )
 }
 
 /// The imported name, built from the identifier tokens so whitespace and comments between
@@ -2036,14 +2216,18 @@ fn unordered_factory(node: Node, source: &str, name: &str) -> bool {
     let Some(object) = node.child_by_field_name("object") else {
         return false;
     };
-    if !matches!(
-        object.kind(),
-        "identifier" | "field_access" | "scoped_identifier"
-    ) {
-        return false;
-    }
-    let object: String = text(object, source).split_whitespace().collect();
-    let class = object.rsplit('.').next().unwrap_or(&object);
+    let class = match object.kind() {
+        "identifier" => text(object, source),
+        "field_access" => match object.child_by_field_name("field") {
+            Some(field) if field.kind() == "identifier" => text(field, source),
+            _ => return false,
+        },
+        "scoped_identifier" => match object.child_by_field_name("name") {
+            Some(field) if field.kind() == "identifier" => text(field, source),
+            _ => return false,
+        },
+        _ => return false,
+    };
     match class {
         "Set" => matches!(name, "of" | "copyOf"),
         "Map" => matches!(name, "of" | "ofEntries" | "copyOf"),
@@ -2056,17 +2240,122 @@ fn unordered_factory(node: Node, source: &str, name: &str) -> bool {
     }
 }
 
+fn is_ordered_map_type(name: &str) -> bool {
+    matches!(
+        name,
+        "TreeMap" | "LinkedHashMap" | "EnumMap" | "ConcurrentSkipListMap"
+    )
+}
+
+fn is_ordered_map_factory(name: &str) -> bool {
+    name.strip_prefix("new")
+        .map(|made| made.trim_end_matches("WithExpectedSize"))
+        .is_some_and(is_ordered_map_type)
+}
+
+fn terminal_type_name<'t>(mut node: Node<'t>, source: &'t str) -> Option<&'t str> {
+    loop {
+        match node.kind() {
+            "type_identifier" | "identifier" => return Some(text(node, source)),
+            "generic_type" => {
+                node = named_children(node)
+                    .into_iter()
+                    .find(|c| !is_java_comment(*c))?;
+            }
+            "scoped_type_identifier" => {
+                node = named_children(node)
+                    .into_iter()
+                    .rfind(|c| !is_java_comment(*c))?;
+            }
+            "field_access" => {
+                node = node.child_by_field_name("field")?;
+            }
+            "scoped_identifier" => {
+                node = node.child_by_field_name("name")?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn unwrap_supplier_expr(mut node: Node<'_>) -> Node<'_> {
+    loop {
+        node = unwrap_parens(node);
+        if node.kind() == "cast_expression"
+            && let Some(value) = node.child_by_field_name("value")
+        {
+            node = value;
+            continue;
+        }
+        return node;
+    }
+}
+
 fn ordered_map_supplier(node: Node, source: &str, name: &str) -> bool {
-    let args = node
+    let args: Vec<_> = node
         .child_by_field_name("arguments")
         .map(named_children)
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|c| !is_java_comment(*c))
+        .collect();
     let (count, at) = if name == "toMap" { (4, 3) } else { (3, 1) };
-    args.len() == count && {
-        let supplier = text(args[at], source);
-        ["TreeMap", "LinkedHashMap", "EnumMap", "SkipListMap"]
-            .iter()
-            .any(|m| supplier.contains(m))
+    if args.len() != count {
+        return false;
+    }
+    let supplier = unwrap_supplier_expr(args[at]);
+    match supplier.kind() {
+        "method_reference" => {
+            let mut cursor = supplier.walk();
+            let last = supplier
+                .children(&mut cursor)
+                .filter(|c| !is_java_comment(*c))
+                .last();
+            if last.is_none_or(|c| c.kind() != "new") {
+                return last.is_some_and(|c| is_ordered_map_factory(text(c, source)));
+            }
+            let Some(target) = named_children(supplier)
+                .into_iter()
+                .find(|c| !is_java_comment(*c))
+            else {
+                return false;
+            };
+            terminal_type_name(target, source).is_some_and(is_ordered_map_type)
+        }
+        "lambda_expression" => {
+            let Some(mut body) = supplier.child_by_field_name("body") else {
+                return false;
+            };
+            body = unwrap_supplier_expr(body);
+            if body.kind() == "block" {
+                let stmts: Vec<_> = named_children(body)
+                    .into_iter()
+                    .filter(|c| !is_java_comment(*c))
+                    .collect();
+                if stmts.len() != 1 || stmts[0].kind() != "return_statement" {
+                    return false;
+                }
+                let Some(expr) = named_children(stmts[0])
+                    .into_iter()
+                    .find(|c| !is_java_comment(*c))
+                else {
+                    return false;
+                };
+                body = unwrap_supplier_expr(expr);
+            }
+            if body.kind() == "method_invocation" {
+                return body
+                    .child_by_field_name("name")
+                    .is_some_and(|name| is_ordered_map_factory(text(name, source)));
+            }
+            if body.kind() != "object_creation_expression" {
+                return false;
+            }
+            body.child_by_field_name("type")
+                .and_then(|ty| terminal_type_name(ty, source))
+                .is_some_and(is_ordered_map_type)
+        }
+        _ => false,
     }
 }
 
@@ -2279,6 +2568,7 @@ json = ["gson", "jackson_core"]
             "src/a/b/Alpha.java",
             "src/a/b/c/Deep.java",
             "src/a/Top.java",
+            "src/a/D/Own.java",
         ];
         let index: HashMap<&str, usize> = paths.iter().enumerate().map(|(i, p)| (*p, i)).collect();
         let dirs = DirIndex::new(&index);
@@ -2288,8 +2578,15 @@ json = ["gson", "jackson_core"]
         };
         assert_eq!(file("a.b.*"), Some("src/a/b/Alpha.java"));
         assert_eq!(file("a.b.Zed"), Some("src/a/b/Zed.java"));
-        // `import a.b.Zed.helper` names a member, not a file or a folder.
-        assert_eq!(file("a.b.Zed.helper"), None);
+        // `import static a.b.Zed.helper` and `import a.b.Zed.Inner` need the file of `Zed`.
+        for inside in ["a.b.Zed.helper", "a.b.Zed.Inner", "a.b.Zed.Inner.*"] {
+            assert_eq!(file(inside), Some("src/a/b/Zed.java"), "{inside}");
+        }
+        assert_eq!(file("a.b.Missing"), None);
+        assert_eq!(file("x.y.Zed.helper"), None);
+        // a package can have an uppercase name, and says nothing about a class it lacks
+        assert_eq!(file("a.D.Own"), Some("src/a/D/Own.java"));
+        assert_eq!(file("a.D.Other"), None);
         assert_eq!(file("a.*"), Some("src/a/Top.java"));
         assert_eq!(file("x.y.*"), None);
     }
@@ -2421,6 +2718,64 @@ public class Totals {
                 .unwrap_or("")
                 .contains("values of any type")
         );
+    }
+
+    #[test]
+    fn an_import_names_the_declared_coordinates_of_its_group() {
+        let ws = Workspace {
+            packages: vec![Package {
+                name: "app".into(),
+                dir: "".into(),
+                src_root: "".into(),
+                deps: [
+                    "acme-tools:acme-tools",
+                    "androidx.room:room-runtime",
+                    "com.acme.text:slugs",
+                    "org.acme:base",
+                    "org.shop:cart",
+                    "org.shop:order",
+                ]
+                .map(String::from)
+                .to_vec(),
+                dev_deps: Vec::new(),
+                namespaces: Vec::new(),
+            }],
+            files: Vec::new(),
+        };
+        let index = HashMap::new();
+        let dirs = DirIndex::new(&index);
+        for (spec, expected) in [
+            ("com.acme.text.Slug", "com.acme.text:slugs"),
+            ("com.acme.textual.Slug", "com.acme"),
+            ("org.acme.Base", "org.acme:base"),
+            ("org.acme.tools.Saw", "acme-tools:acme-tools"),
+            // the group has two artifacts
+            ("org.shop.cart.Cart", "org.shop"),
+        ] {
+            let java = resolve(spec, &index, &ws, &dirs);
+            let kotlin = crate::lang::kotlin::resolve(spec, &index, &ws, &dirs);
+            for (lang, found) in [
+                (super::super::Lang::Java, java),
+                (super::super::Lang::Kotlin, kotlin),
+            ] {
+                match with_coordinates(found, lang, spec, &ws) {
+                    crate::lang::Resolution::External(name) => assert_eq!(name, expected),
+                    _ => panic!("{spec}: not external"),
+                }
+            }
+        }
+
+        // the crate table joins this one by itself, but only for Kotlin
+        let spec = "androidx.room.RoomDatabase";
+        let room = |lang| {
+            let found = crate::lang::Resolution::External("androidx.room".into());
+            match with_coordinates(found, lang, spec, &ws) {
+                crate::lang::Resolution::External(name) => name,
+                _ => panic!("{spec}: not external"),
+            }
+        };
+        assert_eq!(room(super::super::Lang::Kotlin), "androidx.room");
+        assert_eq!(room(super::super::Lang::Java), "androidx.room:room-runtime");
     }
 
     #[test]
@@ -4006,5 +4361,118 @@ class Reader { static String home() { return getenv("HOME"); } }"#;
 
         let sync = r#"public class Sync { @SuppressWarnings("synchronized") public static int f() { return 1; } }"#;
         assert!(!scan(sync).risks.contains_key(&Risk::Concurrency));
+    }
+
+    #[test]
+    fn regex_method_checks_require_pattern_arity() {
+        for src in [
+            "class T { boolean f(Matcher m) { return m.matches(); } }",
+            "class T { void f(List<String> xs) { xs.replaceAll(s -> s.trim()); } }",
+            "class T { String f(Matcher m, String r) { return m.replaceAll(r) + m.replaceFirst(r); } }",
+            "class T { void f(List<String> xs, String a, String b) { Collections.replaceAll(xs, a, b); } }",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::DynamicRegex), "{src}");
+            assert!(!facts.risks.contains_key(&Risk::RegexSyntax), "{src}");
+        }
+
+        for src in [
+            "class T { boolean f(String s, String pat) { return s.matches(pat); } }",
+            "class T { String f(String s, String pat, String repl) { return s.replaceAll(pat, repl); } }",
+            "class T { String f(String s, String pat, String repl) { return s.replaceFirst(pat, repl); } }",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::DynamicRegex), "{src}");
+        }
+    }
+
+    #[test]
+    fn regex_scan_skips_comments_and_unwraps_parens() {
+        for src in [
+            "class T { boolean f(Matcher m) { return m.matches(/* none */); } }",
+            "class T { String f(Matcher m, String r) { return m.replaceAll(/* replacement */ r); } }",
+            r#"class T { boolean f(String s) { return s.matches(/* plain */ "[a-z]+"); } }"#,
+            r#"class T { boolean f(String s) { return s.matches(("[a-z]+")); } }"#,
+            "class T { void f(String pat) { getPattern().compile(pat); } }",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::DynamicRegex), "{src}");
+            assert!(!facts.risks.contains_key(&Risk::RegexSyntax), "{src}");
+        }
+
+        for src in [
+            r#"class T { boolean f(String s) { return s.matches(/* digits */ "\\d+"); } }"#,
+            r#"class T { boolean f(String s) { return s.matches(("\\d+")); } }"#,
+            r#"class T { void f() { Pattern.compile(("(?=a)")); } }"#,
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::RegexSyntax), "{src}");
+            assert!(!facts.risks.contains_key(&Risk::DynamicRegex), "{src}");
+        }
+
+        for src in [
+            "import static /* re */ java.util.regex.Pattern.compile;\nclass T { void f(String pat) { compile(pat); } }",
+            "class T { void f(String pat) { java.util.regex.\n/* re */Pattern.compile(pat); } }",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::DynamicRegex), "{src}");
+        }
+    }
+
+    #[test]
+    fn ordered_map_supplier_uses_ast_and_skips_comments() {
+        for src in [
+            "import java.util.*; import java.util.stream.*; class T { void f(Stream<String> s) { s.collect(Collectors.toMap(k -> k, v -> v, (a, b) -> a, /* ordered */ LinkedHashMap::new)); } }",
+            "import java.util.*; import java.util.stream.*; class T { void f(Stream<String> s) { s.collect(Collectors.toMap(k -> k, v -> v, (a, b) -> a, () -> { return new TreeMap<>(); })); } }",
+            "import java.util.*; import java.util.function.*; import java.util.stream.*; class T { void f(Stream<String> s) { s.collect(Collectors.toMap(k -> k, v -> v, (a, b) -> a, (Supplier<Map<String, String>>) LinkedHashMap<String, String>::new)); } }",
+            "import java.util.*; import java.util.function.*; import java.util.stream.*; class T { void f(Stream<String> s) { s.collect(Collectors.toMap(k -> k, v -> v, (a, b) -> a, ((Supplier<Map<String, String>>) (() -> new TreeMap<>())))); } }",
+            "import java.util.*; import java.util.function.*; import java.util.stream.*; class T { void f(Stream<String> s) { s.collect(Collectors.groupingBy(k -> k, (Supplier<Map<String, List<String>>>) TreeMap::new, Collectors.toList())); } }",
+            "import com.google.common.collect.Maps; import java.util.stream.*; class T { void f(Stream<String> s) { s.collect(Collectors.toMap(k -> k, v -> v, (a, b) -> a, Maps::newLinkedHashMap)); } }",
+            "import com.google.common.collect.Maps; import java.util.stream.*; class T { void f(Stream<String> s) { s.collect(Collectors.groupingBy(k -> k, () -> Maps.newTreeMap(), Collectors.toList())); } }",
+            "import com.google.common.collect.Maps; import java.util.stream.*; class T { void f(Stream<String> s) { s.collect(Collectors.toMap(k -> k, v -> v, (a, b) -> a, () -> Maps.newLinkedHashMapWithExpectedSize(8))); } }",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(
+                !facts.risks.contains_key(&Risk::UnorderedIteration),
+                "{src}"
+            );
+        }
+
+        for (src, expected_lines) in [
+            (
+                "import java.util.*;\nimport java.util.stream.*;\nclass T { void f(Stream<String> s) {\n    s.collect(Collectors.toMap(k -> k, v -> v, (a, b) -> a,\n        () -> new HashMap<>() /* not TreeMap */));\n} }",
+                vec![4, 5],
+            ),
+            (
+                "import java.util.*;\nimport java.util.stream.*;\nclass T { void f(Stream<String> s) {\n    s.collect(Collectors.toMap(k -> k, v -> v, (a, b) -> a,\n        () -> new HashMap<String, TreeMap<String, Integer>>()));\n} }",
+                vec![4, 5],
+            ),
+            (
+                "import java.util.*;\nimport java.util.stream.*;\nclass T { void f(Stream<String> s) {\n    s.collect(Collectors.toMap(k -> k, v -> v, (a, b) -> a,\n        HashMap::new /* not TreeMap */));\n} }",
+                vec![4],
+            ),
+            (
+                "import com.google.common.collect.Maps;\nimport java.util.stream.*;\nclass T { void f(Stream<String> s) {\n    s.collect(Collectors.toMap(k -> k, v -> v, (a, b) -> a, Maps::newHashMap));\n} }",
+                vec![4],
+            ),
+            (
+                "class T { Object f() { return java.util./* c */Map.of(\"a\", 1); } }",
+                vec![1],
+            ),
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert_eq!(
+                facts.risks.get(&Risk::UnorderedIteration),
+                Some(&expected_lines),
+                "{src}"
+            );
+        }
     }
 }

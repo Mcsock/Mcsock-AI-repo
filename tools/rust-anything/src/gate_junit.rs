@@ -18,8 +18,7 @@ struct Report<'a> {
     failed: Vec<String>,
     #[serde(rename = "notes")]
     _notes: Vec<String>,
-    #[serde(rename = "comparison")]
-    _comparison: serde_json::Map<String, serde_json::Value>,
+    comparison: serde_json::Map<String, serde_json::Value>,
     #[serde(borrow)]
     checks: Vec<&'a RawValue>,
     #[serde(borrow)]
@@ -69,6 +68,15 @@ fn object<'a, T: Deserialize<'a>>(input: &'a str) -> Result<T> {
     serde_json::from_str(input).map_err(|_| anyhow::anyhow!("invalid or incomplete gate JSON"))
 }
 
+fn suite(input: &str) -> Result<&'static str> {
+    let report: Report<'_> = object(input)?;
+    match report.comparison.get("sandboxed") {
+        None | Some(serde_json::Value::Bool(false)) => Ok("rust-anything gate"),
+        Some(serde_json::Value::Bool(true)) => Ok("rust-anything gate --sandbox"),
+        Some(_) => anyhow::bail!("invalid gate comparison"),
+    }
+}
+
 fn checks(input: &str) -> Result<Vec<Check>> {
     let report: Report<'_> = object(input)?;
     ensure!(
@@ -112,14 +120,26 @@ fn checks(input: &str) -> Result<Vec<Check>> {
     // Only require checks the gate always emits on that path. A failed
     // build can prevent replay, and lifted crates have no bindings.
     let failed = |name: &str| report.failed.iter().any(|check| check == name);
+    let app = names.contains("app replay");
     let mut required = vec!["fmt", "clippy", "cargo test", "unsafe", "ported"];
     if names.contains("lifted") {
         let replay = [
             "build", "behavior", "api", "batch", "canary", "held-out", "coverage",
         ];
         ensure!(
-            !replay.iter().any(|id| names.contains(id)),
+            !replay.iter().any(|id| names.contains(id)) && !app,
             "mixed lifted and bound gate checks"
+        );
+    } else if app {
+        // A hand-translated port has no manifest, so gate runs its Rust checks and
+        // `app replay` instead of the source, build and recorded-case checks.
+        required.extend(["tests", "app replay"]);
+        let bound = [
+            "build", "behavior", "api", "batch", "canary", "held-out", "coverage",
+        ];
+        ensure!(
+            !bound.iter().any(|id| names.contains(id)),
+            "mixed app and bound gate checks"
         );
     } else {
         required.extend(["runtime", "spawns", "tests", "error cases", "panics"]);
@@ -187,11 +207,12 @@ fn checks(input: &str) -> Result<Vec<Check>> {
     } else if let Some(raw) = report.behavior {
         // Without a progress summary no known failures explain a shortfall.
         let behavior: Count = object(raw.get())?;
+        let check = if app { "app replay" } else { "behavior" };
         ensure!(
-            names.contains("api")
+            (app || names.contains("api"))
                 && behavior.total > 0
                 && behavior.matched <= behavior.total
-                && (behavior.matched < behavior.total) == failed("behavior"),
+                && (behavior.matched < behavior.total) == failed(check),
             "behavior counts disagree with replay"
         );
     }
@@ -222,7 +243,8 @@ pub(crate) fn write(path: &Path) -> Result<()> {
     ensure!(input.len() as u64 <= LIMIT, "gate JSON exceeds 8 MiB");
 
     // Validate the entire report before emitting even a partial test suite.
-    let checks = checks(rust_anything::lang::without_bom(&input))?;
+    let input = rust_anything::lang::without_bom(&input);
+    let (checks, suite) = (checks(input)?, suite(input)?);
     let failures = checks.iter().filter(|c| !c.passed).count();
     let skipped = |c: &Check| c.outcome.is_some_and(Outcome::skipped);
     let skips = checks.iter().filter(|c| skipped(c)).count();
@@ -230,7 +252,7 @@ pub(crate) fn write(path: &Path) -> Result<()> {
     writeln!(out, r#"<?xml version="1.0" encoding="UTF-8"?>"#)?;
     writeln!(
         out,
-        r#"<testsuite name="rust-anything gate" tests="{}" failures="{failures}" errors="0" skipped="{skips}">"#,
+        r#"<testsuite name="{suite}" tests="{}" failures="{failures}" errors="0" skipped="{skips}">"#,
         checks.len()
     )?;
     for check in checks {
@@ -303,6 +325,65 @@ mod tests {
             "progress": progress,
         })
         .to_string()
+    }
+
+    fn app_report(passed: bool) -> String {
+        let checks: Vec<Value> = [
+            "fmt",
+            "clippy",
+            "cargo test",
+            "unsafe",
+            "ported",
+            "tests",
+            "app replay",
+        ]
+        .into_iter()
+        .map(|name| {
+            json!({
+                "name": name,
+                "passed": passed || name != "app replay",
+                "detail": "x",
+                "fix": null,
+            })
+        })
+        .collect();
+        json!({
+            "schema": rust_anything::state::schema("gate"),
+            "at": "2026-12-15T00:00:00Z",
+            "port": "1",
+            "passed": passed,
+            "failed": if passed { json!([]) } else { json!(["app replay"]) },
+            "notes": [],
+            "comparison": {},
+            "checks": checks,
+            "behavior": { "matched": usize::from(passed), "total": 1 },
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn gate_junit_accepts_a_hand_translated_app_ports_report() {
+        for passed in [true, false] {
+            assert_eq!(checks(&app_report(passed)).unwrap().len(), 7);
+        }
+        let mut value: Value = serde_json::from_str(&app_report(true)).unwrap();
+        value["behavior"]["matched"] = json!(0);
+        assert!(checks(&value.to_string()).is_err());
+    }
+
+    #[test]
+    fn gate_junit_names_a_sandboxed_run_and_refuses_a_mark_it_cannot_read() {
+        let progress = json!({ "passing": 2, "known_failing": 0, "failing": 0, "total": 2 });
+        let mut value: Value = serde_json::from_str(&report(progress)).unwrap();
+        for (comparison, name) in [
+            (json!({}), "rust-anything gate"),
+            (json!({ "sandboxed": true }), "rust-anything gate --sandbox"),
+        ] {
+            value["comparison"] = comparison;
+            assert_eq!(suite(&value.to_string()).unwrap(), name);
+        }
+        value["comparison"] = json!({ "sandboxed": "yes" });
+        assert!(suite(&value.to_string()).is_err());
     }
 
     #[test]

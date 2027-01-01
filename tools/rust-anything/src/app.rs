@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, value::RawValue};
 use toml_edit::{DocumentMut, Item, Table, value};
 
 use crate::analyze::par_map;
@@ -309,6 +309,9 @@ pub(crate) struct CaseEntry {
     /// `effects`, `file <path>`.
     #[serde(default)]
     pub wild: Vec<String>,
+    /// Sorting noisy JSON changed the layout that trycmd compares as plain text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub json_layout: bool,
 }
 
 impl CaseMeta {
@@ -561,6 +564,85 @@ impl Normalizers {
         self.apply_tracked(text).0
     }
 
+    // A mask can turn a number into an unquoted [..]. On retry, keep the
+    // original values for the wildcards but sort keys as we did at record
+    // time. Validate both spellings so masking cannot hide duplicate keys.
+    fn retry_json(&self, raw: &str, sort: impl Fn(&str) -> Option<String>) -> Option<String> {
+        let original = sort(raw)?;
+        static STRING: std::sync::LazyLock<Regex> =
+            std::sync::LazyLock::new(|| Regex::new(r#""(?:[^"\\]|\\.)*""#).unwrap());
+        static ESCAPE: std::sync::LazyLock<Regex> =
+            std::sync::LazyLock::new(|| Regex::new(r"\\(?:u[0-9a-fA-F]{4}|.)").unwrap());
+        let mut keys: Vec<_> = STRING
+            .find_iter(raw)
+            .filter(|s| raw[s.end()..].trim_start().starts_with(':'))
+            .map(|s| (s.range(), s.range()))
+            .collect();
+        let mut text = raw.to_owned();
+        for pattern in &self.patterns {
+            // Later patterns must see every earlier replacement, including
+            // values. Track where the original keys land in that same text.
+            let mut matches = pattern.find_iter(&text).peekable();
+            let mut escapes = ESCAPE.find_iter(&text).peekable();
+            let mut splits_escape = |at| {
+                while escapes.next_if(|s| s.end() <= at).is_some() {}
+                escapes.peek().is_some_and(|s| s.start() < at)
+            };
+            let mut masked = String::with_capacity(text.len());
+            let mut pos = 0;
+            let mut through = |end: usize, key_start: Option<usize>| {
+                // A match from the previous value can consume the opening
+                // quote and leave an escaped quote looking like a new key.
+                let mut intact = key_start.is_none_or(|start| pos == start);
+                while let Some(m) = matches.next_if(|m| m.start() < end) {
+                    if let Some(start) = key_start {
+                        // Masking just the digits of \u0627 would break the key.
+                        if splits_escape(m.start()) || splits_escape(m.end()) {
+                            continue;
+                        }
+                        intact &= m.start() > start && m.end() < end;
+                    }
+                    masked.push_str(&text[pos..m.start()]);
+                    masked.push_str("[..]");
+                    pos = m.end();
+                }
+                // A match may already have consumed the end of this key
+                // and part of its value. Never copy that text a second time.
+                if pos < end {
+                    masked.push_str(&text[pos..end]);
+                    pos = end;
+                }
+                (masked.len(), intact)
+            };
+            // Only rewrite keys whose original quotes survived every pattern.
+            keys.retain_mut(|(_, key)| {
+                let (start, _) = through(key.start, None);
+                let (end, intact) = through(key.end, Some(key.start));
+                *key = start..end;
+                intact
+            });
+            through(text.len(), None);
+            text = masked;
+        }
+
+        // Only copy complete JSON strings back.
+        let mut retry = String::new();
+        let mut pos = 0;
+        for (key, masked) in keys {
+            let token = &text[masked];
+            if token != &raw[key.clone()] && serde_json::from_str::<String>(token).is_ok() {
+                retry.push_str(&raw[pos..key.start]);
+                retry.push_str(token);
+                pos = key.end;
+            }
+        }
+        if pos == 0 {
+            return Some(original);
+        }
+        retry.push_str(&raw[pos..]);
+        sort(&retry)
+    }
+
     /// `apply`, and whether a pattern replaced a match that holds a line break.
     fn apply_tracked(&self, text: &str) -> (String, bool) {
         let mut out = text.to_string();
@@ -627,37 +709,97 @@ impl Normalizers {
             text.to_string()
         }
     }
+
+    pub(crate) fn has_literal_wildcard(&self, bytes: &[u8]) -> bool {
+        let text = String::from_utf8_lossy(bytes);
+        if has_wildcard_text(&text) {
+            return true;
+        }
+        if !self.key_order || !text.contains("\\u") {
+            return false;
+        }
+        // Only count markers revealed by JSON decoding. Pattern replacements
+        // can insert markers themselves or leave text that is no longer JSON.
+        let applied = self.apply(&text);
+        reveals_wildcard(&applied, &self.canonical(&applied))
+    }
 }
 
-fn sort_value(v: Value) -> Value {
-    match v {
-        Value::Object(map) => {
-            let sorted: BTreeMap<String, Value> =
-                map.into_iter().map(|(k, v)| (k, sort_value(v))).collect();
-            Value::Object(sorted.into_iter().collect())
+fn reveals_wildcard(original: &str, sorted: &str) -> bool {
+    sorted.matches("[..]").count() > original.matches("[..]").count()
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum SortedJson<'a> {
+    Object(BTreeMap<String, Self>),
+    Array(Vec<Self>),
+    Integer(&'a RawValue),
+    Value(Value),
+}
+
+// Only used after parse has checked for duplicate keys and limited nesting.
+// Keep integer tokens verbatim: a Value would round large ones to f64.
+fn sort_exact(raw: &RawValue) -> Option<SortedJson<'_>> {
+    let text = raw.get();
+    Some(match text.as_bytes()[0] {
+        b'{' => {
+            let fields: BTreeMap<String, &RawValue> = serde_json::from_str(text).ok()?;
+            SortedJson::Object(
+                fields
+                    .into_iter()
+                    .map(|(key, v)| Some((key, sort_exact(v)?)))
+                    .collect::<Option<_>>()?,
+            )
         }
-        Value::Array(items) => Value::Array(items.into_iter().map(sort_value).collect()),
-        other => other,
+        b'[' => {
+            let items: Vec<&RawValue> = serde_json::from_str(text).ok()?;
+            SortedJson::Array(items.into_iter().map(sort_exact).collect::<Option<_>>()?)
+        }
+        b'-' | b'0'..=b'9' if text.len() >= 20 && !text.contains(['.', 'e', 'E']) => {
+            SortedJson::Integer(raw)
+        }
+        _ => SortedJson::Value(serde_json::from_str(text).ok()?),
+    })
+}
+
+fn has_oversized_integer(text: &str) -> bool {
+    // Only a negative integer with at least 19 digits or a positive one with
+    // at least 20 can overflow. Skip tokenizing ordinary output a second time.
+    text.as_bytes()
+        .split(|b| !b.is_ascii_digit())
+        .any(|digits| digits.len() >= 19)
+        && crate::harness::oversized_integer(text).is_some()
+}
+
+fn sorted_json(text: &str, pretty: bool) -> Option<String> {
+    if !text.trim_start().starts_with(['{', '[']) {
+        return None;
+    }
+    let mut value = crate::replay_json::parse(text.as_bytes()).ok()?;
+    let sorted = if has_oversized_integer(text) {
+        sort_exact(serde_json::from_str(text).ok()?)?
+    } else {
+        value.sort_all_objects();
+        SortedJson::Value(value)
+    };
+    if pretty {
+        serde_json::to_string_pretty(&sorted).ok()
+    } else {
+        serde_json::to_string(&sorted).ok()
     }
 }
 
 fn sort_json_text(text: &str) -> String {
-    let trimmed = text.trim();
-    if trimmed.starts_with(['{', '['])
-        && let Ok(v) = crate::replay_json::parse(trimmed.as_bytes())
-    {
-        return serde_json::to_string_pretty(&sort_value(v)).unwrap_or_default() + "\n";
+    if let Some(sorted) = sorted_json(text.trim(), true) {
+        return sorted + "\n";
     }
+    sort_json_lines(text)
+}
+
+fn sort_json_lines(text: &str) -> String {
     text.split('\n')
-        .map(|line| {
-            let t = line.trim();
-            if t.starts_with(['{', '['])
-                && let Ok(v) = crate::replay_json::parse(t.as_bytes())
-            {
-                return sort_value(v).to_string();
-            }
-            line.to_string()
-        })
+        .map(|line| sorted_json(line.trim(), false).unwrap_or_else(|| line.to_string()))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -1300,25 +1442,27 @@ pub fn cli_root_arg(root: &Path) -> String {
     }
 }
 
-/// The spellings of the case's folder that become `[CWD]`: resolved, as given, and each of those
-/// with its backslashes doubled.
+/// The spellings of the case's folder that become `[CWD]`, resolved and as given.
 fn cwd_forms(work: &Path) -> Vec<String> {
     let mut forms = vec![work.to_string_lossy().into_owned()];
     if let Ok(real) = work.canonical() {
         forms.insert(0, real.to_string_lossy().into_owned());
     }
-    with_escaped_backslashes(forms)
+    printed_path_forms(forms)
 }
 
-/// `forms`, then each one that holds a `\` with it doubled, the way a JSON string or a JS error's
-/// `path` prints a Windows path.
-fn with_escaped_backslashes(mut forms: Vec<String>) -> Vec<String> {
-    let escaped: Vec<String> = forms
-        .iter()
-        .filter(|f| f.contains('\\'))
-        .map(|f| f.replace('\\', r"\\"))
-        .collect();
-    forms.extend(escaped);
+/// JSON doubles backslashes. On Windows a program can also print separators
+/// as forward slashes. On Unix a backslash is part of the file name.
+fn printed_path_forms(mut forms: Vec<String>) -> Vec<String> {
+    forms.dedup();
+    let mut extra = Vec::new();
+    for path in forms.iter().filter(|p| p.contains('\\')) {
+        extra.push(path.replace('\\', r"\\"));
+        if cfg!(windows) {
+            extra.push(path.replace('\\', "/"));
+        }
+    }
+    forms.extend(extra);
     forms
 }
 
@@ -1329,9 +1473,56 @@ fn redact_cwd(mut text: String, forms: &[String]) -> String {
     text
 }
 
-/// The spellings of the repository's root that become `[REPO]`: resolved and as given (when it is
-/// absolute), and each of those with its backslashes doubled. A root of one component (`/`) has
-/// none: every absolute path would hold it.
+/// Match the spelling Node prints in stack frames and import.meta.url. Its
+/// pathToFileURL leaves characters such as @, + and parentheses unescaped.
+pub(crate) fn node_file_url(path: &str) -> String {
+    use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
+
+    const ESCAPE: &AsciiSet = &CONTROLS
+        .add(b' ')
+        .add(b'"')
+        .add(b'#')
+        .add(b'%')
+        .add(b'<')
+        .add(b'>')
+        .add(b'?')
+        .add(b'[')
+        .add(b'\\')
+        .add(b']')
+        .add(b'^')
+        .add(b'`')
+        .add(b'{')
+        .add(b'|')
+        .add(b'}')
+        .add(b'~');
+    #[cfg(windows)]
+    let path = &path.replace('\\', "/");
+    #[cfg(windows)]
+    let path = {
+        // canonical() keeps the verbatim prefix on network shares. Node
+        // puts the server in the URL authority, outside the escaped path.
+        let unc = path
+            .strip_prefix("//?/UNC/")
+            .or_else(|| path.strip_prefix("//").filter(|s| !s.starts_with("?/")));
+        if let Some((server, rest)) = unc.and_then(|s| s.split_once('/')) {
+            let host = if server.eq_ignore_ascii_case("localhost") {
+                String::new()
+            } else {
+                server.to_ascii_lowercase()
+            };
+            return format!("file://{host}/{}", utf8_percent_encode(rest, ESCAPE));
+        }
+        path.strip_prefix("//?/").unwrap_or(path)
+    };
+    let prefix = if path.starts_with('/') {
+        "file://"
+    } else {
+        "file:///"
+    };
+    format!("{prefix}{}", utf8_percent_encode(path, ESCAPE))
+}
+
+/// The spellings of the repository's root that become `[REPO]`, resolved and as given when absolute.
 pub(crate) fn repo_forms(repo: &Path) -> Vec<String> {
     let mut forms = Vec::new();
     if let Ok(real) = repo.canonical() {
@@ -1340,9 +1531,15 @@ pub(crate) fn repo_forms(repo: &Path) -> Vec<String> {
     if repo.is_absolute() {
         forms.push(repo.to_string_lossy().into_owned());
     }
-    forms.retain(|f| Path::new(f).components().count() > 1);
+    // A filesystem root would match every path on it. A Windows drive root
+    // has two components (prefix and separator) but still has no parent.
+    forms.retain(|f| Path::new(f).parent().is_some());
     forms.dedup();
-    with_escaped_backslashes(forms)
+    // Match the complete local URL. Accepting a slash before a bare path
+    // would also replace it inside unrelated URLs and longer paths.
+    let urls: Vec<_> = forms.iter().map(|f| node_file_url(f)).collect();
+    forms.extend(urls);
+    printed_path_forms(forms)
 }
 
 /// `text` with each of `forms` that stands as a whole path (not part of a longer name, such as
@@ -1356,14 +1553,36 @@ pub(crate) fn redact_repo(text: &str, forms: &[String]) -> String {
         }
         let mut out = String::with_capacity(text.len());
         let mut rest = text.as_str();
+        let file_url = form.starts_with("file://");
+        let replacement = if file_url { "file:///[REPO]" } else { "[REPO]" };
         while let Some(at) = rest.find(form.as_str()) {
             let before = rest[..at].chars().last().or_else(|| out.chars().last());
-            let after = rest[at + form.len()..].chars().next();
+            let tail = &rest[at + form.len()..];
             out.push_str(&rest[..at]);
-            let whole = !before.is_some_and(|c| name_char(c) || matches!(c, '.' | '/' | '\\'))
-                && !after.is_some_and(name_char);
-            out.push_str(if whole { "[REPO]" } else { form });
-            rest = &rest[at + form.len()..];
+            let continues_name = if file_url {
+                // A URL can continue a directory name with escaped bytes (app%20copy).
+                !tail.is_empty()
+                    && !tail.starts_with(['/', '?', '#', '"'])
+                    && !tail.starts_with(char::is_whitespace)
+            } else if let Some(suffix) = tail.strip_prefix("...") {
+                // An ellipsis can introduce progress text ("app...done"). A separator
+                // after the same name still identifies a sibling ("app...backup/x").
+                suffix
+                    .trim_start_matches(|c| name_char(c) || matches!(c, '.' | '@'))
+                    .starts_with(['/', '\\'])
+            } else {
+                // A parallel workspace such as app@2 is a sibling too.
+                tail.trim_start_matches(['.', '@']).starts_with(name_char)
+            };
+            let embedded = before.is_some_and(|c| {
+                name_char(c) || matches!(c, '.' | '/' | '\\') || (file_url && c == '+')
+            });
+            out.push_str(if embedded || continues_name {
+                form
+            } else {
+                replacement
+            });
+            rest = tail;
         }
         out.push_str(rest);
         text = out;
@@ -1874,6 +2093,115 @@ fn read_input_file(candidates: &[PathBuf]) -> Option<Vec<u8>> {
         .and_then(|p| std::fs::read(p).ok())
 }
 
+// What bash's echo writes, without running a command from the docs.
+fn echo_stdin(args: &[String]) -> Option<Vec<u8>> {
+    let is_option = |w: &&String| {
+        w.len() > 1 && w.starts_with('-') && w[1..].chars().all(|c| "neE".contains(c))
+    };
+    let options: String = args.iter().take_while(is_option).map(|w| &w[1..]).collect();
+    let text = args[args.iter().take_while(is_option).count()..].join(" ");
+    let escapes = options.rfind('e') > options.rfind('E');
+    let mut out = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let next = match c {
+            '\\' if escapes => chars.next(),
+            _ => None,
+        };
+        let Some(kind) = next else {
+            out.extend(c.to_string().bytes());
+            continue;
+        };
+        let (radix, most) = match kind {
+            '0' => (8, 3),
+            'x' => (16, 2),
+            'u' => (16, 4),
+            'U' => (16, 8),
+            _ => (0, 0),
+        };
+        let mut digits = String::new();
+        while digits.len() < most {
+            let Some(d) = chars.next_if(|d| d.is_digit(radix)) else {
+                break;
+            };
+            digits.push(d);
+        }
+        match kind {
+            'c' => return Some(out),
+            'a' => out.push(7),
+            'b' => out.push(8),
+            'e' | 'E' => out.push(27),
+            'f' => out.push(12),
+            'n' => out.push(b'\n'),
+            'r' => out.push(b'\r'),
+            't' => out.push(b'\t'),
+            'v' => out.push(11),
+            '\\' => out.push(b'\\'),
+            '0' if digits.is_empty() => out.push(0),
+            _ if digits.is_empty() => out.extend(format!("\\{kind}").bytes()),
+            _ => {
+                let value = u32::from_str_radix(&digits, radix).ok()?;
+                match kind {
+                    'u' | 'U' => out.extend(char::from_u32(value)?.to_string().bytes()),
+                    _ => out.push(value as u8),
+                }
+            }
+        }
+    }
+    if !options.contains('n') {
+        out.push(b'\n');
+    }
+    Some(out)
+}
+
+// Interpret a small subset of printf without running a command from the docs.
+// Only the format interprets escapes. A %s argument supplies literal bytes.
+fn printf_stdin(args: &[String]) -> Option<Vec<u8>> {
+    let (format, mut values) = match args {
+        [end, format, values @ ..] if end == "--" => (format, values),
+        [format, values @ ..] if !format.starts_with('-') || format == "-" => (format, values),
+        _ => return None,
+    };
+    let mut out = Vec::new();
+    loop {
+        let before = values.len();
+        let mut bytes = format.bytes().peekable();
+        while let Some(byte) = bytes.next() {
+            let part: &[u8] = match byte {
+                b'\\' => match bytes.next()? {
+                    b'\\' => b"\\",
+                    b'n' => b"\n",
+                    b'r' => b"\r",
+                    b't' => b"\t",
+                    b'0' if !bytes.peek().is_some_and(u8::is_ascii_digit) => b"\0",
+                    _ => return None,
+                },
+                b'%' => match bytes.next()? {
+                    b'%' => b"%",
+                    b's' => match values.split_first() {
+                        Some((value, rest)) => {
+                            values = rest;
+                            value.as_bytes()
+                        }
+                        None => b"",
+                    },
+                    _ => return None,
+                },
+                _ => std::slice::from_ref(&byte),
+            };
+            // Reusing a long format for many short arguments can expand a
+            // single line beyond the limit for input files.
+            if part.len() > MAX_INPUT_FILE as usize - out.len() {
+                return None;
+            }
+            out.extend_from_slice(part);
+        }
+        if values.is_empty() || values.len() == before {
+            return Some(out);
+        }
+    }
+}
+
 fn parse_example(
     line: &str,
     names: &[String],
@@ -1895,23 +2223,8 @@ fn parse_example(
         [i] if toks[*i].text == "|" => {
             let feed = words(&toks[..*i]);
             let stdin = match feed.first().map(String::as_str) {
-                Some("echo") => {
-                    let newline = feed.get(1).map(String::as_str) != Some("-n");
-                    let text: Vec<&str> = feed[1..]
-                        .iter()
-                        .map(String::as_str)
-                        .filter(|w| !matches!(*w, "-n" | "-e"))
-                        .collect();
-                    let mut text = text.join(" ");
-                    if newline {
-                        text.push('\n');
-                    }
-                    text.into_bytes()
-                }
-                Some("printf") if feed.len() == 2 => feed[1]
-                    .replace("\\n", "\n")
-                    .replace("\\t", "\t")
-                    .into_bytes(),
+                Some("echo") => echo_stdin(&feed[1..])?,
+                Some("printf") => printf_stdin(&feed[1..])?,
                 Some("cat") if feed.len() == 2 => lookup(&feed[1])?,
                 _ => return None,
             };
@@ -2628,6 +2941,7 @@ struct Recorded {
     noise: Vec<(String, NoiseKind)>,
     /// The outputs in which a normalizer replaced a match that holds a line break.
     across: Vec<String>,
+    json_layout: bool,
     unstable: bool,
 }
 
@@ -2659,18 +2973,129 @@ fn same_lines_any_order(a: &str, b: &str) -> bool {
     la == lb
 }
 
+fn same_json_shape(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|w| same_json_shape(v, w)))
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(v, w)| same_json_shape(v, w))
+        }
+        _ => !a.is_object() && !b.is_object() && !a.is_array() && !b.is_array(),
+    }
+}
+
+// In two pretty-printed documents of the same shape, each line has a fixed
+// position. A text diff could align repeated values at different array indices
+// or turn the whole contents of an object into a single "..." wildcard.
+fn merge_sorted_json(a: &str, b: &str) -> Option<String> {
+    if !a.starts_with(['{', '['])
+        || !same_json_shape(
+            &crate::replay_json::parse(a.as_bytes()).ok()?,
+            &crate::replay_json::parse(b.as_bytes()).ok()?,
+        )
+    {
+        return None;
+    }
+    let mut merged = String::new();
+    for (x, y) in a.lines().zip(b.lines()) {
+        if x == y {
+            merged.push_str(x);
+        } else {
+            merged.push_str(&merge_line(x, y));
+        }
+        merged.push('\n');
+    }
+    Some(merged)
+}
+
+// Expanded rows could also be the output of a program printing several
+// multi-line documents. Only a JSON Lines recording requires one per line.
+// A literal [..] is already reserved in outputs that contain noise.
+const JSON_LINES_TEMPLATE: &str = "// rust-anything: JSON Lines with [..] wildcards\n";
+
+fn pretty_json_lines(text: &str) -> Option<String> {
+    let mut output = String::new();
+    for row in text.split_inclusive('\n') {
+        output.push_str(&sorted_json(row.trim(), true)?);
+        if row.ends_with('\n') {
+            output.push('\n');
+        }
+    }
+    Some(output)
+}
+
+fn merge_json_output(a: &str, b: &str) -> Option<(String, NoiseKind)> {
+    if let Some(doc) = merge_sorted_json(a, b) {
+        return Some((doc, NoiseKind::Values));
+    }
+    if !a.starts_with(['{', '[']) || a.ends_with('\n') != b.ends_with('\n') {
+        return None;
+    }
+    let count = a.lines().count();
+    if count < 2 || count != b.lines().count() || !a.lines().all(|row| row.starts_with(['{', '[']))
+    {
+        return None;
+    }
+    // Key order can conceal a permutation from the raw line comparison.
+    if same_lines_any_order(a, b) && a.lines().all(|row| sorted_json(row, false).is_some()) {
+        return Some((a.to_owned(), NoiseKind::Order));
+    }
+    // A wildcard in a compact row can swallow adjacent fields. Give each
+    // value its own line and check the shape of every pair of rows.
+    let mut merged = String::from(JSON_LINES_TEMPLATE);
+    for (x, y) in a.lines().zip(b.lines()) {
+        merged.push_str(&merge_sorted_json(
+            &sorted_json(x, true)?,
+            &sorted_json(y, true)?,
+        )?);
+    }
+    if !a.ends_with('\n') {
+        merged.pop();
+    }
+    Some((merged, NoiseKind::Values))
+}
+
 pub(crate) fn settle_text(
     norm: &Normalizers,
     a: &[u8],
     b: &[u8],
 ) -> (Vec<u8>, Option<NoiseKind>, bool) {
+    settle_text_tracked(norm, a, b, &mut false)
+}
+
+fn settle_text_tracked(
+    norm: &Normalizers,
+    a: &[u8],
+    b: &[u8],
+    json_layout: &mut bool,
+) -> (Vec<u8>, Option<NoiseKind>, bool) {
     match (std::str::from_utf8(a), std::str::from_utf8(b)) {
         (Ok(a), Ok(b)) => {
             let (a, b) = (norm.apply(a), norm.apply(b));
-            if a == b || (norm.key_order && norm.canonical(&a) == norm.canonical(&b)) {
+            if a == b {
+                return (a.into_bytes(), None, false);
+            }
+            // A wildcard in place of a number is no longer valid JSON. Merge in
+            // replay's layout while both runs can still be parsed and sorted.
+            let sorted = norm
+                .key_order
+                .then(|| (norm.canonical(&a), norm.canonical(&b)));
+            if sorted.as_ref().is_some_and(|(x, y)| x == y) {
                 (a.into_bytes(), None, false)
             } else if same_lines_any_order(&a, &b) {
                 (a.into_bytes(), Some(NoiseKind::Order), false)
+            } else if let Some((x, y)) = sorted
+                && let Some((merged, kind)) = merge_json_output(&x, &y)
+            {
+                if kind == NoiseKind::Order {
+                    return (a.into_bytes(), Some(kind), false);
+                }
+                *json_layout |=
+                    !text_matches(&merged, &a, None) || !text_matches(&merged, &b, None);
+                (merged.into_bytes(), Some(kind), false)
             } else {
                 let merged = merge_noise(&a, &b);
                 let kind = if merged.split('\n').any(|l| l == "...") {
@@ -2709,11 +3134,12 @@ fn settle(norm: &Normalizers, case: &Case, one: &Run, two: &Run) -> Recorded {
     let binary = [&one.stdout, &one.stderr, &two.stdout, &two.stderr]
         .iter()
         .any(|bytes| std::str::from_utf8(bytes).is_err());
-    let settle_stream = |a: &[u8], b: &[u8]| {
+    let mut json_layout = false;
+    let mut settle_stream = |a: &[u8], b: &[u8]| {
         if binary {
             (a.to_vec(), (a != b).then_some(NoiseKind::Values))
         } else {
-            let (bytes, noise, _) = settle_text(norm, a, b);
+            let (bytes, noise, _) = settle_text_tracked(norm, a, b, &mut json_layout);
             (bytes, noise)
         }
     };
@@ -2755,7 +3181,7 @@ fn settle(norm: &Normalizers, case: &Case, one: &Run, two: &Run) -> Recorded {
         let (bytes, file_noise, file_bin) = if norm.dumped(path) {
             (a.clone(), None, true)
         } else {
-            settle_text(norm, a, b)
+            settle_text_tracked(norm, a, b, &mut json_layout)
         };
         if !file_bin && norm.crosses_lines(a, b) {
             across.push(format!("file {}", path.display()));
@@ -2776,6 +3202,7 @@ fn settle(norm: &Normalizers, case: &Case, one: &Run, two: &Run) -> Recorded {
         binary,
         noise,
         across,
+        json_layout,
         unstable,
     }
 }
@@ -3702,7 +4129,7 @@ fn record_locked(opts: &RecordOptions, repo: &Path) -> Result<RecordOutcome> {
         }
         let rec = settle(&norm, case, &one, &two);
         literal.extend(
-            literal_wildcards(case, &one, &two, &rec)
+            literal_wildcards(&norm, case, &one, &two, &rec)
                 .into_iter()
                 .map(|field| format!("{name} ({field})")),
         );
@@ -3800,6 +4227,7 @@ fn record_locked(opts: &RecordOptions, repo: &Path) -> Result<RecordOutcome> {
             name.clone(),
             CaseEntry {
                 digest: case_digest(&dir, name),
+                json_layout: rec.json_layout,
                 wild: rec
                     .noise
                     .iter()
@@ -3856,8 +4284,14 @@ fn record_locked(opts: &RecordOptions, repo: &Path) -> Result<RecordOutcome> {
 
 /// Fields of a case where the original printed wildcard syntax itself and its two runs also
 /// differ, so the recording could not tell the original's text from its own wildcards.
-fn literal_wildcards(case: &Case, one: &Run, two: &Run, rec: &Recorded) -> Vec<String> {
-    let text = |bytes: &[u8]| has_wildcard_text(&String::from_utf8_lossy(bytes));
+fn literal_wildcards(
+    norm: &Normalizers,
+    case: &Case,
+    one: &Run,
+    two: &Run,
+    rec: &Recorded,
+) -> Vec<String> {
+    let text = |bytes: &[u8]| norm.has_literal_wildcard(bytes);
     let (w1, w2) = (one.written(case), two.written(case));
     rec.noise
         .iter()
@@ -4550,6 +4984,58 @@ pub(crate) fn compare(
     compare_with(norm, expected, actual, binary, unordered, true)
 }
 
+// Patterns ran before the recorder added JSON indentation. Running them on
+// the template can turn stable fields into wildcards or erase line breaks.
+fn comparison_texts(
+    norm: &Normalizers,
+    text: &str,
+    raw: &str,
+    wild: bool,
+    unordered: bool,
+) -> (String, String, bool) {
+    let actual = norm.apply(raw);
+    let json_template = norm.key_order && wild && !unordered && has_wildcard_text(text);
+    if json_template && let Some(rows) = text.strip_prefix(JSON_LINES_TEMPLATE) {
+        return match pretty_json_lines(&actual) {
+            Some(output) => (rows.to_owned(), output, false),
+            None => (text.to_owned(), actual, true),
+        };
+    }
+    if json_template
+        && (text.starts_with("{\n") && text.ends_with("}\n")
+            || text.starts_with("[\n") && text.ends_with("]\n"))
+    {
+        let (template, output, retry_raw) = if let Some(sorted) = sorted_json(actual.trim(), true) {
+            // Older templates with quoted wildcards may need sorting. An
+            // unquoted wildcard in a pretty document needs its saved layout.
+            (
+                sorted_json(text.trim(), true).map(|s| s + "\n"),
+                sorted + "\n",
+                false,
+            )
+        } else {
+            // A pattern can mask a number before either run is sorted. In
+            // that case replay sorts individual JSON lines on both sides.
+            (
+                Some(sort_json_lines(text)),
+                sort_json_lines(&actual),
+                actual != raw && !has_line_wildcard(text),
+            )
+        };
+        // Older recorders also allowed escaped literal markers.
+        let expected = template
+            .filter(|sorted| !reveals_wildcard(text, sorted))
+            .unwrap_or_else(|| text.to_owned());
+        (expected, output, retry_raw)
+    } else {
+        (
+            norm.canonical(&norm.apply(text)),
+            norm.canonical(&actual),
+            false,
+        )
+    }
+}
+
 /// `compare`, where `wild` says whether `[..]` and `...` lines in `expected` are wildcards (the
 /// recording's own noise) or text the original printed.
 pub(crate) fn compare_with(
@@ -4560,10 +5046,11 @@ pub(crate) fn compare_with(
     unordered: bool,
     wild: bool,
 ) -> Option<String> {
-    if !binary && let (Ok(e), Ok(a)) = (std::str::from_utf8(expected), std::str::from_utf8(actual))
+    if !binary
+        && let (Ok(template), Ok(raw)) =
+            (std::str::from_utf8(expected), std::str::from_utf8(actual))
     {
-        let e = norm.canonical(&norm.apply(e));
-        let a = norm.canonical(&norm.apply(a));
+        let (e, a, retry_raw) = comparison_texts(norm, template, raw, wild, unordered);
         let (e, a) = if wild {
             (e, a)
         } else {
@@ -4586,7 +5073,24 @@ pub(crate) fn compare_with(
                 render_diff(&el.join("\n"), &al.join("\n"), tol)
             )));
         }
+        if retry_raw && let Some(rows) = template.strip_prefix(JSON_LINES_TEMPLATE) {
+            // Keep the unmasked values out of the diagnostic.
+            let Some(output) = norm.retry_json(raw, pretty_json_lines) else {
+                return Some("expected one JSON object or array per line\n".to_owned());
+            };
+            return (!text_matches(rows, &output, tol))
+                .then(|| "JSON Lines values differ after normalization\n".to_owned());
+        }
         if text_matches(&e, &a, tol) {
+            return None;
+        }
+        // A changing number may first match a pattern on replay. Masking it
+        // breaks JSON parsing, but the saved wildcard can match the number
+        // directly. Keep the unmasked text out of mismatch reports.
+        if retry_raw
+            && let Some(sorted) = norm.retry_json(raw, |s| sorted_json(s.trim(), true))
+            && text_matches(template, &(sorted + "\n"), tol)
+        {
             return None;
         }
         let diff = shown(render_diff(&e, &a, tol));
@@ -4660,12 +5164,8 @@ fn line_ending_cause(expected: &str, actual: &str) -> Option<String> {
 
 /// Two texts that hold the same JSON object or array, written differently.
 fn same_json(expected: &str, actual: &str) -> bool {
-    let parse = |text: &str| {
-        crate::replay_json::parse(text.as_bytes())
-            .ok()
-            .filter(|v| v.is_object() || v.is_array())
-    };
-    expected != actual && parse(expected).is_some_and(|e| parse(actual) == Some(e))
+    expected != actual
+        && sorted_json(expected, false).is_some_and(|e| sorted_json(actual, false) == Some(e))
 }
 
 /// What a JSON output that differs only in how it is written is told, above its diff.
@@ -4691,8 +5191,7 @@ fn locate_in_text(
             ..At::new("binary")
         };
     };
-    let e = norm.canonical(&norm.apply(e));
-    let a = norm.canonical(&norm.apply(a));
+    let (e, a, _) = comparison_texts(norm, e, a, wild, unordered);
     if !unordered && same_json(&e, &a) {
         return At {
             expected_len: Some(e.chars().count()),
@@ -4708,6 +5207,8 @@ fn locate_in_text(
         )
         && structured(&ej)
         && structured(&aj)
+        && !has_oversized_integer(&e)
+        && !has_oversized_integer(&a)
     {
         return crate::mismatch::locate_in_with(&ej, &aj, wild);
     }
@@ -4812,6 +5313,26 @@ pub struct PassingBuild {
     pub passed: usize,
     pub total: usize,
     pub at: String,
+    #[serde(default)]
+    pub built_by_gate: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tested: Option<Tested>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tested {
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lockfile: Option<String>,
+    pub files: String,
+}
+
+impl Tested {
+    pub(crate) fn is_still(&self, now: &Tested) -> bool {
+        self.code == now.code
+            && self.files == now.files
+            && (self.lockfile.is_none() || self.lockfile == now.lockfile)
+    }
 }
 
 /// The crate at `rust/` of a port translated by hand and checked against the app's recorded
@@ -4836,9 +5357,19 @@ pub fn port_crate(repo: &Path) -> Option<PathBuf> {
     .then_some(krate)
 }
 
+pub fn tested(opts: &ReplayOptions) -> Option<Tested> {
+    let build = opts.build.filter(|_| opts.case.is_none())?;
+    crate::port_build::tested(opts.repo, &port_crate(opts.repo)?, build)
+}
+
 /// Saves the build of a full replay that passed every case, when the repository is a port
 /// translated by hand ([`port_crate`]). Where it was saved.
-pub fn save_passing_build(opts: &ReplayOptions, outcome: &ReplayOutcome) -> Option<PathBuf> {
+pub fn save_passing_build(
+    opts: &ReplayOptions,
+    outcome: &ReplayOutcome,
+    tested: Option<Tested>,
+    built_by_gate: bool,
+) -> Option<PathBuf> {
     let build = opts.build?;
     if opts.case.is_some()
         || outcome.selection.is_some()
@@ -4848,13 +5379,32 @@ pub fn save_passing_build(opts: &ReplayOptions, outcome: &ReplayOutcome) -> Opti
         return None;
     }
     let krate = port_crate(opts.repo)?;
+    if crate::port_build::runs_original(opts.repo, &shell_split(build).ok()?, &recorded(opts.repo))
+    {
+        return None;
+    }
+    if let Some(then) = &tested
+        && crate::port_build::tested(opts.repo, &krate, build)?.files != then.files
+    {
+        return None;
+    }
     let saved = PassingBuild {
         build: build.to_string(),
         passed: outcome.passed,
         total: outcome.total,
         at: crate::state::now(),
+        built_by_gate,
+        tested,
     };
+    crate::state::keep_results_from_git(&krate);
     crate::state::save_result(&krate, PASSING_BUILD, &saved).then(|| krate.join(PASSING_BUILD))
+}
+
+pub(crate) fn recorded(repo: &Path) -> Vec<String> {
+    Config::load(repo)
+        .ok()
+        .flatten()
+        .map_or_else(Vec::new, |config| config.run)
 }
 
 /// The build [`save_passing_build`] saved for the crate `crate_dir`.
@@ -5613,12 +6163,24 @@ pub(crate) fn read_inputs_for_test(path: &Path) -> Result<Vec<TestInput>> {
         .collect())
 }
 
+fn check_build_is_current(opts: &ReplayOptions) -> Result<()> {
+    match opts
+        .build
+        .and_then(|build| crate::port_build::out_of_date(opts.repo, build))
+    {
+        Some(why) => bail!("{why}"),
+        None => Ok(()),
+    }
+}
+
 pub fn replay(opts: &ReplayOptions) -> Result<ReplayOutcome> {
+    check_build_is_current(opts)?;
     write_report(replay_unwritten(opts)?)
 }
 
 /// `replay` with `--redact`: the report is only ever written as shapes.
 pub fn replay_redacted(opts: &ReplayOptions) -> Result<ReplayOutcome> {
+    check_build_is_current(opts)?;
     redacted(replay_unwritten(opts)?)
 }
 
@@ -5627,6 +6189,23 @@ pub(crate) fn write_report(outcome: ReplayOutcome) -> Result<ReplayOutcome> {
     std::fs::write(&outcome.report, report_markdown(&outcome))
         .with_context(|| format!("writing {}", outcome.report.display()))?;
     Ok(outcome)
+}
+
+pub(crate) fn write_report_if_news(outcome: ReplayOutcome) -> Result<ReplayOutcome> {
+    fn result(report: &str) -> Vec<&str> {
+        report
+            .lines()
+            .filter(|line| !line.starts_with("Build: "))
+            .collect()
+    }
+    if outcome.failures.is_empty()
+        && std::fs::read_to_string(&outcome.report).map_or(true, |old| {
+            result(&old) == result(&report_markdown(&outcome))
+        })
+    {
+        return Ok(outcome);
+    }
+    write_report(outcome)
 }
 
 /// The outcome as shapes only (`--redact`), its report written again from them.
@@ -5694,6 +6273,7 @@ fn replay_cases(opts: &ReplayOptions) -> Result<ReplayOutcome> {
         }
     };
     ensure!(!command.is_empty(), "the build command is empty");
+    crate::port_build::compile_first(&repo, &command);
     let config = config.unwrap_or_else(|| Config::new("app"));
     let norm = Normalizers::new(&config)?;
     let timeout_secs = opts.timeout_secs.unwrap_or(config.timeout_secs);
@@ -5950,6 +6530,7 @@ mod tests {
             binary: false,
             noise: Vec::new(),
             across: Vec::new(),
+            json_layout: false,
             unstable: false,
         };
 
@@ -6573,7 +7154,7 @@ mod tests {
     #[test]
     fn the_case_folder_is_redacted_where_a_program_escapes_its_backslashes() {
         let work = r"C:\Users\me\AppData\Local\Temp\rust-anything-app-run-4242-7\cwd";
-        let forms = with_escaped_backslashes(vec![work.to_string()]);
+        let forms = printed_path_forms(vec![work.to_string()]);
         // Node's ENOENT error: the message has the plain path, the `path` field the escaped one.
         let stderr = format!(
             "Error: ENOENT: no such file or directory, open '{work}\\notes.txt'\n  path: '{}\\\\notes.txt'\n",
@@ -6590,7 +7171,7 @@ mod tests {
         assert_eq!(redact_cwd(other.clone(), &forms), other);
 
         let posix = "/tmp/rust-anything-app-run-4242-7/cwd";
-        let forms = with_escaped_backslashes(vec![posix.to_string()]);
+        let forms = printed_path_forms(vec![posix.to_string()]);
         assert_eq!(forms, [posix]);
         assert_eq!(
             redact_cwd(format!("open '{posix}/notes.txt'"), &forms),
@@ -6611,6 +7192,15 @@ mod tests {
         let redacted = redact_cwd(format!("{shown}\n{{\"cwd\":\"{doubled}\"}}\n"), &forms);
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(redacted, "[CWD]\n{\"cwd\":\"[CWD]\"}\n");
+        let forward = format!(r#"{{"cwd":"{}"}}"#, shown.replace('\\', "/"));
+        assert_eq!(
+            redact_cwd(forward.clone(), &forms),
+            if cfg!(windows) {
+                r#"{"cwd":"[CWD]"}"#
+            } else {
+                &forward
+            }
+        );
     }
 
     #[test]
@@ -7404,6 +7994,347 @@ mod tests {
     }
 
     #[test]
+    fn key_order_records_noise_in_the_form_replay_compares() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        let first = br#"{"id":1,"nonce":101}"#;
+        for second in [r#"{"id":1,"nonce":102}"#, r#"{ "nonce": 102, "id": 1 }"#] {
+            let (recorded, noise, binary) = settle_text(&norm, first, second.as_bytes());
+            assert_eq!(noise, Some(NoiseKind::Values));
+            let replay = |actual: &[u8]| compare(&norm, &recorded, actual, binary, false);
+            assert_eq!(replay(first), None);
+            assert_eq!(replay(br#"{"nonce":103,"id":1}"#), None);
+            assert!(replay(br#"{"nonce":103,"id":2}"#).is_some());
+        }
+        let reordered = br#"{"nonce":101,"id":1}"#;
+        assert_eq!(
+            settle_text(&norm, first, reordered),
+            (first.to_vec(), None, false)
+        );
+
+        let (recorded, _, _) = settle_text(&norm, br#"[{"n":1},[]]"#, br#"[{"n":2},[]]"#);
+        assert_eq!(
+            compare(&norm, &recorded, br#"[{"n":3},[]]"#, false, false),
+            None
+        );
+        assert!(compare(&norm, &recorded, br#"[{"n":3},{}]"#, false, false).is_some());
+    }
+
+    #[test]
+    fn key_order_records_changing_numbers_in_json_lines() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        for ending in ["", "\n"] {
+            let rows = |s: &str| format!("{s}\n{{\"ok\":true}}{ending}");
+            let first = rows(r#"{"n":1,"id":7}"#);
+            let second = rows(r#"{"n":2,"id":7}"#);
+            let mut layout = false;
+            let (recorded, noise, _) =
+                settle_text_tracked(&norm, first.as_bytes(), second.as_bytes(), &mut layout);
+            assert_eq!(noise, Some(NoiseKind::Values));
+            let replay = |s: &str| compare(&norm, &recorded, s.as_bytes(), false, false);
+            assert_eq!(replay(&first), None);
+            assert_eq!(replay(&second), None);
+            assert_eq!(replay(&rows(r#"{ "id": 7, "n": 3 }"#)), None);
+            assert!(layout);
+            assert!(replay(&rows(r#"{"n":3,"id":8}"#)).is_some());
+            assert!(replay(&rows(r#"{"n":3,"id":7,"z":0}"#)).is_some());
+            assert!(replay(&first.replace("true", "false")).is_some());
+            let expanded =
+                format!("{{\n  \"id\": 7,\n  \"n\": 1\n}}\n{{\n  \"ok\": true\n}}{ending}");
+            assert!(replay(&expanded).is_some());
+            assert!(replay(&first.replace('\n', "\n{}\n")).is_some());
+            assert!(replay(&format!("{first}\n")).is_some());
+        }
+    }
+
+    #[test]
+    fn key_order_retries_when_a_pattern_spans_a_key_and_its_value() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        norm.patterns
+            .push(Regex::new(r#""n":[0-9]{10}|time[0-9]+"#).unwrap());
+        for suffix in ["", "\n{}\n"] {
+            for key in ["id", "time1"] {
+                let output =
+                    |id, n| format!(r#"{{"id":{id},"n":{n},"{key}x":3}}{suffix}"#).into_bytes();
+                let (recorded, _, _) = settle_text(&norm, &output(7, 1), &output(7, 2));
+                let replay = |id| compare(&norm, &recorded, &output(id, 1700000001), false, false);
+                assert_eq!(replay(7), None);
+                assert!(replay(8).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn key_order_retry_does_not_turn_an_escaped_quote_into_a_key_delimiter() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        norm.patterns
+            .push(Regex::new(r#"1700000001,"prefix\\"#).unwrap());
+        for suffix in ["", "\n{}\n"] {
+            let output = |row: &str| format!("{row}{suffix}").into_bytes();
+            let a = output(r#"{"a":1,"other":7}"#);
+            let b = output(r#"{"a":2,"other":7}"#);
+            let (recorded, _, _) = settle_text(&norm, &a, &b);
+            let changed = output(r#"{"a":1700000001,"prefix\"other":7}"#);
+            assert!(compare(&norm, &recorded, &changed, false, false).is_some());
+        }
+
+        // Keep the full key and still apply a later mask to its neighbor.
+        norm.patterns.push(Regex::new("time[0-9]+").unwrap());
+        for suffix in ["", "\n{}\n"] {
+            let output = |row: &str| format!("{row}{suffix}").into_bytes();
+            let a = output(r#"{"a":1,"prefix\"other":7,"time1":8}"#);
+            let b = output(r#"{"a":2,"prefix\"other":7,"time1":8}"#);
+            let (recorded, _, _) = settle_text(&norm, &a, &b);
+            let actual = output(r#"{"a":1700000001,"prefix\"other":7,"time2":8}"#);
+            assert_eq!(compare(&norm, &recorded, &actual, false, false), None);
+        }
+    }
+
+    #[test]
+    fn key_order_retry_preserves_escapes_in_keys() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        norm.patterns
+            .push(Regex::new("time[0-9]+|[0-9]{4,}").unwrap());
+        for suffix in ["", "\n{}\n"] {
+            let output = |row: &str| format!("{row}{suffix}").into_bytes();
+            let a = output(r#"{"ا":7,"n":1}"#);
+            let b = output(r#"{"ا":7,"n":2}"#);
+            let (recorded, _, _) = settle_text(&norm, &a, &b);
+            let replay = |row: &str| compare(&norm, &recorded, &output(row), false, false);
+            assert_eq!(replay(r#"{"ا":7,"n":1700000001}"#), None);
+            assert_eq!(replay(r#"{"\u0627":7,"n":1700000001}"#), None);
+            assert!(replay(r#"{"\u0627":8,"n":1700000001}"#).is_some());
+
+            let a = output(r#"{"time1ا":7,"id":8,"n":1}"#);
+            let b = output(r#"{"time1ا":7,"id":8,"n":2}"#);
+            let (recorded, _, _) = settle_text(&norm, &a, &b);
+            let actual = output(r#"{"time2\u0627":7,"id":8,"n":1700000001}"#);
+            assert_eq!(compare(&norm, &recorded, &actual, false, false), None);
+        }
+    }
+
+    #[test]
+    fn key_order_retry_keeps_the_order_of_patterns() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        norm.patterns.push(Regex::new("trigger").unwrap());
+        norm.patterns
+            .push(Regex::new("trigger.*?time[0-9]+|time[0-9]+|[0-9]{10}").unwrap());
+        for suffix in ["", "\n{}\n"] {
+            let output = |row: &str| format!("{row}{suffix}").into_bytes();
+            let a = output(r#"{"x":"trigger","time1a":7,"time1b":8,"z":1}"#);
+            let b = output(r#"{"x":"trigger","time1a":7,"time1b":8,"z":2}"#);
+            let (recorded, _, _) = settle_text(&norm, &a, &b);
+            let replay = |row: &str| compare(&norm, &recorded, &output(row), false, false);
+            assert_eq!(
+                replay(r#"{"x":"trigger","time2a":7,"time2b":8,"z":1700000001}"#),
+                None
+            );
+            assert!(replay(r#"{"x":"trigger","time2a":8,"time2b":7,"z":1700000001}"#).is_some());
+        }
+    }
+
+    #[test]
+    fn key_order_keeps_masked_json_keys_on_a_numeric_retry() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        norm.patterns
+            .push(Regex::new("^id|time[0-9]+|[0-9]{10}").unwrap());
+        for suffix in ["", "\n{}\n"] {
+            let output = |row: &str| format!("{row}{suffix}").into_bytes();
+            let first = output(r#"{"time1":"v","id":7,"n":1}"#);
+            let second = output(r#"{"time1":"v","id":7,"n":2}"#);
+            let (recorded, _, _) = settle_text(&norm, &first, &second);
+            let replay = |row: &str| compare(&norm, &recorded, &output(row), false, false);
+            assert_eq!(replay(r#"{"time2":"v","id":7,"n":1700000001}"#), None);
+            let changed = replay(r#"{"time2":"v","id":8,"n":1700000001}"#).unwrap();
+            assert!(!changed.contains("1700000001"));
+            assert!(replay(r#"{"time2":"wrong","id":7,"n":1700000001}"#).is_some());
+            assert!(replay(r#"{"time2":"v","id":1700000001,"n":3}"#).is_some());
+        }
+    }
+
+    #[test]
+    fn key_order_rejects_keys_that_collide_during_a_json_retry() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        norm.patterns
+            .push(Regex::new("time[0-9]+|[0-9]{10}").unwrap());
+        // The escaped spelling of time2 is distinct when the pattern runs.
+        for suffix in ["", "\n{}\n"] {
+            let output = |row: &str| format!("{row}{suffix}").into_bytes();
+            let first = output(r#"{"time1":1,"time\u0032":7,"z":1}"#);
+            let second = output(r#"{"time1":1,"time\u0032":7,"z":2}"#);
+            let (recorded, _, _) = settle_text(&norm, &first, &second);
+            let replay = |row: &str| compare(&norm, &recorded, &output(row), false, false);
+            assert_eq!(replay(r#"{"time1":1,"time\u0032":7,"z":1700000001}"#), None);
+            assert!(replay(r#"{"time1":1,"time2":7,"z":1700000001}"#).is_some());
+            assert!(replay(r#"{"time2":1,"time\u0032":7,"z":1700000001}"#).is_some());
+        }
+    }
+
+    #[test]
+    fn key_order_keeps_json_lines_compatible_with_masks_and_compact_templates() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        let old = b"[]\n{}\n{\"n\":\"[..]\"}\n";
+        let actual = b"[]\n{}\n{\"n\":\"changed\"}\n";
+        assert_eq!(compare(&norm, old, actual, false, false), None);
+
+        norm.patterns.push(Regex::new("[0-9]{10}").unwrap());
+        let first = b"{\"id\":7,\"n\":1}\n{\"ok\":true}";
+        let second = b"{\"id\":7,\"n\":2}\n{\"ok\":true}";
+        let (recorded, _, _) = settle_text(&norm, first, second);
+        let replay = |s: &[u8]| compare(&norm, &recorded, s, false, false);
+        assert_eq!(replay(b"{\"id\":7,\"n\":1700000001}\n{\"ok\":true}"), None);
+        let diff = replay(b"{\"id\":8,\"n\":1700000001}\n{\"ok\":true}").unwrap();
+        assert!(diff.contains("values differ"), "{diff}");
+        assert!(!diff.contains("1700000001"), "{diff}");
+    }
+
+    #[test]
+    fn key_order_distinguishes_a_json_lines_permutation_from_changing_ids() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        let a = b"{\"n\":1,\"id\":7}\n{\"n\":2,\"id\":8}\n";
+        let b = b"{\"id\":8,\"n\":2}\n{\"id\":7,\"n\":1}\n";
+        let (recorded, kind, _) = settle_text(&norm, a, b);
+        assert_eq!(kind, Some(NoiseKind::Order));
+        assert_eq!(compare(&norm, &recorded, b, false, true), None);
+        let changed = b"{\"id\":8,\"n\":2}\n{\"id\":8,\"n\":2}\n";
+        assert!(compare(&norm, &recorded, changed, false, true).is_some());
+    }
+
+    #[test]
+    fn key_order_keeps_stable_fields_between_noisy_json_lines_values() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        let first = b"[]\n{\"z\":1,\"id\":7,\"a\":\"new\"}\n";
+        let second = b"[]\n{\"z\":2,\"id\":7,\"a\":\"in progress\"}\n";
+        let (recorded, _, _) = settle_text(&norm, first, second);
+        let replay = |s: &[u8]| compare(&norm, &recorded, s, false, false);
+        assert_eq!(replay(first), None);
+        assert_eq!(replay(second), None);
+        assert!(replay(b"[]\n{\"a\":\"done\",\"id\":8,\"z\":3}\n").is_some());
+    }
+
+    #[test]
+    fn key_order_replays_older_json_templates_in_the_original_key_order() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        // Older recorders merged the printed lines, keeping the original
+        // indentation and key order when only a quoted value changed.
+        let template = b"{\n    \"z\": \"[..]\",\n    \"a\": 1\n}\n";
+        let replay = |s: &[u8]| compare(&norm, template, s, false, false);
+        assert_eq!(replay(br#"{"z":"cc","a":1}"#), None);
+        assert_eq!(replay(br#"{"a":1,"z":"cc"}"#), None);
+        assert!(replay(br#"{"a":2,"z":"cc"}"#).is_some());
+
+        // Sorting must not turn a second, escaped literal into another wildcard.
+        let template = b"{\n    \"z\": \"[..]\",\n    \"a\": \"\\u005b..\\u005d\"\n}\n";
+        let changed = br#"{"a":"changed","z":"cc"}"#;
+        assert!(compare(&norm, template, changed, false, false).is_some());
+    }
+
+    #[test]
+    fn key_order_does_not_apply_patterns_to_inserted_formatting() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        for pattern in [r"\s+", ": 1,"] {
+            norm.patterns = vec![Regex::new(pattern).unwrap()];
+            let (template, _, _) = settle_text(
+                &norm,
+                br#"{"id":1,"nonce":"aa"}"#,
+                br#"{"id":1,"nonce":"bb"}"#,
+            );
+            let replay = |s: &[u8]| compare(&norm, &template, s, false, false);
+            assert_eq!(replay(br#"{"id":1,"nonce":"cc"}"#), None, "{pattern}");
+            assert!(replay(br#"{"id":2,"nonce":"cc"}"#).is_some(), "{pattern}");
+        }
+    }
+
+    #[test]
+    fn key_order_handles_numbers_that_first_match_a_pattern_on_replay() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        norm.patterns.push(Regex::new("[0-9]{10}").unwrap());
+        let (recorded, _, _) = settle_text(&norm, br#"{"id":7,"n":1}"#, br#"{"id":7,"n":2}"#);
+        let replay = |s: &[u8]| compare(&norm, &recorded, s, false, false);
+        assert_eq!(replay(br#"{"id":7,"n":3}"#), None);
+        assert_eq!(replay(br#"{"n":1700000001,"id":7}"#), None);
+        let diff = replay(br#"{"n":1700000001,"id":8}"#).unwrap();
+        assert!(!diff.contains("1700000001"), "{diff}");
+        assert!(replay(br#"{"n":1700000001,"id":7,"extra":0}"#).is_some());
+        assert!(replay(br#"{"n":1700000001,"n":3,"id":7}"#).is_some());
+    }
+
+    #[test]
+    fn key_order_keeps_the_json_lines_fallback_after_a_pattern_masks_a_number() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        norm.patterns.push(Regex::new("[0-9]{10}").unwrap());
+        let first = b"[\n  {\"time\":1700000001,\"noise\":\"foo\"},\n  {\"z\":1,\"a\":2}\n]\n";
+        let second = b"[\n  {\"time\":1700000002,\"noise\":\"bar\"},\n  {\"z\":1,\"a\":2}\n]\n";
+        let (recorded, _, _) = settle_text(&norm, first, second);
+        let replay = |s: &[u8]| compare(&norm, &recorded, s, false, false);
+        assert_eq!(replay(first), None);
+        assert_eq!(replay(second), None);
+        let changed = b"[\n  {\"time\":1700000003,\"noise\":\"baz\"},\n  {\"a\":2,\"z\":3}\n]\n";
+        assert!(replay(changed).is_some());
+    }
+
+    #[test]
+    fn key_order_checks_escaped_markers_after_patterns() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        norm.patterns.push(Regex::new("[0-9]{10}").unwrap());
+        // An unquoted placeholder stops JSON decoding. A quoted one does not.
+        assert!(!norm.has_literal_wildcard(br#"{"label":"\u005b..\u005d","n":1700000001}"#));
+        assert!(norm.has_literal_wildcard(br#"{"label":"\u005b..\u005d","n":"1700000001"}"#));
+        assert!(!norm.has_literal_wildcard(br#"{"label":"\u0041","n":"1700000001"}"#));
+    }
+
+    #[test]
+    fn key_order_does_not_let_noise_hide_stable_fields() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        for (a, b, changed) in [
+            (r#"{"id":1}"#, r#"{"id":1,"nonce":2}"#, r#"{"id":999}"#),
+            (
+                r#"{"id":1,"z":2}"#,
+                r#"{"id":1,"a":0}"#,
+                r#"{"id":999,"z":2}"#,
+            ),
+            (
+                r#"{"id":1,"n":2}"#,
+                r#"{"id":1,"n":[2]}"#,
+                r#"{"id":999,"n":[2]}"#,
+            ),
+        ] {
+            let (recorded, _, _) = settle_text(&norm, a.as_bytes(), b.as_bytes());
+            assert!(
+                compare(&norm, &recorded, changed.as_bytes(), false, false).is_some(),
+                "{a} and {b} accepted {changed} with {}",
+                String::from_utf8_lossy(&recorded)
+            );
+        }
+    }
+
+    #[test]
+    fn key_order_keeps_array_positions_when_values_shift() {
+        let mut norm = norm_with_tolerance(None);
+        norm.key_order = true;
+        let (recorded, noise, _) = settle_text(&norm, b"[1,2,3]", b"[2,4,3]");
+        assert_eq!(noise, Some(NoiseKind::Values));
+        assert_eq!(compare(&norm, &recorded, b"[5,6,3]", false, false), None);
+        assert!(compare(&norm, &recorded, b"[5,6,7,3]", false, false).is_some());
+    }
+
+    #[test]
     fn repeated_json_members_are_not_formatting() {
         let ambiguous = r#"{"items":[{"id":1,"\u0069d":2}]}"#;
         let single = r#"{"items":[{"id":2}]}"#;
@@ -7728,6 +8659,80 @@ mod tests {
         let mut plain = Config::new("app");
         keep_across_lines(&mut plain, None, &outcome, found());
         assert_eq!(plain.across_lines, None);
+    }
+
+    #[test]
+    fn echo_pipes_supply_the_documented_stdin() {
+        let here = Path::new(".");
+        let cases: &[(&str, &[u8])] = &[
+            (r"echo 'a\nb' | tool", b"a\\nb\n"),
+            (r"echo -e 'a\nb' | tool", b"a\nb\n"),
+            (r"echo -n 'x' | tool", b"x"),
+            (r"echo -ne 'a\nb' | tool", b"a\nb"),
+            (r"echo -n -e 'a\nb' | tool", b"a\nb"),
+            (r"echo -e -E 'a\nb' | tool", b"a\\nb\n"),
+            (r"echo -e hi -n | tool", b"hi -n\n"),
+            (r"echo -- hi | tool", b"-- hi\n"),
+            (
+                r"echo -e '\a\b\e\E\f\v' | tool",
+                b"\x07\x08\x1b\x1b\x0c\x0b\n",
+            ),
+            (r"echo -e '\x41\x4z\xZ' | tool", b"A\x04z\\xZ\n"),
+            (r"echo -e '\0123\018\0377' | tool", b"S\x018\xff\n"),
+            (r"echo -e '\0400\0256' | tool", b"\x00\xae\n"),
+            (r"echo -e '\u0041\u00e9\u20ac' | tool", "Aé€\n".as_bytes()),
+            (r"echo -e '\U0001f600' | tool", "😀\n".as_bytes()),
+            (r"echo -e '\uZ\UZ' | tool", b"\\uZ\\UZ\n"),
+            (r"echo -e 'a\qb\' | tool", b"a\\qb\\\n"),
+            (r"echo -e 'a\cb' ignored | tool", b"a"),
+            (r"echo -e 'ab\c' ignored | tool", b"ab"),
+            (r"echo -e 'a' '\cb' | tool", b"a "),
+        ];
+        for (line, expected) in cases {
+            let case = parse_example(line, &["tool".into()], None, here, here).unwrap();
+            assert_eq!(case.stdin.as_deref(), Some(*expected), "{line}");
+        }
+    }
+
+    #[test]
+    fn printf_pipes_supply_the_documented_stdin() {
+        let here = Path::new(".");
+        for (line, expected) in [
+            (r"printf 'a\r\nb\r\n' | tool", "a\r\nb\r\n"),
+            (r"printf '100%%\\n\tend' | tool", "100%\\n\tend"),
+            (r"printf '%s\n' 'a\n' 'b c' '' | tool", "a\\n\nb c\n\n"),
+            (r"printf '%s=%s\n' a b c | tool", "a=b\nc=\n"),
+            (r"printf '%s' | tool", ""),
+            (r"printf -- '-%s\0' a b | tool", "-a\0-b\0"),
+            (r"printf '%%' unused | tool", "%"),
+            (r"printf '%s' '%s%%' '東京' | tool", "%s%%東京"),
+        ] {
+            let case = parse_example(line, &["tool".into()], None, here, here).unwrap();
+            assert_eq!(case.stdin.as_deref(), Some(expected.as_bytes()), "{line}");
+        }
+    }
+
+    #[test]
+    fn printf_pipes_skip_formats_we_cannot_reproduce() {
+        let here = Path::new(".");
+        for line in [
+            r"printf '%d' | tool",
+            r"printf 'partial %' | tool",
+            r"printf '\x41' | tool",
+            r"printf '\077' | tool",
+            r"printf -v name | tool",
+        ] {
+            assert!(
+                parse_example(line, &["tool".into()], None, here, here).is_none(),
+                "{line}"
+            );
+        }
+        let line = format!(
+            "printf '{}%s'{} | tool",
+            "x".repeat(1024),
+            " a".repeat(1024)
+        );
+        assert!(parse_example(&line, &["tool".into()], None, here, here).is_none());
     }
 
     #[test]
@@ -8202,6 +9207,57 @@ mod tests {
     }
 
     #[test]
+    fn key_order_keeps_oversized_integer_ids_distinct() {
+        let mut keyed = Normalizers::new(&Config {
+            normalize: vec!["key-order".into()],
+            ..Config::new("app")
+        })
+        .unwrap();
+        let plain = norm_with_tolerance(None);
+        for (expected, actual) in [
+            (
+                r#"{"id":18446744073709551616}"#,
+                r#"{"id":18446744073709551617}"#,
+            ),
+            ("[-9223372036854775809]", "[-9223372036854775810]"),
+        ] {
+            let (e, a) = (expected.as_bytes(), actual.as_bytes());
+            for tolerance in [None, Some(1e-9)] {
+                keyed.float_tolerance = tolerance;
+                assert!(compare(&keyed, e, a, false, false).is_some());
+            }
+            assert!(
+                !compare(&plain, e, a, false, false)
+                    .unwrap()
+                    .starts_with(SAME_JSON)
+            );
+            let at = locate(&plain, e, a, false, false);
+            assert_eq!(at.kind, "text");
+            assert!(at.column.is_some());
+        }
+    }
+
+    #[test]
+    fn key_order_sorts_without_rounding_or_quoting_integers() {
+        let large = r#"{"z":18446744073709551616,"a":[{"id":-9223372036854775809}]}"#;
+        let sorted = r#"{"a":[{"id":-9223372036854775809}],"z":18446744073709551616}"#;
+        let quoted = r#"{"a":[{"id":-9223372036854775809}],"z":"18446744073709551616"}"#;
+        assert_eq!(sort_json_text(large), sort_json_text(sorted));
+        assert!(same_json(large, sorted));
+        assert_ne!(sort_json_text(large), sort_json_text(quoted));
+        assert!(same_json(
+            "[18446744073709551616,-0]",
+            "[18446744073709551616,-0.0]"
+        ));
+        let duplicate = r#"{"id":18446744073709551616,"\u0069d":0}"#;
+        assert_eq!(sort_json_text(duplicate), duplicate);
+        assert_eq!(
+            sort_json_text(&format!("{large}\n{{\"b\":1,\"a\":2}}")),
+            format!("{sorted}\n{{\"a\":2,\"b\":1}}")
+        );
+    }
+
+    #[test]
     fn json_written_differently_is_named_formatting() {
         let norm = norm_with_tolerance(None);
         let (e, a) = (
@@ -8289,6 +9345,96 @@ mod tests {
     }
 
     #[test]
+    fn repository_redaction_distinguishes_windows_separators_from_literal_backslashes() {
+        let root = temp_dir("repo-forms").unwrap();
+        let repo = root.join(r"work\app");
+        std::fs::create_dir_all(&repo).unwrap();
+        let forms = repo_forms(&repo);
+        let shown = repo
+            .canonical()
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        std::fs::remove_dir_all(&root).unwrap();
+        let paths = format!("{shown}/cli.js {shown}-old/cli.js {shown}.backup/cli.js");
+        let expected = if cfg!(windows) {
+            format!("[REPO]/cli.js {shown}-old/cli.js {shown}.backup/cli.js")
+        } else {
+            // A literal backslash in a Unix directory name is not a separator.
+            paths.clone()
+        };
+        assert_eq!(redact_repo(&paths, &forms), expected);
+    }
+
+    #[test]
+    fn repository_paths_in_node_file_urls_keep_the_url_prefix() {
+        let (root, url) = if cfg!(windows) {
+            (r"C:\work\app", "file:///C:/work/app")
+        } else {
+            ("/work/app", "file:///work/app")
+        };
+        let forms = repo_forms(Path::new(root));
+        let stack = format!("at main ({url}/cli.mjs:1:2)\n{url}/index.mjs");
+        assert_eq!(
+            redact_repo(&stack, &forms),
+            "at main (file:///[REPO]/cli.mjs:1:2)\nfile:///[REPO]/index.mjs"
+        );
+        for other in ["pro", "git+", "https://example.org/"] {
+            let other = format!("{other}{url}/cli.mjs");
+            assert_eq!(redact_repo(&other, &forms), other);
+        }
+        for suffix in ["@2", "%20copy", "%232", ".backup", "+test"] {
+            let sibling = format!("{url}{suffix}/cli.mjs");
+            assert_eq!(redact_repo(&sibling, &forms), sibling);
+        }
+        for (suffix, encoded) in [
+            (" copy", "%20copy"),
+            ("@2", "@2"),
+            (" (1)+#2", "%20(1)+%232"),
+        ] {
+            let moved = repo_forms(Path::new(&format!("{root}{suffix}")));
+            assert_eq!(
+                redact_repo(&format!("{url}{encoded}/cli.mjs"), &moved),
+                "file:///[REPO]/cli.mjs"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn node_file_urls_use_the_unc_server_as_the_authority() {
+        let url = "file://server/shared%20folder/app%20%232";
+        for root in [
+            r"\\Server\shared folder\app #2",
+            r"\\?\UNC\Server\shared folder\app #2",
+            "//Server/shared folder/app #2",
+        ] {
+            let form = node_file_url(root);
+            assert_eq!(form, url);
+            let forms = [form];
+            assert_eq!(
+                redact_repo(&format!("at ({url}/cli.mjs:1:2)"), &forms),
+                "at (file:///[REPO]/cli.mjs:1:2)"
+            );
+            for other in [format!("{url}@2/cli.mjs"), format!("git+{url}/cli.mjs")] {
+                assert_eq!(redact_repo(&other, &forms), other);
+            }
+        }
+        assert_eq!(node_file_url(r"\\localhost\share\app"), "file:///share/app");
+        assert_eq!(node_file_url(r"\\?\C:\work\app"), "file:///C:/work/app");
+    }
+
+    #[test]
+    fn parallel_workspace_names_keep_their_own_paths() {
+        let forms = vec!["C:/work/app".to_string()];
+        for sibling in ["app@2", "app@tmp"] {
+            let path = format!("C:/work/{sibling}/config.json");
+            assert_eq!(redact_repo(&path, &forms), path);
+        }
+        assert_eq!(redact_repo("@C:/work/app/params", &forms), "@[REPO]/params");
+    }
+
+    #[test]
     fn the_repository_root_becomes_repo_only_as_a_whole_path() {
         let forms = vec!["/work/app".to_string()];
         assert_eq!(
@@ -8297,10 +9443,30 @@ mod tests {
         );
         assert_eq!(redact_repo("at /work/app.", &forms), "at [REPO].");
         assert_eq!(
+            redact_repo("Scanning /work/app...done. Saved /work/app.tar.gz", &forms),
+            "Scanning [REPO]...done. Saved /work/app.tar.gz"
+        );
+        assert_eq!(
+            redact_repo(
+                "Scanning /work/app...done. See /work/app...backup/config.json",
+                &forms
+            ),
+            "Scanning [REPO]...done. See /work/app...backup/config.json"
+        );
+        assert_eq!(
+            redact_repo(
+                "at /work/app. See /work/app.log or /work/app.backup/x",
+                &forms
+            ),
+            "at [REPO]. See /work/app.log or /work/app.backup/x"
+        );
+        assert_eq!(
             redact_repo("/work/app-old/x /srv/work/app/x", &forms),
             "/work/app-old/x /srv/work/app/x"
         );
-        let windows = with_escaped_backslashes(vec![r"C:\work\app".to_string()]);
+        let windows = printed_path_forms(vec![r"C:\work\app".to_string()]);
+        let siblings = r"C:\work\app...backup.old\x C:\\work\\app...backup\\x";
+        assert_eq!(redact_repo(siblings, &windows), siblings);
         assert_eq!(
             redact_repo(r#"{"path":"C:\\work\\app\\x"}"#, &windows),
             r#"{"path":"[REPO]\\x"}"#

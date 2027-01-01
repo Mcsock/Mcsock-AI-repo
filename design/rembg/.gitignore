@@ -18,11 +18,9 @@ __pycache__/
 .tox
 .cache
 .mypy_cache
-
-# Poetry
-# For libraries, poetry.lock is often not committed
-# For applications, it should be committed
-poetry.lock
+.ruff_cache
+.coverage
+tests/integration/failures/
 
 # Claude Code
 .claude/

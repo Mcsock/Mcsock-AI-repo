@@ -8,15 +8,28 @@
 
 <p align="center"><b>Kiểm tra một bản port Rust so với chương trình mà nó thay thế.</b></p>
 
+<p align="center"><a href="https://rustanything.ai/vi"><b>rustanything.ai</b></a> · <a href="https://rustanything.ai/docs/introduction/quick-start"><b>Tài liệu</b></a> · <a href="https://rustanything.ai/blog"><b>Blog</b></a> · <a href="https://rustanything.ai/vi/pro"><b>Pro</b></a> · <a href="https://discord.gg/FXhUEA8eBR"><b>Discord</b></a></p>
+
 <p align="center">
 <a href="https://crates.io/crates/rust-anything"><img src="https://img.shields.io/crates/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=crates.io" alt="crates.io version"></a>
 <a href="https://www.npmjs.com/package/rust-anything"><img src="https://img.shields.io/npm/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=npm" alt="npm version"></a>
-<a href="https://github.com/erkamyaman/rust-anything/stargazers"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="GitHub stars"></a>
+<a href="https://github.com/erkamyaman/rust-anything"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="GitHub stars"></a>
 <a href="#giấy-phép"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat&colorA=111111&colorB=b34a1a" alt="MIT license"></a>
 <a href="../src"><img src="https://img.shields.io/badge/100%25-Rust-b34a1a?style=flat&colorA=111111&colorB=b34a1a" alt="100% Rust"></a>
 </p>
 
 Rust Anything ghi lại những gì một chương trình làm, phát lại cùng các đầu vào đó trên Rust và cho bạn thấy hai bên khác nhau ở đâu. Chạy cục bộ, có hoặc không có coding agent. Không cần tài khoản, không có telemetry.
+
+<p align="center">
+  <a href="https://rustanything.ai/docs/migrate/port-checker">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/port-checker/vi-dark.svg">
+      <img src="assets/port-checker/vi-light.svg" width="880" alt="Code của bạn có cho cùng kết quả trong Rust không? Dán một hàm. Python: round(2.5) = 2. Rust: 2.5_f64.round() = 3.">
+    </picture>
+  </a>
+</p>
+
+<p align="center">Cũng miễn phí: <a href="https://rustanything.ai/docs/migrate/speedup-calculator"><b>Chương trình của bạn sẽ nhanh hơn bao nhiêu?</b></a> · <a href="https://rustanything.ai/docs/migrate/rewritten-in-rust"><b>244 chương trình được viết lại bằng Rust và kết quả</b></a></p>
 
 <table>
 <tr>
@@ -29,8 +42,8 @@ CLI miễn phí, mã nguồn mở. Ghi lại bản gốc, phát lại trên Rust
 <td width="33%" valign="top">
 <img src="assets/pro-mark.svg" width="44" height="44" alt=""><br>
 <b>Rust Anything Pro</b><br>
-Rust có đáng không? Khoảng tăng tốc thực tế và chi phí token của từng kế hoạch, cùng 52 skill chuyển đổi.<br>
-<a href="https://rustanything.ai/pro">Xem Pro</a>
+Có đáng chuyển mã của bạn sang Rust không? Biết khoảng tăng tốc thực tế và chi phí token trước khi bắt đầu, cùng 52 skill chuyển đổi. $9 mỗi tháng, hoặc trả một lần $27 cho 90 ngày.<br>
+<a href="https://rustanything.ai/vi/pro">Xem Pro</a> · <a href="https://rustanything.ai/vi/pro#speed-budget">Công cụ tính miễn phí</a>
 </td>
 <td width="33%" valign="top">
 <a href="https://github.com/erkamyaman/rustify"><img src="https://raw.githubusercontent.com/erkamyaman/rustify/main/assets/rustify.png" width="44" height="44" alt=""></a><br>
@@ -52,6 +65,10 @@ cargo install rust-anything
 rust-anything doctor
 rust-anything analyze .
 ```
+
+**Claude Code plugin:** `claude plugin install rust-anything --marketplace erkamyaman/rust-anything`
+
+**Codex plugin:** [rustanything.ai/docs/agents/codex](https://rustanything.ai/docs/agents/codex)
 
 `doctor` kiểm tra các công cụ của bạn. Nếu nó chỉ báo thiếu phần thiết lập agent, bạn vẫn có thể chạy `analyze` và thử ví dụ bên dưới. `analyze` [sắp xếp các ứng viên theo phụ thuộc lúc chạy](how-it-works.md#reading-a-recommendation) và đánh dấu rủi ro mà không dùng model hay thay đổi code của bạn.
 
@@ -79,7 +96,7 @@ at or above the 1.30x target. That is a ceiling: a real port lands below it.
 
 Khi ngay cả việc port toàn bộ code của chính dự án cũng không đạt được mục tiêu, nó sẽ nói **giữ bản gốc**. Chi phí token được tổng hợp từ 32 bản port do agent thực hiện mà chúng tôi đã ghi lại. [Cách tính câu trả lời](https://rustanything.ai/docs/concepts/worth-it)
 
-[Pro](https://rustanything.ai/pro#worth-it) biến cùng phép đo đó thành một khoảng tăng tốc thực tế, cùng chi phí token và tỷ lệ đạt của từng kế hoạch, dựa trên các bản port đã ghi lại. Chỉ ref, con số và tên package công khai được gửi đi; tên hàm và tên file vẫn ở trên máy của bạn. [Rustify](https://github.com/erkamyaman/rustify) làm được cả hai từ trang Assess.
+[Pro](https://rustanything.ai/vi/pro#worth-it) biến cùng phép đo đó thành một khoảng tăng tốc thực tế, cùng chi phí token và tỷ lệ đạt của từng kế hoạch, dựa trên các bản port đã ghi lại. Chỉ ref, con số và tên package công khai được gửi đi; tên hàm và tên file vẫn ở trên máy của bạn. [Rustify](https://github.com/erkamyaman/rustify) làm được cả hai từ trang Assess.
 
 Hướng dẫn (tiếng Anh): [Python](https://rustanything.ai/docs/migrate/python-to-rust) · [TypeScript](https://rustanything.ai/docs/migrate/typescript-to-rust) · [Go](https://rustanything.ai/docs/migrate/go-to-rust) · [Viết lại từng bước](https://rustanything.ai/docs/migrate/incremental-rewrite) · [Chi phí và mức tăng tốc](https://rustanything.ai/docs/migrate/cost-and-speedup) · [So với PyO3, napi-rs, Hurl và công cụ khác](https://rustanything.ai/docs/compare/overview)
 
@@ -133,6 +150,7 @@ Với dự án của bạn, `rust-anything setup` kết nối agent của bạn.
 | Câu hỏi của bạn | Bước đầu tiên |
 | --- | --- |
 | Rust có đáng cho dự án của tôi không? | Chạy `rust-anything worth-it . -- <your workload>`. Nó đo một lần chạy thật và cho biết khi nào nên giữ bản gốc. |
+| Những dòng nào sẽ trả lời khác đi trong Rust? | [Dán một hàm vào](https://rustanything.ai/docs/migrate/port-checker) để xem, mỗi dòng kèm một đầu vào cho thấy sự khác biệt. Không cần cài đặt gì, và mã của bạn vẫn nằm trong trình duyệt. |
 | Tôi nên chuyển module nào trước? | [Đọc kế hoạch chuyển đổi](how-it-works.md#reading-a-recommendation) từ `rust-anything analyze .`. |
 | Tôi có thể bắt đầu trước khi viết Rust không? | [Thu lại traffic HTTP cục bộ](#toàn-bộ-ứng-dụng). Chỉ lưu đầy đủ request và response khi dùng dữ liệu tổng hợp. |
 | Cả hai server đều trả về 200. Response có thay đổi không? | [Xem một tiêu đề bị thay đổi làm replay thất bại](https://rustanything.ai/verify#replay), rồi [chạy cùng bước kiểm tra đó](../demo/real-world/json-server-rs/README.md#check-the-verifier). |
@@ -297,7 +315,7 @@ rust-anything chạy trên máy của bạn. CLI, MCP server cục bộ của n�
 <p align="center">
   Sản xuất tại Türkiye 🇹🇷 bởi <a href="https://github.com/erkamyaman">erKam Yaman</a><br>
   X: <a href="https://x.com/RustAnything">@RustAnything</a> · <a href="https://x.com/erkamyaman_ng">@erkamyaman_ng</a><br>
-  Một dự án khác của tôi: <a href="https://github.com/erkamyaman/blood-native">Blood Native</a>, ứng dụng iOS và Android bằng ngôn ngữ Blood<br>
+  Các dự án khác của tôi: <a href="https://github.com/erkamyaman/unslop-anything">Unslop</a> (sửa giao diện trông như do AI làm), <a href="https://github.com/erkamyaman/sleepytoken">sleepytoken</a> (dùng số token AI còn lại khi bạn ngủ), <a href="https://github.com/erkamyaman/safe-anything">safe-anything</a> (tìm lỗ hổng bảo mật) và <a href="https://github.com/erkamyaman/blood-native">Blood Native</a> (ứng dụng iOS và Android bằng ngôn ngữ Blood)<br>
   Rust Anything miễn phí và mã nguồn mở. Nếu nó giúp ích cho công việc của bạn, tài trợ sẽ giúp dự án tiếp tục.
 </p>
 
@@ -305,32 +323,15 @@ rust-anything chạy trên máy của bạn. CLI, MCP server cục bộ của n�
 
 <p align="center"><sub><b>Rust Anything không có coin hay token nào.</b> Bất kỳ ai chào mời hoặc bán thứ đó đều không liên quan đến dự án này hay đến tôi, nên đừng tin bất cứ thứ gì mờ ám dùng những cái tên này.</sub></p>
 
-<p align="center">
-  <a href="https://coderabbit.link/er-kam">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/company-dark.svg">
-      <img src="assets/sponsors/company-light.svg" width="800" alt="Nhà tài trợ doanh nghiệp: CodeRabbit">
-    </picture>
-  </a>
-</p>
+<!-- sponsors:start, made by scripts/sponsors.mjs -->
+
+<p align="center"><b>Nhà tài trợ bạch kim</b></p>
 
 <p align="center">
-  <a href="https://www.hydralabs.ai/pricing" rel="sponsored">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/hydralabs-dark.svg">
-      <img src="assets/sponsors/hydralabs-light.svg" width="800" alt="Nhà tài trợ doanh nghiệp: HydraLabs">
-    </picture>
-  </a>
+  <a href="https://coderabbit.link/er-kam" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/coderabbit-dark.svg"><img src="assets/sponsors/wall/coderabbit-light.svg" width="360" alt="CodeRabbit"></picture></a>
 </p>
 
-<p align="center">
-  <a href="https://neon.com" rel="sponsored">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/neon-dark.svg">
-      <img src="assets/sponsors/neon-light.svg" width="800" alt="Nhà tài trợ doanh nghiệp: Neon">
-    </picture>
-  </a>
-</p>
+<p align="center"><b>Nhà tài trợ vàng</b></p>
 
 <div align="center">
 
@@ -341,31 +342,35 @@ Sponsored by **Exa**, the search engine for AI. [Try Exa Search →](<https://ex
 </div>
 
 <p align="center">
-  <a href="https://contextmode.ai">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/partner-dark.svg">
-      <img src="assets/sponsors/partner-light.svg" width="800" alt="Partner: Context Mode">
-    </picture>
-  </a>
+  <a href="https://www.hydralabs.ai/pricing" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/hydralabs-dark.svg"><img src="assets/sponsors/wall/hydralabs-light.svg" width="190" alt="HydraLabs"></picture></a>
+  <a href="https://neon.com" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/neon-dark.svg"><img src="assets/sponsors/wall/neon-light.svg" width="190" alt="Neon"></picture></a>
 </p>
 
-<p align="center">
-  <a href="https://www.atakdomain.com/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/domain-dark.svg">
-      <img src="assets/sponsors/domain-light.svg" width="800" alt="Domain sponsor: Atak Domain">
-    </picture>
-  </a>
-</p>
+<p align="center"><b>Đối tác</b></p>
 
 <p align="center">
-  <a href="https://github.com/sponsors/erkamyaman">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sponsors-dark.svg">
-      <img src="assets/sponsors/sponsors-light.svg" width="800" alt="Nhà tài trợ: Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Ashley Hunter, Fatih Uzuntaş, bugrcvi, starwish.ing, omerrgoren, Azazel">
-    </picture>
-  </a>
+  <a href="https://contextmode.ai" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/context-mode-dark.svg"><img src="assets/sponsors/wall/context-mode-light.svg" width="190" alt="Context Mode"></picture></a>
 </p>
+
+<p align="center"><b>Nhà tài trợ tên miền</b></p>
+
+<p align="center">
+  <a href="https://www.atakdomain.com/" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/atak-domain-dark.svg"><img src="assets/sponsors/wall/atak-domain-light.svg" width="190" alt="Atak Domain"></picture></a>
+</p>
+
+<p align="center"><b>Nhà tài trợ</b></p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/people-dark.svg"><img src="assets/sponsors/wall/people-light.svg" width="800" alt="Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Fatih Uzuntaş, bugrcvi, Azazel, Poyraz Avsever, HyunJI"></picture></a>
+</p>
+
+<p align="center"><b>Nhà tài trợ trước đây</b></p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/past-dark.svg"><img src="assets/sponsors/wall/past-light.svg" width="800" alt="Ashley Hunter, starwish.ing, omerrgoren"></picture></a>
+</p>
+
+<!-- sponsors:end -->
 
 <p align="center">
   <a href="https://github.com/sponsors/erkamyaman"><img src="https://img.shields.io/badge/Become_a_sponsor-%E2%9D%A4-db61a2?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Trở thành nhà tài trợ"></a>

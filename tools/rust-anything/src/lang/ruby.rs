@@ -391,6 +391,21 @@ fn any_group(do_frames: &[bool], brace_frames: &[bool]) -> bool {
     do_frames.iter().any(|f| *f) || brace_frames.iter().any(|f| *f)
 }
 
+/// `zip=rubyzip` for every `gem "rubyzip", require: "zip"`.
+fn gem_paths(text: &str) -> Vec<String> {
+    static REQUIRED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r#"(?m)^[ \t]*gem[ \t(]+["']([^"'\n]+)["'][^#\n]*?(?:\brequire:|:require\s*=>)\s*\[?\s*["']([^"'\n]+)["']"#,
+        )
+        .unwrap()
+    });
+
+    REQUIRED
+        .captures_iter(text)
+        .map(|found| format!("{}={}", &found[2], &found[1]))
+        .collect()
+}
+
 /// `spec.add_dependency "name"` and `gem "name"` lines. A gem inside a `group` block is a
 /// development one. Blocks nest (`platform :mri do ... end`), so the group ends at its own
 /// `end`, not at the first one: otherwise every gem after a nested block is read as a runtime
@@ -596,6 +611,7 @@ pub fn discover(root: &Path) -> Result<Workspace> {
         };
         if let Some(text) = manifest_text {
             let (deps, dev) = gem_names(&text);
+            let paths = gem_paths(&text);
             let push_unique = |target: &mut Vec<String>, items: Vec<String>| {
                 for dep in items {
                     if !target.contains(&dep) {
@@ -606,6 +622,7 @@ pub fn discover(root: &Path) -> Result<Workspace> {
             if let Some(p) = packages.iter_mut().find(|p| p.dir == dir) {
                 push_unique(&mut p.deps, deps);
                 push_unique(&mut p.dev_deps, dev);
+                push_unique(&mut p.namespaces, paths);
                 if let Some(stem) = name.strip_suffix(".gemspec") {
                     p.name = stem.to_string();
                 }
@@ -630,7 +647,7 @@ pub fn discover(root: &Path) -> Result<Workspace> {
                     dir,
                     deps: unique_deps,
                     dev_deps: unique_dev,
-                    namespaces: Vec::new(),
+                    namespaces: paths,
                 });
             }
         } else if name.ends_with(".rb") {
@@ -865,20 +882,25 @@ pub fn scan(source: &str) -> FileFacts {
                     add(&mut facts, Risk::OrderedCollections, node)
                 }
                 "new"
-                    if node.child_by_field_name("receiver").is_some_and(|r| {
-                        matches!(text(r, source), "Thread" | "Mutex" | "Queue" | "Ractor")
-                    }) =>
+                    if node
+                        .child_by_field_name("receiver")
+                        .is_some_and(|r| is_concurrency_receiver(r, source)) =>
                 {
                     add(&mut facts, Risk::Concurrency, node)
                 }
-                "new"
+                "new" | "compile"
                     if node
                         .child_by_field_name("receiver")
-                        .is_some_and(|r| text(r, source) == "Regexp") =>
+                        .is_some_and(|r| top_level_constant(r, source) == Some("Regexp")) =>
                 {
                     add(&mut facts, Risk::DynamicRegex, node)
                 }
-                "to_json" | "parse" | "generate" if text(node, source).contains("JSON") => {
+                "to_json" => add(&mut facts, Risk::Json, node),
+                "parse" | "generate"
+                    if node
+                        .child_by_field_name("receiver")
+                        .is_some_and(|r| is_json_receiver(r, source)) =>
+                {
                     add(&mut facts, Risk::Json, node)
                 }
                 "raise" | "fail" => add(&mut facts, Risk::Exceptions, node),
@@ -890,24 +912,24 @@ pub fn scan(source: &str) -> FileFacts {
                 add(&mut facts, Risk::ClassInheritance, node);
             }
             // Reopening a core class changes it for every caller.
-            let name = node
-                .child_by_field_name("name")
-                .map_or("", |n| text(n, source));
-            if CORE_CLASSES.contains(&name) && node.parent().is_some_and(|p| p.kind() == "program")
-            {
+            if is_reopened_core_class(node, source) {
                 add(&mut facts, Risk::Monkeypatching, node);
             }
         }
         "singleton_class" => add(&mut facts, Risk::Monkeypatching, node),
         "regex" => {
-            let pattern = text(node, source);
-            let body = pattern
-                .strip_prefix('/')
-                .and_then(|p| p.rsplit_once('/'))
-                .map_or(pattern, |(b, _)| b);
-            // Onigmo's \h is hex, not horizontal space; other features need fancy-regex.
-            if regex_needs_fancy(body, "") || body.contains("\\h") {
-                add(&mut facts, Risk::RegexSyntax, node);
+            if has_interpolation(node) {
+                add(&mut facts, Risk::DynamicRegex, node);
+            } else {
+                let pattern = text(node, source);
+                let body = pattern
+                    .strip_prefix('/')
+                    .and_then(|p| p.rsplit_once('/'))
+                    .map_or(pattern, |(b, _)| b);
+                // Onigmo's \h is hex, not horizontal space; other features need fancy-regex.
+                if regex_needs_fancy(body, "") || body.contains("\\h") {
+                    add(&mut facts, Risk::RegexSyntax, node);
+                }
             }
         }
         "element_reference" => add(&mut facts, Risk::StringOffsets, node),
@@ -933,6 +955,65 @@ pub fn scan(source: &str) -> FileFacts {
         _ => {}
     });
     facts
+}
+
+fn top_level_constant<'a>(mut node: Node<'_>, source: &'a str) -> Option<&'a str> {
+    while node.kind() == "parenthesized_statements" {
+        node = single_expression(node)?;
+    }
+    match node.kind() {
+        "constant" => Some(text(node, source)),
+        "scope_resolution" if node.child_by_field_name("scope").is_none() => node
+            .child_by_field_name("name")
+            .filter(|n| n.kind() == "constant")
+            .map(|n| text(n, source)),
+        _ => None,
+    }
+}
+
+fn is_json_receiver(receiver: Node<'_>, source: &str) -> bool {
+    top_level_constant(receiver, source) == Some("JSON")
+}
+
+fn is_concurrency_receiver(mut receiver: Node<'_>, source: &str) -> bool {
+    while receiver.kind() == "parenthesized_statements" {
+        let Some(inner) = single_expression(receiver) else {
+            return false;
+        };
+        receiver = inner;
+    }
+    if matches!(
+        top_level_constant(receiver, source),
+        Some("Thread" | "Mutex" | "Queue" | "Ractor")
+    ) {
+        return true;
+    }
+    receiver.kind() == "scope_resolution"
+        && receiver
+            .child_by_field_name("scope")
+            .is_some_and(|s| top_level_constant(s, source) == Some("Thread"))
+        && receiver.child_by_field_name("name").is_some_and(|n| {
+            n.kind() == "constant" && matches!(text(n, source), "Mutex" | "Queue" | "SizedQueue")
+        })
+}
+
+fn is_reopened_core_class(node: Node<'_>, source: &str) -> bool {
+    let Some(name) = node.child_by_field_name("name") else {
+        return false;
+    };
+    match name.kind() {
+        "constant" => {
+            CORE_CLASSES.contains(&text(name, source))
+                && node.parent().is_some_and(|p| p.kind() == "program")
+        }
+        "scope_resolution" => {
+            name.child_by_field_name("scope").is_none()
+                && name.child_by_field_name("name").is_some_and(|n| {
+                    n.kind() == "constant" && CORE_CLASSES.contains(&text(n, source))
+                })
+        }
+        _ => false,
+    }
 }
 
 /// Whether the file holds a regex literal, wherever it sits: a `case` pattern (`when /…/`), a
@@ -1057,7 +1138,23 @@ pub fn resolve(
     if STDLIB.contains(&spec) || STDLIB.contains(&spec.split('/').next().unwrap_or(spec)) {
         return super::Resolution::Stdlib;
     }
-    super::Resolution::External(spec.split('/').next().unwrap_or(spec).to_string())
+    let library = spec.split('/').next().unwrap_or(spec);
+    super::Resolution::External(gem_of(spec, ws).unwrap_or(library).to_string())
+}
+
+/// The gem a Gemfile requires as `spec`, unless the crate table only knows it by that path.
+fn gem_of<'a>(spec: &str, ws: &'a Workspace) -> Option<&'a str> {
+    let library = spec.split('/').next().unwrap_or(spec);
+    ws.packages
+        .iter()
+        .flat_map(|p| &p.namespaces)
+        .filter_map(|line| line.split_once('='))
+        .find(|(path, _)| {
+            spec.strip_prefix(path)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+        .map(|(_, gem)| gem)
+        .filter(|gem| lookup(library).is_none() || lookup(gem).is_some())
 }
 
 fn normalize(path: &str) -> Option<String> {
@@ -1891,6 +1988,34 @@ pub fn signature(f: &ExportedFn) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_require_names_the_gem_that_provides_it() {
+        let root = std::env::temp_dir().join(format!("ra-ruby-require-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("Gemfile"),
+            "gem \"rubyzip\", \"~> 2.3\", require: \"zip\"\ngem 'acme-tools', :require => 'acme/tools'\ngem \"bootsnap\", require: false\n# gem \"old\", require: \"older\"\n",
+        )
+        .unwrap();
+        let ws = discover(&root).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        for (spec, expected) in [
+            ("zip", "rubyzip"),
+            ("zip/filesystem", "rubyzip"),
+            ("acme/tools", "acme-tools"),
+            ("acme/other", "acme"),
+            ("zipper", "zipper"),
+            ("bootsnap", "bootsnap"),
+            ("older", "older"),
+        ] {
+            match resolve("app.rb", spec, &HashMap::new(), &ws) {
+                crate::lang::Resolution::External(name) => assert_eq!(name, expected),
+                _ => panic!("{spec}: not external"),
+            }
+        }
+    }
 
     #[test]
     fn the_standard_library_is_not_a_gem() {
@@ -3261,5 +3386,109 @@ end
 
         let autoload_dynamic = scan(r##"autoload :Foo, "#@path""##);
         assert!(autoload_dynamic.imports.is_empty());
+    }
+
+    #[test]
+    fn json_risk_uses_receiver_and_method_ast_nodes() {
+        for src in [
+            r#"URI.parse("https://example.com/JSON")"#,
+            r#"Report.generate("JSON")"#,
+            "MyJSON.parse(raw)",
+            "Foo::JSON.parse(raw)",
+            "(Foo::JSON).parse(raw)",
+        ] {
+            let facts = scan(src);
+            assert!(!facts.risks.contains_key(&Risk::Json), "{src}");
+        }
+
+        for src in [
+            "payload.to_json",
+            "JSON.parse(raw)",
+            "::JSON.parse(raw)",
+            "JSON.generate(obj)",
+            "::JSON.generate(obj)",
+            "(JSON).parse(raw)",
+            "(::JSON).generate(obj)",
+        ] {
+            let facts = scan(src);
+            assert!(facts.risks.contains_key(&Risk::Json), "{src}");
+        }
+    }
+
+    #[test]
+    fn interpolated_regex_literals_are_flagged_as_dynamic_regex() {
+        for src in ["/#{pat}/", "%r{^#{dir}/foo$}", "/#@prefix/"] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::DynamicRegex), "{src}");
+            assert!(!facts.risks.contains_key(&Risk::RegexSyntax), "{src}");
+        }
+
+        let escaped = scan(r"/\#{pat}/");
+        assert_eq!(escaped.parse_errors, 0);
+        assert!(!escaped.risks.contains_key(&Risk::DynamicRegex));
+        assert!(!escaped.risks.contains_key(&Risk::RegexSyntax));
+
+        let lookbehind = scan("/(?<=a)b/");
+        assert_eq!(lookbehind.parse_errors, 0);
+        assert!(lookbehind.risks.contains_key(&Risk::RegexSyntax));
+        assert!(!lookbehind.risks.contains_key(&Risk::DynamicRegex));
+    }
+
+    #[test]
+    fn ast_constant_receivers_cover_concurrency_regexp_and_core_classes() {
+        for src in [
+            "::Thread.new { 1 }",
+            "(::Mutex).new",
+            "Thread::Mutex.new",
+            "::Thread::Queue.new",
+            "Thread::SizedQueue.new(4)",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::Concurrency), "{src}");
+        }
+
+        for src in [
+            "MyApp::Thread.new",
+            "Foo::Mutex.new",
+            "Foo::Thread::Mutex.new",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::Concurrency), "{src}");
+        }
+
+        for src in [
+            "::Regexp.new(pat)",
+            "Regexp.compile(pat)",
+            "(::Regexp).compile(pat)",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::DynamicRegex), "{src}");
+        }
+
+        let scoped_regexp = scan("MyApp::Regexp.compile(pat)");
+        assert_eq!(scoped_regexp.parse_errors, 0);
+        assert!(!scoped_regexp.risks.contains_key(&Risk::DynamicRegex));
+
+        for src in [
+            "class ::String; end",
+            "module MyGem; class ::String; end; end",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::Monkeypatching), "{src}");
+        }
+
+        for src in [
+            "module MyGem; class String; end; end",
+            "class MyGem::String; end",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::Monkeypatching), "{src}");
+        }
     }
 }

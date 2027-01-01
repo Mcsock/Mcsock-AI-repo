@@ -549,7 +549,55 @@ fn implicit_output(node: Node, source: &str) -> bool {
         }
         _ => {}
     });
-    !assigns && !silent && !text(node, source).trim_start().starts_with("[void]")
+    !assigns && !silent && !is_void_cast(node, source)
+}
+
+fn is_ps_comment(node: Node<'_>) -> bool {
+    node.is_extra() || node.kind() == "comment"
+}
+
+fn single_non_comment_child(node: Node<'_>) -> Option<Node<'_>> {
+    let mut children = named_children(node)
+        .into_iter()
+        .filter(|c| !is_ps_comment(*c));
+    let first = children.next()?;
+    children.next().is_none().then_some(first)
+}
+
+fn cast_type_name(cast: Node<'_>, source: &str) -> Option<String> {
+    let literal = named_children(cast)
+        .into_iter()
+        .find(|c| c.kind() == "type_literal")?;
+    let raw = text(literal, source)
+        .trim()
+        .strip_prefix('[')?
+        .strip_suffix(']')?
+        .trim()
+        .to_ascii_lowercase();
+    Some(raw.strip_prefix("system.").unwrap_or(&raw).to_string())
+}
+
+fn enclosing_cast(mut node: Node<'_>) -> Option<Node<'_>> {
+    while let Some(parent) = node.parent() {
+        if parent.kind() == "cast_expression" {
+            return Some(parent);
+        }
+        if single_non_comment_child(parent) != Some(node) {
+            return None;
+        }
+        node = parent;
+    }
+    None
+}
+
+fn is_void_cast(mut node: Node<'_>, source: &str) -> bool {
+    while node.kind() != "cast_expression" {
+        let Some(child) = single_non_comment_child(node) else {
+            return false;
+        };
+        node = child;
+    }
+    cast_type_name(node, source).as_deref() == Some("void")
 }
 
 pub fn scan(source: &str) -> FileFacts {
@@ -663,18 +711,8 @@ pub fn scan(source: &str) -> FileFacts {
                 "-match" | "-notmatch" | "-replace" | "-split"
             ) && let Some(pattern) = node.next_named_sibling()
             {
-                let mut literal = None;
-                syntax::walk(pattern, |n| {
-                    if literal.is_none()
-                        && n.kind() == "string_literal"
-                        && source[pattern.start_byte()..n.start_byte()]
-                            .trim()
-                            .is_empty()
-                    {
-                        literal = Some(text(n, source));
-                    }
-                });
-                match literal {
+                let allow_array_first = matches!(bare.as_str(), "-replace" | "-split");
+                match static_regex_literal(pattern, source, allow_array_first) {
                     Some(p)
                         if regex_needs_fancy(p.trim_matches(['\'', '"']), "")
                             || p.contains("(?<") =>
@@ -696,15 +734,12 @@ pub fn scan(source: &str) -> FileFacts {
             }
         }
         "hash_literal_expression" => {
-            let ordered = node
-                .parent()
-                .and_then(|p| p.parent())
-                .filter(|p| p.kind() == "cast_expression")
-                .is_some_and(|p| {
-                    text(p, source)
-                        .to_ascii_lowercase()
-                        .starts_with("[ordered]")
-                });
+            let ordered = enclosing_cast(node).is_some_and(|cast| {
+                matches!(
+                    cast_type_name(cast, source).as_deref(),
+                    Some("ordered" | "collections.specialized.ordereddictionary")
+                )
+            });
             if ordered {
                 add(&mut facts, Risk::OrderedCollections, node);
             } else {
@@ -747,6 +782,37 @@ pub fn scan(source: &str) -> FileFacts {
         _ => {}
     });
     facts
+}
+
+fn static_regex_literal<'a>(
+    mut node: Node<'_>,
+    source: &'a str,
+    mut allow_array_first: bool,
+) -> Option<&'a str> {
+    loop {
+        match node.kind() {
+            "string_literal" => {
+                let mut dynamic = false;
+                syntax::walk(node, |n| {
+                    if matches!(n.kind(), "variable" | "sub_expression") {
+                        dynamic = true;
+                    }
+                });
+                return (!dynamic).then(|| text(node, source));
+            }
+            "array_literal_expression" if allow_array_first => {
+                allow_array_first = false;
+                node = node.named_child(0)?;
+            }
+            "parenthesized_expression" if node.named_child_count() == 1 => {
+                node = node.named_child(0)?;
+            }
+            _ if node.child_count() == 1 => {
+                node = node.child(0)?;
+            }
+            _ => return None,
+        }
+    }
 }
 
 fn has_division_operator(node: Node) -> bool {
@@ -1255,7 +1321,14 @@ fn function_fn(path: &str, node: Node, source: &str) -> Option<ExportedFn> {
     });
     let mut returns = "unknown".to_string();
     for attribute in attributes(block_attributes) {
-        if attribute_name(attribute, source).as_deref() == Some("outputtype") {
+        if matches!(
+            attribute_name(attribute, source).as_deref(),
+            Some(
+                "outputtype"
+                    | "system.management.automation.outputtype"
+                    | "management.automation.outputtype"
+            )
+        ) {
             let mut found = None;
             syntax::walk(attribute, |n| {
                 if found.is_none() && n.kind() == "type_literal" {
@@ -1820,6 +1893,17 @@ mod tests {
             "function Get-Maybe { [OutputType([Nullable[double]])] param() $null }",
         );
         assert_eq!(find(&fns, "Get-Maybe").returns, "number | undefined");
+    }
+
+    #[test]
+    fn qualified_outputtype_is_read_like_the_short_form() {
+        let fns = exports(
+            "Values.psm1",
+            "function Get-Qualified { [System.Management.Automation.OutputType([long])] param() 1 }\n\
+             function Get-Short { [Management.Automation.OutputType([long])] param() 1 }",
+        );
+        assert_eq!(find(&fns, "Get-Qualified").returns, "int");
+        assert_eq!(find(&fns, "Get-Short").returns, "int");
     }
 
     #[test]
@@ -2444,5 +2528,69 @@ A "quote" and # inside.
                 "{src}"
             );
         }
+    }
+
+    #[test]
+    fn regex_operator_distinguishes_static_and_dynamic_patterns() {
+        for src in [
+            r#"$s -match "$prefix\d+""#,
+            r#"$s -match "$(Get-Pattern)""#,
+            r#"$s -match ('^' + $p)"#,
+            r#"$s -match '^' + $p"#,
+            r#"$s -replace "$prefix\d+", 'x'"#,
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::DynamicRegex), "{src}");
+        }
+
+        for src in [r#"$s -match "foo$""#, r#"$s -match "foo`$bar""#] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::DynamicRegex), "{src}");
+        }
+
+        let replace = scan(r#"$s -replace '(?<=a)b', 'c'"#);
+        assert_eq!(replace.parse_errors, 0);
+        assert!(!replace.risks.contains_key(&Risk::DynamicRegex));
+        assert!(replace.risks.contains_key(&Risk::RegexSyntax));
+    }
+
+    #[test]
+    fn cast_type_checks_handle_void_suppression_and_ordered_hashes() {
+        for src in [
+            "function f { [Void]$list.Add(1) }",
+            "function f { [System.Void]$list.Add(1) }",
+            "function f { [ void ]$list.Add(1) }",
+            "function f { [void](New-Item a) }",
+            "function f { [void][Reflection.Assembly]::LoadWithPartialName('x') }",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::PipelineOutput), "{src}");
+        }
+
+        let unsuppressed = scan("function f { $list.Add(1) }");
+        assert_eq!(unsuppressed.parse_errors, 0);
+        assert!(unsuppressed.risks.contains_key(&Risk::PipelineOutput));
+
+        for src in [
+            "[System.Collections.Specialized.OrderedDictionary]@{ a = 1 }",
+            "[ ordered ]@{ a = 1 }",
+            "[ordered](@{ a = 1 })",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::OrderedCollections), "{src}");
+            assert!(
+                !facts.risks.contains_key(&Risk::UnorderedIteration),
+                "{src}"
+            );
+        }
+
+        let sum_hashes = scan("[ordered](@{ a = 1 } + @{ b = 2 })");
+        assert_eq!(sum_hashes.parse_errors, 0);
+        assert!(!sum_hashes.risks.contains_key(&Risk::OrderedCollections));
+        assert!(sum_hashes.risks.contains_key(&Risk::UnorderedIteration));
     }
 }

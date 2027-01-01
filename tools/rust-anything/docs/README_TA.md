@@ -8,15 +8,28 @@
 
 <p align="center"><b>ஒரு Rust port-ஐ, அது மாற்றப்போகும் program கூட ஒப்பிட்டு check பண்ணுங்க.</b></p>
 
+<p align="center"><a href="https://rustanything.ai/ta"><b>rustanything.ai</b></a> · <a href="https://rustanything.ai/ta/docs/introduction/quick-start"><b>Docs</b></a> · <a href="https://rustanything.ai/blog"><b>Blog</b></a> · <a href="https://rustanything.ai/pro"><b>Pro</b></a> · <a href="https://discord.gg/FXhUEA8eBR"><b>Discord</b></a></p>
+
 <p align="center">
 <a href="https://crates.io/crates/rust-anything"><img src="https://img.shields.io/crates/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=crates.io" alt="crates.io version"></a>
 <a href="https://www.npmjs.com/package/rust-anything"><img src="https://img.shields.io/npm/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=npm" alt="npm version"></a>
-<a href="https://github.com/erkamyaman/rust-anything/stargazers"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="GitHub stars"></a>
+<a href="https://github.com/erkamyaman/rust-anything"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="GitHub stars"></a>
 <a href="#license"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat&colorA=111111&colorB=b34a1a" alt="MIT license"></a>
 <a href="../src"><img src="https://img.shields.io/badge/100%25-Rust-b34a1a?style=flat&colorA=111111&colorB=b34a1a" alt="100% Rust"></a>
 </p>
 
 Rust Anything ஒரு program என்ன செய்யுதுன்னு record பண்ணி, அதே inputs-ஐ Rust மேல replay பண்ணி, ரெண்டும் எங்க வேறுபடுதுன்னு காட்டும். Coding agent-ஓடவோ இல்லாமலோ local-ஆ run பண்ணுங்க. Account-உம் இல்ல, telemetry-உம் இல்ல.
+
+<p align="center">
+  <a href="https://rustanything.ai/docs/migrate/port-checker">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/port-checker/ta-dark.svg">
+      <img src="assets/port-checker/ta-light.svg" width="880" alt="உங்க code Rust-லயும் அதே answer தருமா? Function ஒட்டுங்க. Python: round(2.5) = 2. Rust: 2.5_f64.round() = 3.">
+    </picture>
+  </a>
+</p>
+
+<p align="center">இதுவும் இலவசம்: <a href="https://rustanything.ai/docs/migrate/speedup-calculator"><b>உங்க program எவ்வளவு வேகமாகும்?</b></a> · <a href="https://rustanything.ai/docs/migrate/rewritten-in-rust"><b>Rust-ல rewrite பண்ண 244 programs, என்ன ஆச்சு?</b></a></p>
 
 <table>
 <tr>
@@ -29,8 +42,8 @@ Free, open source CLI. Original-ஐ record பண்ணுங்க, அதை R
 <td width="33%" valign="top">
 <img src="assets/pro-mark.svg" width="44" height="44" alt=""><br>
 <b>Rust Anything Pro</b><br>
-Rust-க்கு மாறுவது worth-ஆ? ஒரு realistic speedup range, ஒவ்வொரு plan-ஓட token cost, கூடவே 52 migration skills.<br>
-<a href="https://rustanything.ai/pro">Pro-வைப் பாருங்க</a>
+உங்க code-ஐ Rust-க்கு மாத்துறது worth-ஆ? ஆரம்பிக்கிறதுக்கு முன்னாடியே ஒரு realistic speedup range, token cost, கூடவே 52 migration skills. மாசம் $9, இல்லன்னா 90 நாளுக்கு ஒரே தடவை $27.<br>
+<a href="https://rustanything.ai/pro">Pro-வைப் பாருங்க</a> · <a href="https://rustanything.ai/pro#speed-budget">இலவச calculator</a>
 </td>
 <td width="33%" valign="top">
 <a href="https://github.com/erkamyaman/rustify"><img src="https://raw.githubusercontent.com/erkamyaman/rustify/main/assets/rustify.png" width="44" height="44" alt=""></a><br>
@@ -52,6 +65,10 @@ cargo install rust-anything
 rust-anything doctor
 rust-anything analyze .
 ```
+
+**Claude Code plugin:** `claude plugin install rust-anything --marketplace erkamyaman/rust-anything`
+
+**Codex plugin:** [rustanything.ai/docs/agents/codex](https://rustanything.ai/docs/agents/codex)
 
 `doctor` உங்க tools-ஐ check பண்ணும். Agent setup மட்டும் missing-னு சொன்னா, அப்பவும் `analyze` run பண்ணி கீழே இருக்கற example-ஐ try பண்ணலாம். `analyze` [candidates-ஐ runtime dependency படி வரிசைப்படுத்தும்](how-it-works.md#reading-a-recommendation), model-ஐ use பண்ணாமலும் உங்க code-ஐ மாத்தாமலும் risks-ஐ flag பண்ணும்.
 
@@ -133,6 +150,7 @@ Agent இல்லாம [இந்த example-ஐ ஆரம்பத்து�
 | உங்க கேள்வி | முதல் step |
 | --- | --- |
 | என் project-க்கு Rust-க்கு மாறுவது worth-ஆ? | `rust-anything worth-it . -- <your workload>` run பண்ணுங்க. அது ஒரு real run-ஐ measure பண்ணி, original-ஐயே எப்போ வச்சுக்கணும்னு சொல்லும். |
+| Rust-ல எந்த lines வேற answer தரும்? | [ஒரு function-ஐ paste பண்ணுங்க](https://rustanything.ai/docs/migrate/port-checker), வித்தியாசத்தை காட்டுற input-ஓட அந்த lines தெரியும். எதுவும் install பண்ண வேண்டாம், உங்க code உங்க browser-லயே இருக்கும். |
 | முதல்ல எந்த module-ஐ மாத்தணும்? | `rust-anything analyze .` கொடுக்கற [migration plan-ஐப் படிங்க](how-it-works.md#reading-a-recommendation). |
 | Rust எழுதறதுக்கு முன்னாடியே ஆரம்பிக்கலாமா? | [Local HTTP traffic-ஐ capture பண்ணுங்க](#முழு-apps). முழு requests மற்றும் responses-ஐ synthetic data-வோட மட்டும் save பண்ணுங்க. |
 | ரெண்டு servers-உம் 200 return பண்ணுச்சு. Response மாறிடுச்சா? | [மாத்தின title replay-ஐ fail பண்றதைப் பாருங்க](https://rustanything.ai/verify#replay), அப்புறம் [அதே check-ஐ run பண்ணுங்க](../demo/real-world/json-server-rs/README.md#check-the-verifier). |
@@ -300,7 +318,7 @@ rust-anything உங்க machine-ல தான் run ஆகும். CLI, �
 <p align="center">
   Türkiye-ல 🇹🇷 <a href="https://github.com/erkamyaman">erKam Yaman</a> உருவாக்கியது<br>
   X: <a href="https://x.com/RustAnything">@RustAnything</a> · <a href="https://x.com/erkamyaman_ng">@erkamyaman_ng</a><br>
-  என்னோட இன்னொரு project: <a href="https://github.com/erkamyaman/blood-native">Blood Native</a>, Blood மொழியில iOS, Android apps<br>
+  என்னோட மற்ற projects: <a href="https://github.com/erkamyaman/unslop-anything">Unslop</a> (AI செஞ்ச மாதிரி தெரியுற UI-ய சரி பண்ணும்), <a href="https://github.com/erkamyaman/sleepytoken">sleepytoken</a> (மீதி இருக்குற AI tokens-ஐ நீங்க தூங்கும்போது பயன்படுத்தும்), <a href="https://github.com/erkamyaman/safe-anything">safe-anything</a> (security ஓட்டைகள கண்டுபிடிக்கும்), <a href="https://github.com/erkamyaman/blood-native">Blood Native</a> (Blood மொழியில iOS, Android apps)<br>
   Rust Anything free மற்றும் open source. உங்க வேலைக்கு இது உதவுதுன்னா, sponsor பண்றது இதைத் தொடர்ந்து கொண்டு போக உதவும்.
 </p>
 
@@ -308,32 +326,15 @@ rust-anything உங்க machine-ல தான் run ஆகும். CLI, �
 
 <p align="center"><sub><b>Rust Anything-க்கு எந்த coin-உம் token-உம் இல்ல.</b> அப்படி ஏதாவது offer பண்றவங்களோ விக்கறவங்களோ இந்த project-ஓடவோ என்னோடவோ சம்பந்தப்பட்டவங்க இல்ல; அதனால இந்த பேர்களை use பண்ற சந்தேகமான எதையும் நம்பாதீங்க.</sub></p>
 
-<p align="center">
-  <a href="https://coderabbit.link/er-kam">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/company-dark.svg">
-      <img src="assets/sponsors/company-light.svg" width="800" alt="Company sponsor: CodeRabbit">
-    </picture>
-  </a>
-</p>
+<!-- sponsors:start, made by scripts/sponsors.mjs -->
+
+<p align="center"><b>பிளாட்டினம் ஆதரவாளர்</b></p>
 
 <p align="center">
-  <a href="https://www.hydralabs.ai/pricing" rel="sponsored">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/hydralabs-dark.svg">
-      <img src="assets/sponsors/hydralabs-light.svg" width="800" alt="Company sponsor: HydraLabs">
-    </picture>
-  </a>
+  <a href="https://coderabbit.link/er-kam" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/coderabbit-dark.svg"><img src="assets/sponsors/wall/coderabbit-light.svg" width="360" alt="CodeRabbit"></picture></a>
 </p>
 
-<p align="center">
-  <a href="https://neon.com" rel="sponsored">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/neon-dark.svg">
-      <img src="assets/sponsors/neon-light.svg" width="800" alt="Company sponsor: Neon">
-    </picture>
-  </a>
-</p>
+<p align="center"><b>தங்க ஆதரவாளர்கள்</b></p>
 
 <div align="center">
 
@@ -344,31 +345,35 @@ Sponsored by **Exa**, the search engine for AI. [Try Exa Search →](<https://ex
 </div>
 
 <p align="center">
-  <a href="https://contextmode.ai">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/partner-dark.svg">
-      <img src="assets/sponsors/partner-light.svg" width="800" alt="Partner: Context Mode">
-    </picture>
-  </a>
+  <a href="https://www.hydralabs.ai/pricing" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/hydralabs-dark.svg"><img src="assets/sponsors/wall/hydralabs-light.svg" width="190" alt="HydraLabs"></picture></a>
+  <a href="https://neon.com" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/neon-dark.svg"><img src="assets/sponsors/wall/neon-light.svg" width="190" alt="Neon"></picture></a>
 </p>
 
-<p align="center">
-  <a href="https://www.atakdomain.com/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/domain-dark.svg">
-      <img src="assets/sponsors/domain-light.svg" width="800" alt="Domain sponsor: Atak Domain">
-    </picture>
-  </a>
-</p>
+<p align="center"><b>கூட்டாளர்</b></p>
 
 <p align="center">
-  <a href="https://github.com/sponsors/erkamyaman">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sponsors-dark.svg">
-      <img src="assets/sponsors/sponsors-light.svg" width="800" alt="Sponsors: Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Ashley Hunter, Fatih Uzuntaş, bugrcvi, starwish.ing, omerrgoren, Azazel">
-    </picture>
-  </a>
+  <a href="https://contextmode.ai" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/context-mode-dark.svg"><img src="assets/sponsors/wall/context-mode-light.svg" width="190" alt="Context Mode"></picture></a>
 </p>
+
+<p align="center"><b>டொமைன் ஆதரவாளர்</b></p>
+
+<p align="center">
+  <a href="https://www.atakdomain.com/" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/atak-domain-dark.svg"><img src="assets/sponsors/wall/atak-domain-light.svg" width="190" alt="Atak Domain"></picture></a>
+</p>
+
+<p align="center"><b>ஆதரவாளர்கள்</b></p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/people-dark.svg"><img src="assets/sponsors/wall/people-light.svg" width="800" alt="Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Fatih Uzuntaş, bugrcvi, Azazel, Poyraz Avsever, HyunJI"></picture></a>
+</p>
+
+<p align="center"><b>முன்னாள் ஆதரவாளர்கள்</b></p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/past-dark.svg"><img src="assets/sponsors/wall/past-light.svg" width="800" alt="Ashley Hunter, starwish.ing, omerrgoren"></picture></a>
+</p>
+
+<!-- sponsors:end -->
 
 <p align="center">
   <a href="https://github.com/sponsors/erkamyaman"><img src="https://img.shields.io/badge/Become_a_sponsor-%E2%9D%A4-db61a2?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor ஆகுங்க"></a>

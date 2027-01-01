@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::bridge::Manifest;
 use crate::enable::Switched;
+use crate::evidence::Outcome;
 use crate::front_door::WireOutcome;
 use crate::gate::{GateOutcome, HeldOutCounts};
 use crate::lift::LiftOutcome;
@@ -102,6 +103,8 @@ pub struct GateResult {
     pub failed: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub not_run: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sandboxed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -335,7 +338,11 @@ pub fn gate(crate_dir: &Path, outcome: &GateOutcome) {
             .map(|(matched, total)| Count { matched, total }),
         gate: Some(GateResult {
             passed: outcome.passed,
-            checks_passed: outcome.checks.iter().filter(|c| c.passed).count(),
+            checks_passed: outcome
+                .checks
+                .iter()
+                .filter(|c| c.outcome() == Outcome::Passed)
+                .count(),
             checks: outcome.checks.len(),
             failed: outcome
                 .checks
@@ -349,6 +356,7 @@ pub fn gate(crate_dir: &Path, outcome: &GateOutcome) {
                 .filter(|c| c.outcome().skipped())
                 .map(|c| c.name.to_string())
                 .collect(),
+            sandboxed: outcome.comparison.sandboxed,
         }),
         port: Some(outcome.stamp.port.clone()).filter(|p| !p.is_empty()),
         inputs: outcome.gate_input_id.clone(),
@@ -584,6 +592,8 @@ pub struct LoggedGate {
     pub not_run: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub behavior: Option<Count>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sandboxed: bool,
     pub at: String,
     pub port: String,
     pub version: String,
@@ -606,9 +616,10 @@ impl LoggedGate {
 
     pub fn sentence(&self, port: &str) -> String {
         format!(
-            "The audit log says the gate {} on {} for {} version of the port. That was not \
+            "The audit log says the gate {}{} on {} for {} version of the port. That was not \
              checked on this machine.",
             self.word(),
+            crate::recording::in_sandbox(self.sandboxed),
             self.day(),
             if self.port == port {
                 "this"
@@ -631,6 +642,7 @@ pub fn last_gate(entries: &[Entry], crate_dir: &str) -> Option<LoggedGate> {
         failed: gate.failed.clone(),
         not_run: gate.not_run.clone(),
         behavior: entry.cases,
+        sandboxed: gate.sandboxed,
         at: entry.time.clone(),
         port: entry.port.clone().unwrap_or_default(),
         version: entry.version.clone(),
@@ -829,6 +841,26 @@ mod tests {
     }
 
     #[test]
+    fn a_logged_gate_says_that_it_ran_in_the_sandbox() {
+        let entry = Entry {
+            time: "2026-12-30T08:00:00Z".into(),
+            change: "gate".into(),
+            crate_dir: Some("rust/a".into()),
+            gate: Some(GateResult {
+                passed: true,
+                sandboxed: true,
+                ..GateResult::default()
+            }),
+            ..Entry::default()
+        };
+        let said = last_gate(&[entry], "rust/a").unwrap().sentence("");
+        assert!(
+            said.contains("the gate passed in the sandbox on 2026-12-30 for this version"),
+            "{said}"
+        );
+    }
+
+    #[test]
     fn a_count_of_one_reads_check_and_case_in_the_singular() {
         let cases = Some(Count {
             matched: 1,
@@ -1010,5 +1042,44 @@ mod tests {
             mixed_out.ends_with("1 line in rust/audit.jsonl could not be read and was skipped.\n"),
             "{mixed_out}"
         );
+    }
+
+    #[test]
+    fn a_check_that_did_not_run_is_not_counted_as_passed_in_the_log() {
+        let repo = crate::app::temp_dir("audit-skipped").unwrap();
+        let crate_dir = repo.join("rust/example-rs");
+        std::fs::create_dir_all(&crate_dir).unwrap();
+        let manifest: Manifest = serde_json::from_value(serde_json::json!({
+            "schema": crate::bridge::SCHEMA,
+            "root": repo,
+            "unit": "example",
+            "language": "ts",
+            "kind": "napi",
+            "crate_name": "example-rs",
+            "exports": [],
+        }))
+        .unwrap();
+        manifest.save(&crate_dir).unwrap();
+        let outcome = crate::gate::GateOutcome {
+            passed: true,
+            checks: vec![
+                crate::gate::Check::new("behavior", true, "matched".into()),
+                crate::gate::Check::not_run("budgets", "no budget file", "not run".into()),
+            ],
+            ..crate::gate::GateOutcome::default()
+        };
+        gate(&crate_dir, &outcome);
+        let log = read(&repo).unwrap();
+        let entry = &log.entries[0];
+        let gate = entry.gate.as_ref().unwrap();
+        assert_eq!(
+            (gate.checks_passed, gate.checks),
+            (1, 2),
+            "{}",
+            summary(entry)
+        );
+        assert_eq!(gate.not_run, ["budgets"]);
+        assert_eq!(summary(entry), "gate passed, 1/2 checks, not run: budgets");
+        std::fs::remove_dir_all(&repo).unwrap();
     }
 }

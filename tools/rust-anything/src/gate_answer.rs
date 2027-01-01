@@ -14,7 +14,7 @@ use crate::report::count;
 
 const LIMITS: &str = "This is a test result, not a proof. Other inputs may differ.";
 const NAMED: usize = 3;
-const COMPARISONS: [&str; 3] = ["behavior", "batch", "held-out"];
+const COMPARISONS: [&str; 4] = ["behavior", "batch", "canary", "held-out"];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -90,14 +90,15 @@ pub(crate) fn step(
 ) -> Option<Next> {
     let dir = std::path::absolute(crate_dir).unwrap_or_else(|_| crate_dir.to_path_buf());
     let run = |command: &str, why: &str| {
-        Next::run(
-            vec![
-                "rust-anything".into(),
-                command.into(),
-                dir.to_string_lossy().into_owned(),
-            ],
-            why,
-        )
+        let mut argv = vec![
+            "rust-anything".into(),
+            command.into(),
+            dir.to_string_lossy().into_owned(),
+        ];
+        if command == "gate" && crate::recording::sandboxed(&dir) {
+            argv.push("--sandbox".into());
+        }
+        Next::run(argv, why)
     };
     let record = |flag: Option<&str>, why: &str| match crate::recording::record_again(&dir, flag) {
         Some(argv) => Next::run(argv, format!("{why}, {THEN_GATE}")),
@@ -229,6 +230,9 @@ fn assumptions(outcome: &GateOutcome, manifest: Option<&Manifest>) -> Vec<String
     if c.ignore_key_order {
         out.push("key-order-ignored".into());
     }
+    if c.sandboxed {
+        out.push("sandboxed-comparison".into());
+    }
     if let Some(m) = manifest {
         out.extend(
             m.domain
@@ -265,9 +269,9 @@ fn replayed(outcome: &GateOutcome) -> bool {
 }
 
 fn answer(outcome: &GateOutcome) -> Answer {
-    if compared(outcome).any(|c| c.outcome() == Outcome::Failed) {
+    if compared(outcome).any(|c| c.id() != "canary" && c.outcome() == Outcome::Failed) {
         Answer::Differs
-    } else if !outcome.passed {
+    } else if compared(outcome).any(|c| c.outcome() == Outcome::Failed) || !outcome.passed {
         Answer::NotReady
     } else if replayed(outcome) && !outcome.moved {
         Answer::Matches
@@ -296,7 +300,7 @@ fn not_shown(outcome: &GateOutcome) -> Option<String> {
         .claims
         .iter()
         .filter(|c| c.level() == Level::Unknown && c.against() == Against::Original)
-        .filter(|c| c.id() != "budgets")
+        .filter(|c| !matches!(c.id(), "budgets" | "budgets-untimed"))
         .map(Claim::scope)
         .collect();
     let more = open.len().saturating_sub(NAMED);
@@ -706,6 +710,26 @@ mod tests {
     }
 
     #[test]
+    fn a_sandboxed_comparison_is_named_in_the_answer() {
+        let mut outcome = GateOutcome {
+            passed: true,
+            checks: vec![replay(5, 0), tried(4, 0)],
+            cases: Some((5, 5)),
+            ..GateOutcome::default()
+        };
+        outcome.comparison.sandboxed = true;
+        settle(Path::new("no-such-crate"), &mut outcome);
+        assert_eq!(outcome.answer, Answer::Matches);
+        for shown in [
+            text(&outcome),
+            outcome.say.clone(),
+            markdown(Path::new("no-such-crate"), &outcome),
+        ] {
+            assert!(shown.contains("sandboxed comparison"), "{shown}");
+        }
+    }
+
+    #[test]
     fn a_name_in_the_next_line_cannot_start_a_line_of_its_own() {
         let check = Check::not_run("budgets", "not timed", "x".into()).with_claim(Claim::not_run(
             "budgets",
@@ -848,6 +872,54 @@ mod tests {
     }
 
     #[test]
+    fn an_untimed_budget_is_not_named_as_an_answer_test_that_did_not_run() {
+        let budgets = Check::warning(
+            "budgets",
+            "1 function not timed",
+            "1 function within budget (bench at 2026-12-30)\n\
+             not checked: `odd` (bench has no time for it)"
+                .into(),
+        )
+        .with_claim(Claim::measured(
+            "budgets",
+            Against::Original,
+            true,
+            "bench budgets for 1 function",
+        ))
+        .with_claim(Claim::not_run(
+            "budgets-untimed",
+            Against::Original,
+            "bench budgets for 2 functions",
+            "2 not timed",
+        ));
+        let outcome = settled(vec![replay(5, 0), tried(5, 0), budgets], Some((5, 5)));
+        assert_eq!(outcome.answer, Answer::Matches, "{}", outcome.say);
+        for shown in [
+            outcome.say.clone(),
+            text(&outcome),
+            markdown(Path::new("no-such-crate"), &outcome),
+        ] {
+            assert!(!shown.contains("Not shown"), "{shown}");
+        }
+    }
+
+    #[test]
+    fn the_next_gate_of_a_sandboxed_recording_runs_in_the_sandbox() {
+        let dir = crate::app::temp_dir("answer-sandbox").unwrap();
+        let next = |saved: &str| {
+            std::fs::write(dir.join("recorded-from.json"), saved).unwrap();
+            step("held-out", "new inputs", "turned off", &dir, None)
+                .and_then(|next| next.argv)
+                .unwrap()
+        };
+        let plain = next("{}");
+        let limited = next("{\"sandbox\":true}");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(plain[1..], ["gate".to_string(), plain[2].clone()]);
+        assert_eq!(limited[3..], ["--sandbox"]);
+    }
+
+    #[test]
     fn a_port_that_changed_during_the_run_is_not_a_match() {
         let mut outcome = settled(vec![replay(5, 0)], Some((5, 5)));
         outcome.moved = true;
@@ -921,6 +993,33 @@ mod tests {
         assert!(
             shown.contains("The port differs in 1 listed difference"),
             "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_failed_canary_is_not_ready_not_a_difference() {
+        let canary = Check::new(
+            "canary",
+            false,
+            "1 of 8 recorded calls with a changed expected answer came back as matching".into(),
+        )
+        .with_claim(Claim::tested(
+            "canary",
+            Against::Original,
+            false,
+            "the replay with 8 changed answers",
+        ));
+        let outcome = settled(vec![replay(200, 0), canary], Some((200, 200)));
+        assert_eq!(outcome.answer, Answer::NotReady, "{}", outcome.say);
+        assert!(
+            outcome.say.starts_with("Not ready.") && outcome.say.contains("a check failed"),
+            "{}",
+            outcome.say
+        );
+        assert!(
+            !outcome.say.starts_with("Differs from the original."),
+            "{}",
+            outcome.say
         );
     }
 

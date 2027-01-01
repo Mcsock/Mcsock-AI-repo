@@ -73,9 +73,26 @@ pub(crate) fn manual_switch_advice(crate_dir: &Path, manifest: &Manifest) -> Opt
                 .display(),
             crate::codegen_csharp::rust_namespaces_text(manifest)
         ),
+        Lang::Go if manifest.exports.is_empty() && !manifest.classes.is_empty() => format!(
+            "a Go shadow compares functions only, so there is no shadow module for {}; once `diff` \
+             passes, import {} from {} in place of the original package{}",
+            class_names(manifest),
+            crate::harness_go::wrapper_module(manifest),
+            crate_dir.join("go").display(),
+            kept_first(manifest)
+        ),
         _ => return None,
     };
     Some(advice)
+}
+
+fn class_names(manifest: &Manifest) -> String {
+    let names: Vec<String> = manifest
+        .classes
+        .iter()
+        .map(|c| format!("`{}`", c.name))
+        .collect();
+    names.join(", ")
 }
 
 pub(crate) fn link_switch_advice(crate_dir: &Path, manifest: &Manifest) -> Option<String> {
@@ -229,6 +246,41 @@ fn end_of_day(date: &str) -> Result<i64> {
     Ok((era * 146_097 + doe - 719_468 + 1) * 86_400)
 }
 
+const COPY_ARGS_TS: &str = r#"const types: typeof import('node:util').types = native && createRequire(import.meta.url)('node:util').types
+// structuredClone turns Node Buffers into plain Uint8Arrays. Clone references to
+// the Buffers along with the arguments so restoring them keeps shared views intact.
+function copyArgs(args: unknown[]): unknown[] {
+  const buffers: Uint8Array[] = []
+  const seen = new Set<object>()
+  function visit(value: unknown): void {
+    if (value === null || typeof value !== 'object' || seen.has(value) || types.isProxy(value)) return
+    seen.add(value)
+    if (ArrayBuffer.isView(value)) {
+      // Buffer.isBuffer can trigger getPrototypeOf on an inherited proxy.
+      let proto = Object.getPrototypeOf(value)
+      while (proto && !types.isProxy(proto)) {
+        if (proto === globalThis.Buffer.prototype) {
+          buffers.push(value as Uint8Array)
+          break
+        }
+        proto = Object.getPrototypeOf(proto)
+      }
+    } else if (types.isMap(value)) {
+      // Like structuredClone, read the entries without calling user iterators.
+      Map.prototype.forEach.call(value, (item, key) => { visit(key); visit(item) })
+    } else if (types.isSet(value)) {
+      Set.prototype.forEach.call(value, visit)
+    } else {
+      // Leave getters to structuredClone so they run only once.
+      for (const key of Object.keys(value)) visit(Object.getOwnPropertyDescriptor(value, key)?.value)
+    }
+  }
+  visit(args)
+  const copy = structuredClone({ args, buffers })
+  for (const view of copy.buffers) Object.setPrototypeOf(view, globalThis.Buffer.prototype)
+  return copy.args
+}"#;
+
 pub fn shadow(crate_dir: &Path, out: Option<&Path>) -> Result<ShadowOutcome> {
     shadow_with(crate_dir, out, &Mirror::default())
 }
@@ -353,10 +405,18 @@ pub fn shadow_with(crate_dir: &Path, out: Option<&Path>, mirror: &Mirror) -> Res
             std::process::Command::new("gofmt").arg("-w").arg(&path),
             crate::process::QUICK,
         );
+        let notes = if manifest.classes.is_empty() {
+            Vec::new()
+        } else {
+            vec![format!(
+                "Not in the shadow, because a Go shadow compares functions only: {}.",
+                class_names(&manifest)
+            )]
+        };
         return Ok(ShadowOutcome {
             path,
             exports: manifest.exports.iter().map(|f| f.name.clone()).collect(),
-            notes: Vec::new(),
+            notes,
         });
     }
     let mut files: Vec<&str> = manifest
@@ -400,6 +460,37 @@ pub fn shadow_with(crate_dir: &Path, out: Option<&Path>, mirror: &Mirror) -> Res
         default_suffix += 1;
         default_local = format!("raDefault{default_suffix}");
     }
+    // A wrapper in module scope can hide a global even inside the helper closure.
+    // Keep the imports and the globals used by the shadow and CODEC_JS available.
+    let reserved = [
+        "console",
+        "createRequire",
+        "globalThis",
+        "process",
+        "structuredClone",
+        "undefined",
+        "Array",
+        "ArrayBuffer",
+        "BigInt",
+        "Buffer",
+        "DataView",
+        "Date",
+        "Error",
+        "JSON",
+        "Map",
+        "Math",
+        "Number",
+        "Object",
+        "Reflect",
+        "RegExp",
+        "Set",
+        "String",
+        "Uint8Array",
+        "WebAssembly",
+    ];
+    let imports: std::collections::HashSet<_> =
+        (0..files.len()).map(|i| format!("legacy{i}")).collect();
+    let conflicts = |name: &str| reserved.contains(&name) || imports.contains(name);
     let mut aliases: std::collections::BTreeMap<&str, String> = Default::default();
     let mut n = 0;
     for name in manifest
@@ -407,10 +498,11 @@ pub fn shadow_with(crate_dir: &Path, out: Option<&Path>, mirror: &Mirror) -> Res
         .iter()
         .map(|f| f.name.as_str())
         .chain(manifest.js_only.iter().map(|j| j.name.as_str()))
+        .chain(manifest.classes.iter().map(|c| c.name.as_str()))
     {
         let local = if name == "default" {
             default_local.clone()
-        } else if crate::ts::exports::valid_module_binding(name) {
+        } else if crate::ts::exports::valid_module_binding(name) && !conflicts(name) {
             name.to_string()
         } else {
             n += 1;
@@ -429,6 +521,19 @@ pub fn shadow_with(crate_dir: &Path, out: Option<&Path>, mirror: &Mirror) -> Res
         }
     };
 
+    let export_wrapper = |name: &str, local: &str| {
+        let export = export_as(name, local);
+        // Preserve the wrapper's inferred name without modifying forwarded values.
+        if conflicts(name) {
+            format!(
+                "Object.defineProperty({local}, 'name', {{ value: {} }})\n{export}",
+                serde_json::json!(name)
+            )
+        } else {
+            export
+        }
+    };
+
     let mut code = String::from(
         "// Generated by rust-anything: runs the TS original and the Rust port side by side.\n\
          // RUST_ANYTHING_MODE=old: original only. shadow (default): original result, Rust compared.\n\
@@ -436,11 +541,12 @@ pub fn shadow_with(crate_dir: &Path, out: Option<&Path>, mirror: &Mirror) -> Res
          /* eslint-disable */\n\
          import { createRequire } from 'node:module'\n",
     );
-    for (i, file) in files.iter().enumerate() {
-        code.push_str(&format!(
-            "import * as legacy{i} from '{}'\n",
-            relative(&dir, &manifest.root.join(file))
-        ));
+    let targets: Vec<_> = files
+        .iter()
+        .map(|file| serde_json::json!(ts_import(&dir, &manifest.root.join(file))))
+        .collect();
+    for (i, target) in targets.iter().enumerate() {
+        code.push_str(&format!("import * as legacy{i} from {target}\n"));
     }
     code.push_str(&format!(
         "\ntype Mode = 'old' | 'shadow' | 'new'\n\
@@ -452,7 +558,7 @@ pub fn shadow_with(crate_dir: &Path, out: Option<&Path>, mirror: &Mirror) -> Res
          let native: any = null\n\
          if (mode !== 'old') {{\n\
          \x20 try {{\n\
-         \x20   native = createRequire(import.meta.url)('{native}')\n\
+         \x20   native = createRequire(import.meta.url)({native})\n\
          \x20 }}\n\
          \x20 catch (error) {{\n\
          \x20   if (mode === 'new') throw error\n\
@@ -606,26 +712,38 @@ pub fn shadow_with(crate_dir: &Path, out: Option<&Path>, mirror: &Mirror) -> Res
          \x20 const stream = process.stdout\n\
          \x20 const original = stream.write\n\
          \x20 let text = ''\n\
+         \x20 let decoder: InstanceType<typeof globalThis.TextDecoder> | undefined\n\
+         \x20 const printed = () => text + (decoder?.decode() ?? '')\n\
          \x20 stream.write = function (chunk: any, ...rest: any[]): boolean {{\n\
-         \x20   text += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString()\n\
+         \x20   const explicit = typeof rest[0] === 'string' ? rest[0] : ''\n\
+         \x20   // Validate before capture, including binary writes that Node would reject.\n\
+         \x20   if (explicit && explicit !== 'buffer' && !globalThis.Buffer.isEncoding(explicit)) {{\n\
+         \x20     globalThis.Buffer.from('', explicit as BufferEncoding)\n\
+         \x20   }}\n\
+         \x20   decoder ??= new globalThis.TextDecoder('utf-8', {{ ignoreBOM: true }})\n\
+         \x20   // setDefaultEncoding can change between writes. Node has no public getter.\n\
+         \x20   const bytes = typeof chunk === 'string'\n\
+         \x20     ? globalThis.Buffer.from(chunk, explicit || (stream as any)._writableState?.defaultEncoding || 'utf8') : chunk\n\
+         \x20   text += decoder.decode(bytes, {{ stream: true }})\n\
          \x20   return passThrough ? original.call(stream, chunk, ...rest) : true\n\
          \x20 }} as any\n\
          \x20 try {{\n\
-         \x20   return {{ value: run(), threw: false, text }}\n\
+         \x20   return {{ value: run(), threw: false, text: printed() }}\n\
          \x20 }}\n\
          \x20 catch (error) {{\n\
-         \x20   return {{ error, threw: true, text }}\n\
+         \x20   return {{ error, threw: true, text: printed() }}\n\
          \x20 }}\n\
          \x20 finally {{\n\
          \x20   stream.write = original\n\
          \x20 }}\n\
          }}\n\
+         {COPY_ARGS_TS}\n\
          // The original runs on the caller's arguments and prints as usual; Rust runs on copies taken\n\
          // before, with its output held back, and both are compared on result, arguments after the\n\
          // call and what was printed.\n\
          function callEffectful(name: string, legacy: any, args: unknown[]): any {{\n\
          \x20 let theirs: unknown[] | null = null\n\
-         \x20 try {{ theirs = structuredClone(args) }} catch {{ theirs = null }}\n\
+         \x20 try {{ theirs = copyArgs(args) }} catch {{ theirs = null }}\n\
          \x20 const first = ran(() => legacy(...args), true)\n\
          \x20 if (theirs && !(first.value && typeof (first.value as any).then === 'function')) {{\n\
          \x20   shadowStats.calls++\n\
@@ -675,7 +793,7 @@ pub fn shadow_with(crate_dir: &Path, out: Option<&Path>, mirror: &Mirror) -> Res
          export function onMismatch(handler: (m: Mismatch) => void): void {{\n\
          \x20 {shadow_helper}.onMismatch(handler)\n\
          }}\n",
-        native = relative(&dir, &crate_dir.join("index.cjs")),
+        native = serde_json::to_string(&ts_module_path(&dir, &crate_dir.join("index.cjs")))?,
         crate_name = serde_json::to_string(&manifest.crate_name)?,
         effectful = serde_json::to_string(
             &manifest
@@ -730,11 +848,12 @@ pub fn shadow_with(crate_dir: &Path, out: Option<&Path>, mirror: &Mirror) -> Res
             name = f.name,
         ));
         if local != f.name {
-            code.push_str(&export_as(&f.name, local));
+            code.push_str(&export_wrapper(&f.name, local));
         }
     }
     for c in &manifest.classes {
         let i = files.iter().position(|file| *file == c.file).unwrap_or(0);
+        let local = aliases[c.name.as_str()].as_str();
         let methods: String = c
             .methods
             .iter()
@@ -742,7 +861,7 @@ pub fn shadow_with(crate_dir: &Path, out: Option<&Path>, mirror: &Mirror) -> Res
             .collect();
         code.push_str(&format!(
             "\n/** `{name}`: a TS instance and a Rust instance side by side; callers get the TS results. */\n\
-             export class {name} {{\n\
+             {export}class {local} {{\n\
              \x20 #legacy: any = null\n\
              \x20 #native: any = null\n\
              \x20 constructor(...args: any[]) {{\n\
@@ -775,8 +894,12 @@ pub fn shadow_with(crate_dir: &Path, out: Option<&Path>, mirror: &Mirror) -> Res
              \x20 }}\n\
              }}\n",
             name = c.name,
+            export = if local == c.name { "export " } else { "" },
             shadow_helper = shadow_helper
         ));
+        if local != c.name {
+            code.push_str(&export_wrapper(&c.name, local));
+        }
     }
     let defaults: Vec<&&str> = files
         .iter()
@@ -854,11 +977,10 @@ pub fn shadow_with(crate_dir: &Path, out: Option<&Path>, mirror: &Mirror) -> Res
             ported.join(", ")
         ));
     }
-    for file in &files {
-        let target = relative(&dir, &manifest.root.join(file));
-        code.push_str(&format!("\nexport * from '{target}'\n"));
+    for (file, target) in files.iter().zip(&targets) {
+        code.push_str(&format!("\nexport * from {target}\n"));
         if !own_default && !default_written && defaults[0] == file {
-            code.push_str(&format!("export {{ default }} from '{target}'\n"));
+            code.push_str(&format!("export {{ default }} from {target}\n"));
         }
     }
     std::fs::write(&path, with_kill_switch(&code, &manifest.crate_name))
@@ -989,6 +1111,32 @@ fn with_kill_switch(text: &str, crate_name: &str) -> String {
     )
 }
 
+/// Keep the shadow relocatable unless the modules are on different drives or shares.
+fn ts_module_path(from: &Path, to: &Path) -> String {
+    if let (Some(Component::Prefix(a)), Some(Component::Prefix(b))) =
+        (from.components().next(), to.components().next())
+        && a != b
+    {
+        return to.to_string_lossy().into_owned();
+    }
+    relative(from, to)
+}
+
+/// Node resolves ES imports as URLs. The native createRequire call takes a filesystem path.
+fn ts_import(from: &Path, to: &Path) -> String {
+    let path = ts_module_path(from, to);
+    if Path::new(&path).is_absolute() {
+        return crate::app::node_file_url(&path);
+    }
+    // Leave Unicode intact for TypeScript's filesystem-based module resolution.
+    path.replace('%', "%25")
+        .replace('#', "%23")
+        .replace('?', "%3F")
+        .replace('\t', "%09")
+        .replace('\n', "%0A")
+        .replace('\r', "%0D")
+}
+
 /// An ES import specifier for `to`, relative to the folder `from`.
 pub(crate) fn relative(from: &Path, to: &Path) -> String {
     let from: Vec<Component> = from.components().collect();
@@ -1066,7 +1214,7 @@ fn shadow_python(
         "\"\"\"Generated by rust-anything: runs the Python original and the Rust port side by side.\n\n\
          RUST_ANYTHING_MODE=old: original only. shadow (default): original result, Rust compared.\n\
          new: Rust only. Report mismatches with `on_mismatch`; counts are in `stats`.\n\"\"\"\n\
-         import contextlib\nimport copy\nimport dataclasses\nimport enum\nimport importlib\nimport io\nimport json\nimport math\nimport os\nimport random\nimport sys\nimport threading\nimport time\n\n\
+         import contextlib\nimport copy\nimport importlib\nimport io\nimport os\nimport random\nimport sys\nimport threading\nimport time\n\n\
          _MODE = os.environ.get(\"RUST_ANYTHING_MODE\", \"shadow\")\n\
          _SOURCES = {sources}\n\
          _PACKAGE_DIR = {package_dir:?}\n{driver_helpers}\n\
@@ -1080,7 +1228,7 @@ fn shadow_python(
          _report = _default_report\n\n\n\
          def on_mismatch(handler):\n    \"\"\"Replace the default reporter (stderr for the first 10 mismatches).\"\"\"\n    global _report\n    _report = handler\n\n\n\
          def _snapshot(kwargs):\n    \"\"\"The keyword arguments as they are before the call, detached from what the call may change.\n\n    The shadow must never fail the caller's call: a value that cannot be encoded (an iterator that\n    raises, a structure too deep) is named by its type instead.\n    \"\"\"\n    if not kwargs:\n        return None\n    return {{key: _encoded(value, True) for key, value in kwargs.items()}}\n\n\n\
-         def _encoded(value, values=False):\n    try:\n        return enc(value, values=values)\n    except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException:  # noqa: BLE001\n        return {{\"$unencodable\": type(value).__name__}}\n\n\n\
+         def _encoded(value, values=False, enc=_driver_enc):\n    try:\n        return enc(value, values=values)\n    except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException:  # noqa: BLE001\n        return {{\"$unencodable\": type(value).__name__}}\n\n\n\
          def _entry(name, args, snapshot, expected, actual):\n    \"\"\"One mismatch report; the keyword arguments of the call are in it when it had any.\"\"\"\n    entry = {{\"fn\": name, \"args\": args, \"expected\": expected, \"actual\": actual}}\n    if snapshot:\n        entry[\"kwargs\"] = snapshot\n    return entry\n\n\n\
          # Which calls are compared: a share of them (`--sample`), until a day (`--until`), never the\n\
          # exports with side effects (`--side-effects`), which the original runs alone.\n\
@@ -1106,9 +1254,9 @@ fn shadow_python(
          \x20   if kwargs:\n        entry[\"kwargs\"] = kwargs\n\
          \x20   try:\n        line = json.dumps(entry, ensure_ascii=False)\n        with _journal_lock, open(_JOURNAL, \"a\", encoding=\"utf-8\") as f:\n            f.write(line + \"\\n\")\n\
          \x20   except Exception:  # noqa: BLE001\n        pass\n\n\n\
-         def _check(name, args, snapshot, expected, run, raised=None):\n    stats[\"calls\"] += 1\n    try:\n        actual = {{\"ok\": enc(run())}}\n\
-         \x20   except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException as e:  # noqa: BLE001\n        actual = {{\"error\": error_text(e)}}\n\
-         \x20   want = {{\"error\": error_text(raised)}} if raised is not None else {{\"ok\": _encoded(expected)}}\n    if not _agrees(want, actual):\n\
+         def _check(name, args, snapshot, expected, run, raised=None, enc=_driver_enc):\n    stats[\"calls\"] += 1\n    try:\n        actual = {{\"ok\": enc(run())}}\n\
+         \x20   except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException as e:  # noqa: BLE001\n        actual = {{\"error\": _shadow_error(e)}}\n\
+         \x20   want = {{\"error\": _shadow_error(raised)}} if raised is not None else {{\"ok\": _encoded(expected)}}\n    if not _agrees(want, actual):\n\
          \x20       stats[\"mismatches\"] += 1\n        if _JOURNAL:\n            _journal(name, [_encoded(a, True) for a in args], snapshot, want, actual)\n        _report(_entry(name, args, snapshot, want, actual))\n\n\n\
          _EFFECTFUL = {effectful}\n\n\n\
          _local = threading.local()\n_lock = threading.Lock()\n_stdout = {{\"proxy\": None, \"users\": 0}}\n\n\n\
@@ -1120,17 +1268,17 @@ fn shadow_python(
          @contextlib.contextmanager\ndef _printed(buffer, passes):\n    with _lock:\n        if _stdout[\"users\"] == 0:\n            _stdout[\"proxy\"] = _Stdout(sys.stdout)\n            sys.stdout = _stdout[\"proxy\"]\n        _stdout[\"users\"] += 1\n\
          \x20   sinks = getattr(_local, \"sinks\", None)\n    if sinks is None:\n        sinks = _local.sinks = []\n    sinks.append((buffer, passes))\n    try:\n        yield\n    finally:\n        sinks.pop()\n\
          \x20       with _lock:\n            _stdout[\"users\"] -= 1\n            if _stdout[\"users\"] == 0:\n                if sys.stdout is _stdout[\"proxy\"]:\n                    sys.stdout = _stdout[\"proxy\"]._real\n                _stdout[\"proxy\"] = None\n\n\n\
-         def _call_effectful(module, name, args, kwargs):\n    \"\"\"The original runs on the caller's arguments and prints as usual; Rust runs on copies taken before,\n    with its output held back; both are compared on result, arguments after the call and output.\"\"\"\n\
+         def _call_effectful(module, name, args, kwargs, enc=_driver_enc):\n    \"\"\"The original runs on the caller's arguments and prints as usual; Rust runs on copies taken before,\n    with its output held back; both are compared on result, arguments after the call and output.\"\"\"\n\
          \x20   legacy = getattr(_legacy[module], name)\n    try:\n        theirs = copy.deepcopy((args, kwargs))\n    except BaseException:  # noqa: BLE001\n        theirs = None\n\
          \x20   printed, raised, expected = _Capture(), None, None\n    try:\n        with _printed(printed, True):\n            expected = legacy(*args, **kwargs)\n\
          \x20   except (KeyboardInterrupt, SystemExit):\n        raise\n    except BaseException as e:  # noqa: BLE001\n        raised = e\n\
          \x20   if printed.empty:\n        stats[\"uncompared_empty_writes\"] = stats.get(\"uncompared_empty_writes\", 0) + 1\n        if stats[\"uncompared_empty_writes\"] <= 10:\n            try:\n                print(\"[rust-anything] empty write not compared in\", name, file=sys.stderr)\n            except Exception:  # noqa: BLE001\n                pass\n\
-         \x20   if theirs is not None:\n        stats[\"calls\"] += 1\n        want = {{\"error\": error_text(raised)}} if raised is not None else {{\"ok\": _encoded(expected)}}\n\
-         \x20       want[\"args_after\"], want[\"stdout\"] = [_encoded(a) for a in args], printed.getvalue()\n\
-         \x20       before = ([_encoded(a, True) for a in theirs[0]], _snapshot(theirs[1])) if _JOURNAL else None\n        held = io.StringIO()\n        try:\n            with _printed(held, False):\n                got = {{\"ok\": enc(getattr(_native, name)(*theirs[0], **theirs[1]))}}\n\
-         \x20       except (KeyboardInterrupt, SystemExit):\n            raise\n        except BaseException as e:  # noqa: BLE001\n            got = {{\"error\": error_text(e)}}\n\
-         \x20       got[\"args_after\"], got[\"stdout\"] = [_encoded(a) for a in theirs[0]], held.getvalue()\n\
-         \x20       if not _agrees(want, got):\n            stats[\"mismatches\"] += 1\n            if before is not None:\n                _journal(name, before[0], before[1], want, got)\n            _report(_entry(name, list(args), _snapshot(kwargs), want, got))\n\
+         \x20   if theirs is not None:\n        stats[\"calls\"] += 1\n        want = {{\"error\": _shadow_error(raised)}} if raised is not None else {{\"ok\": _encoded(expected)}}\n\
+         \x20       want.update(_after_call(args, kwargs, printed))\n\
+         \x20       snapshot = _snapshot(theirs[1])\n        before = [_encoded(a, True) for a in theirs[0]] if _JOURNAL else None\n        held = io.StringIO()\n        try:\n            with _printed(held, False):\n                got = {{\"ok\": enc(getattr(_native, name)(*theirs[0], **theirs[1]))}}\n\
+         \x20       except (KeyboardInterrupt, SystemExit):\n            raise\n        except BaseException as e:  # noqa: BLE001\n            got = {{\"error\": _shadow_error(e)}}\n\
+         \x20       got.update(_after_call(theirs[0], theirs[1], held))\n\
+         \x20       if not _agrees(want, got):\n            stats[\"mismatches\"] += 1\n            if before is not None:\n                _journal(name, before, snapshot, want, got)\n            _report(_entry(name, list(args), snapshot, want, got))\n\
          \x20   if raised is not None:\n        raise raised\n    return expected\n\n\n\
          def _call(module, name, args, kwargs):\n    legacy = getattr(_legacy[module], name)\n    if _native is None:\n        return legacy(*args, **kwargs)\n\
          \x20   if _MODE == \"new\":\n        return getattr(_native, name)(*args, **kwargs)\n    if _same_function(name, legacy) or not _compares(name):\n        return legacy(*args, **kwargs)\n    if name in _EFFECTFUL:\n        return _call_effectful(module, name, args, kwargs)\n    snapshot = _snapshot(kwargs)\n    try:\n        expected = legacy(*args, **kwargs)\n\
@@ -1196,7 +1344,7 @@ fn shadow_python(
              \x20       if _MODE == \"new\" and _native is not None:\n            self._native = _native.{name}(*args, **kwargs)\n            return\n\
              \x20       snapshot = _snapshot(kwargs)\n        self._legacy = getattr(_legacy[{m}], {name:?})(*args, **kwargs)\n        if _native is None or _MODE == \"old\" or not _compares({name:?}):\n            return\n\
              \x20       try:\n            self._native = _native.{name}(*args, **kwargs)\n        except (KeyboardInterrupt, SystemExit):\n            raise\n        except BaseException as e:  # noqa: BLE001\n\
-             \x20           stats[\"mismatches\"] += 1\n            _report(_entry(\"{name} constructor\", list(args), snapshot, {{\"ok\": True}}, {{\"error\": error_text(e)}}))\n\n\
+             \x20           stats[\"mismatches\"] += 1\n            _report(_entry(\"{name} constructor\", list(args), snapshot, {{\"ok\": True}}, {{\"error\": _shadow_error(e)}}))\n\n\
              \x20   def _call(self, method, args, kwargs):\n        if self._legacy is None:\n            return getattr(self._native, method)(*args, **kwargs)\n\
              \x20       if self._native is None or not _live():\n            return getattr(self._legacy, method)(*args, **kwargs)\n\
              \x20       snapshot = _snapshot(kwargs)\n        try:\n            expected = getattr(self._legacy, method)(*args, **kwargs)\n\
@@ -1239,27 +1387,64 @@ fn py_helpers() -> String {
         .expect("harness_py::DRIVER_PY must define dec after standard_value");
     let driver_enc = &driver[..end];
     let start = driver
+        .find("def error_text(")
+        .expect("harness_py::DRIVER_PY must define error_text");
+    let end = driver[start..]
+        .find("\ndef required_count(")
+        .expect("harness_py::DRIVER_PY must define required_count after error_text");
+    let driver_error = &driver[start..start + end];
+    let start = driver
         .find("def error_type(")
         .expect("harness_py::DRIVER_PY must define error_type");
     let end = driver[start..]
         .find("\ndef same_effects(")
         .expect("harness_py::DRIVER_PY must define same_effects after same");
     let driver_same = driver[start..start + end].trim_end();
-    format!("\n{driver_enc}{PY_HELPERS}\n\n{driver_same}\n")
+    // An export named enc or error_args can replace a global even inside another
+    // helper. Keep the driver's encoders and comparisons in the same closure.
+    let mut helpers = String::from("\nimport json\n\n\ndef _driver_helpers():\n");
+    for line in driver_enc
+        .trim_start()
+        .lines()
+        .chain(driver_error.lines())
+        .chain(driver_same.lines())
+    {
+        if !line.is_empty() {
+            helpers.push_str("    ");
+            helpers.push_str(line);
+        }
+        helpers.push('\n');
+    }
+    format!("{helpers}{PY_HELPERS}\n")
 }
 
-/// `canon`, `error_text`, `_close`, `_agrees` and `load` helpers for the Python shadow module;
-/// `BIG`, `enc`, `enc_str`, `standard_value`, `error_type` and `same` are sliced directly from
-/// `harness_py::DRIVER_PY`.
+/// Shadow uses the driver's encoders and comparison rules.
 const PY_HELPERS: &str = r#"
 
+    def canon(v, sort):
+        return json.dumps(v, sort_keys=sort, ensure_ascii=False)
 
-def canon(v, sort):
-    return json.dumps(v, sort_keys=sort, ensure_ascii=False)
+    return enc, error_text, canon, same
 
 
-def error_text(e):
-    return f"{type(e).__name__}: {e}"
+# Bind these in function defaults before a project can export even the private names via __all__.
+_driver_enc, _driver_error_text, _driver_canon, _driver_same = _driver_helpers()
+
+
+def _shadow_error(e, error_text=_driver_error_text):
+    try:
+        return error_text(e)
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except BaseException:
+        # Fall back to text if an argument cannot be encoded. Even a broken
+        # __str__ must not replace the exception the caller should receive.
+        try:
+            return f"{type(e).__name__}: {e}"
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException:
+            return f"{type(e).__name__}: <unprintable>"
 
 
 def _as_float(v):
@@ -1278,7 +1463,7 @@ def _near(x, y):
     return abs(x - y) <= _TOLERANCE * max(abs(x), abs(y), 1.0)
 
 
-def _close(e, a):
+def _close(e, a, canon=_driver_canon):
     if _TOLERANCE is None:
         return canon(e, _SORT) == canon(a, _SORT)
     x, y = _as_float(e), _as_float(a)
@@ -1290,6 +1475,10 @@ def _close(e, a):
     if isinstance(e, list) and isinstance(a, list):
         return len(e) == len(a) and all(_close(x, y) for x, y in zip(e, a))
     if isinstance(e, dict) and isinstance(a, dict):
+        # Compare the escaped dict's fields directly. Its values still use the codec.
+        if (len(e) == len(a) == 1 and isinstance(e.get("$object"), dict)
+                and isinstance(a.get("$object"), dict)):
+            e, a = e["$object"], a["$object"]
         return (
             len(e) == len(a)
             and (_SORT or list(e) == list(a))
@@ -1298,7 +1487,14 @@ def _close(e, a):
     return canon(e, _SORT) == canon(a, _SORT)
 
 
-def _agrees(want, got):
+def _after_call(args, kwargs, output):
+    state = {"args_after": [_encoded(a) for a in args], "stdout": output.getvalue()}
+    if kwargs:
+        state["kwargs_after"] = {key: _encoded(value) for key, value in kwargs.items()}
+    return state
+
+
+def _agrees(want, got, same=_driver_same):
     """The original's result and the port's agree as `diff` would have them agree."""
     if "error" in want or "error" in got:
         errors = ({"error": want["error"]} if "error" in want else {}, {"error": got["error"]} if "error" in got else {})
@@ -1366,6 +1562,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn typescript_shadow_escapes_only_the_import_specifier() {
+        let dir = Path::new("/port/shadow");
+        let file = Path::new("/src/café #1%20?.ts");
+        assert_eq!(
+            super::ts_import(dir, file),
+            "../../src/café %231%2520%3F.ts"
+        );
+        assert_eq!(super::ts_module_path(dir, file), "../../src/café #1%20?.ts");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn typescript_shadow_resolves_modules_across_drives_and_shares() {
+        let dir = Path::new(r"D:\port\shadow");
+        assert_eq!(
+            super::ts_import(dir, Path::new(r"C:\my src\#1%20.ts")),
+            "file:///C:/my%20src/%231%2520.ts"
+        );
+        assert_eq!(
+            super::ts_import(dir, Path::new(r"\\server\share\util.ts")),
+            "file://server/share/util.ts"
+        );
+        assert_eq!(
+            super::ts_module_path(dir, Path::new(r"C:\native#1\index.cjs")),
+            r"C:\native#1\index.cjs"
+        );
+        assert_eq!(
+            super::ts_import(dir, Path::new(r"D:\port\util#1.ts")),
+            "../util%231.ts"
+        );
+    }
+
     fn bridged(name: &str, file: &str, source: &str) -> (std::path::PathBuf, std::path::PathBuf) {
         let root = std::env::temp_dir().join(format!(
             "rust-anything-shadow-{name}-{}",
@@ -1415,6 +1644,38 @@ mod tests {
         assert!(
             refused.ends_with("in place of the original files"),
             "{refused}"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_go_shadow_compares_functions_and_says_which_types_it_leaves_out() {
+        let class = "package box\n\ntype Box struct{ n int }\n\n\
+                     func NewBox(n int) *Box { return &Box{n} }\n\n\
+                     func (b *Box) Size() int { return b.n }\n";
+        let (root, crate_dir) = bridged("go-class", "box.go", class);
+        std::fs::write(root.join("go.mod"), "module example.com/box\n\ngo 1.22\n").unwrap();
+        let refused = super::shadow(&crate_dir, None).unwrap_err().to_string();
+        assert!(
+            refused.starts_with(
+                "a Go shadow compares functions only, so there is no shadow module for `Box`; once \
+                 `diff` passes, import rust-anything.local/orig_rs from "
+            ),
+            "{refused}"
+        );
+        let manifest = crate::bridge::Manifest::load(&crate_dir).unwrap();
+        let enable = crate::enable::supported_in(&crate_dir, &manifest).unwrap_err();
+        assert_eq!(enable.to_string(), refused);
+        let _ = std::fs::remove_dir_all(root);
+
+        let both = format!("{class}\nfunc Double(n int) int {{ return 2 * n }}\n");
+        let (root, crate_dir) = bridged("go-class-and-function", "box.go", &both);
+        std::fs::write(root.join("go.mod"), "module example.com/box\n\ngo 1.22\n").unwrap();
+        let shadow = super::shadow(&crate_dir, None).unwrap();
+        assert_eq!(shadow.exports, ["Double"]);
+        assert_eq!(
+            shadow.notes,
+            ["Not in the shadow, because a Go shadow compares functions only: `Box`."]
         );
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1471,6 +1732,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
         serde_json::from_str(stdout.lines().last().unwrap_or_default()).unwrap()
+    }
+
+    #[test]
+    fn python_shadow_compares_mutations_of_keyword_arguments() {
+        if python().is_none() {
+            return;
+        }
+        let source = "def sort_in_place(xs: list[int]) -> None:\n    xs.sort()\n";
+        let stand_in = "def sort_in_place(xs):\n    xs.reverse()\n";
+        let script = r#"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import orig_shadow as s
+seen = []
+s.on_mismatch(seen.append)
+xs = [3, 1, 2]
+s.sort_in_place(xs=xs)
+s.sort_in_place(xs=[2, 1])  # Both leave this list sorted.
+print(json.dumps([xs, seen, s.stats]))
+"#;
+        let out = python_shadow("keyword-mutation", source, stand_in, script);
+        assert_eq!(out[0], serde_json::json!([1, 2, 3]));
+        assert_eq!(out[2]["calls"], 2, "{out}");
+        assert_eq!(out[2]["mismatches"], 1, "{out}");
+        let report = &out[1][0];
+        assert_eq!(report["kwargs"]["xs"], serde_json::json!([3, 1, 2]));
+        assert_eq!(
+            report["expected"]["kwargs_after"]["xs"],
+            serde_json::json!([1, 2, 3])
+        );
+        assert_eq!(
+            report["actual"]["kwargs_after"]["xs"],
+            serde_json::json!([2, 1, 3])
+        );
     }
 
     #[test]
@@ -1620,7 +1915,11 @@ mod tests {
                      print(sorted(missing))\n";
         let dir = crate::app::temp_dir("sliced-py").unwrap();
         for (label, text, roots) in [
-            ("shadow", super::py_helpers(), &["enc", "same"][..]),
+            (
+                "shadow",
+                super::py_helpers(),
+                &["_driver_helpers", "_shadow_error"][..],
+            ),
             (
                 "from-tests hook",
                 crate::from_tests::python_hook(),
@@ -1645,6 +1944,30 @@ mod tests {
             assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "[]", "{label}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn python_shadow_keeps_escaped_float_strings_exact() {
+        if python().is_none() {
+            return;
+        }
+        let source = "def label(x):\n    return {'$float': '1.0'}\n\n\
+                      def nested(x):\n    return {'$object': 1.0}\n";
+        let stand_in = "def label(x):\n    return {'$float': '1.00'}\n\n\
+                        def nested(x):\n    return {'$object': 1.0000000001}\n";
+        let script = "import json, sys\n\
+                      sys.path.insert(0, sys.argv[1])\n\
+                      import orig_shadow as s\n\
+                      s._TOLERANCE = 1e-9\n\
+                      names = []\n\
+                      s.on_mismatch(lambda m: names.append(m['fn']))\n\
+                      s.label(1)\n\
+                      s.nested(1)\n\
+                      print(json.dumps(names))\n";
+        assert_eq!(
+            python_shadow("escaped-floats", source, stand_in, script),
+            serde_json::json!(["label"])
+        );
     }
 
     #[test]
@@ -1713,6 +2036,73 @@ mod tests {
     }
 
     #[test]
+    fn typescript_shadow_keeps_buffer_views_when_copying_arguments() {
+        if !crate::harness::test_support::runs("node") {
+            return;
+        }
+        let (root, crate_dir) = bridged(
+            "buffer-ts",
+            "bytes.ts",
+            "export function bump(o: any): void { o.bytes[1] += 1 }\n",
+        );
+        std::fs::write(
+            crate_dir.join("index.cjs"),
+            "exports.bump = o => { o.bytes[1] += 1; if (o.replace) o.bytes = Uint8Array.from(o.bytes) }\n",
+        )
+        .unwrap();
+        let shadow = super::shadow(&crate_dir, None).unwrap();
+        let out = std::process::Command::new("node")
+            .args(["--no-warnings", "--input-type=module", "-e"])
+            .arg(
+                r#"import assert from 'node:assert/strict'
+import { pathToFileURL } from 'node:url'
+const s = await import(pathToFileURL(process.argv[1]).href)
+s.onMismatch(() => {})
+const bytes = Buffer.from([0, 1])
+const view = new Uint8Array(bytes.buffer, bytes.byteOffset + 1, 1)
+const map = new Map([[bytes, new Set([Buffer.from([2])])]])
+s.bump({ bytes, view, map })
+assert.equal(bytes[1], 2)
+assert.equal(s.shadowStats.calls, 1)
+assert.equal(s.shadowStats.mismatches, 0)
+s.bump({ bytes, replace: true })
+assert.equal(s.shadowStats.mismatches, 1)
+// structuredClone rejects a proxy without inspecting its properties. The
+// original must still see the caller's bytes, untouched by the copy attempt.
+const data = Buffer.from([0, 1])
+const proxy = new Proxy({}, { ownKeys() { data[1]++; return [] } })
+const tags = new Set([1])
+tags[Symbol.iterator] = function () { data[1]++; return this.values() }
+s.bump({ bytes: data, tags, proxy })
+assert.equal(data[1], 2)
+assert.equal(s.shadowStats.calls, 2)
+// A real view may inherit from a proxy. Only count traps before bump runs.
+const viewBytes = Uint8Array.of(0, 1)
+Object.setPrototypeOf(viewBytes, new Proxy(Uint8Array.prototype, {
+  getPrototypeOf(target) {
+    if (viewBytes[1] === 1) viewBytes[1]++
+    return Reflect.getPrototypeOf(target)
+  }
+}))
+s.bump({ bytes: viewBytes })
+assert.equal(viewBytes[1], 2)
+assert.equal(s.shadowStats.calls, 3)"#,
+            )
+            .arg(&shadow.path)
+            .current_dir(&root)
+            .env_remove("RUST_ANYTHING_MODE")
+            .env_remove(super::JOURNAL_ENV)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn typescript_shadow_returns_a_result_too_deep_to_compare() {
         if !std::process::Command::new("node")
             .arg("--version")
@@ -1778,7 +2168,7 @@ mod tests {
         let source = "export const SEP = '-'\n\
                       export function trim(s: string): string { return s.trim() }\n\
                       export default function slug(s: string): string { return trim(s).toLowerCase().replace(/ +/g, SEP) }\n";
-        let (root, crate_dir) = bridged("slug-ts", "slug.ts", source);
+        let (root, crate_dir) = bridged("slug-ts", "slug's #1%20.ts", source);
         let shadow = super::shadow(&crate_dir, None).unwrap();
         let out = std::process::Command::new("node")
             .args(["--no-warnings", "--input-type=module", "-e"])
@@ -1813,6 +2203,10 @@ mod tests {
         let source = "export function enc(s: string): string { return s.split('').reverse().join('') }\n\
                       export function same(a: string, b: string): boolean { return a.toLowerCase() === b.toLowerCase() }\n\
                       export function check(s: string): boolean { return s.length > 0 }\n\
+                      export function WeakSet(x: number): number { return x + 1 }\n\
+                      export function createRequire(x: number): number { return x + 2 }\n\
+                      export function legacy0(x: number): number { return x + 3 }\n\
+                      export function raExport1(x: number): number { return x + 4 }\n\
                       export function raShadow(s: string): string { return s.toUpperCase() }\n";
         let (root, crate_dir) = bridged("codec-ts", "codec.ts", source);
         let shadow = super::shadow(&crate_dir, None).unwrap();
@@ -1821,7 +2215,8 @@ mod tests {
             .arg(
                 "import { pathToFileURL } from 'node:url'\n\
                  const mod = await import(pathToFileURL(process.argv[1]).href)\n\
-                 console.log(mod.enc('abc'), mod.same('A', 'a'), mod.check('x'), mod.raShadow('ok'))",
+                 console.log(mod.enc('abc'), mod.same('A', 'a'), mod.check('x'), mod.raShadow('ok'), mod.WeakSet(14),\n\
+                             mod.createRequire(1), mod.legacy0(1), mod.raExport1(1))",
             )
             .arg(&shadow.path)
             .current_dir(&root)
@@ -1835,7 +2230,51 @@ mod tests {
         );
         assert_eq!(
             String::from_utf8_lossy(&out.stdout).trim(),
-            "cba true true OK"
+            "cba true true OK 15 3 4 5"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn typescript_shadow_keeps_globals_available_when_comparing_exports() {
+        if !std::process::Command::new("node")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return;
+        }
+        let source = "export function Object(n: number): number { return n + 1 }\n\
+                      export class Set { next(n: number): number { return n + 2 } }\n";
+        let (root, crate_dir) = bridged("globals-ts", "globals.ts", source);
+        std::fs::write(
+            crate_dir.join("index.cjs"),
+            "exports.Object = n => n + 1\nexports.Set = class { next(n) { return n + 3 } }\n",
+        )
+        .unwrap();
+        let shadow = super::shadow(&crate_dir, None).unwrap();
+        let out = std::process::Command::new("node")
+            .args(["--no-warnings", "--input-type=module", "-e"])
+            .arg(
+                "import { pathToFileURL } from 'node:url'\n\
+                 const s = await import(pathToFileURL(process.argv[1]).href)\n\
+                 const seen = []\n\
+                 s.onMismatch(m => seen.push(m.fn))\n\
+                 console.log(s.Object.name, s.Object(1), s.Set.name, new s.Set().next(1), s.shadowStats.calls, seen.join(','))",
+            )
+            .arg(&shadow.path)
+            .current_dir(&root)
+            .env("RUST_ANYTHING_MODE", "shadow")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "Object 2 Set 3 2 Set.next"
         );
         let _ = std::fs::remove_dir_all(root);
     }
@@ -2313,10 +2752,20 @@ mod tests {
             return;
         };
         let source = "def parse(s):\n    if s:\n        raise ValueError('unexpected ' + s)\n    return 0\n\n\n\
+                      def error_text(e):\n    return 'user function'\n\n\n\
+                      def code(s):\n    if s:\n        raise ValueError(2)\n    return 0\n\n\n\
+                      def detail(s):\n    if s:\n        raise ValueError(s, 1)\n    return 0\n\n\n\
+                      def matching(s):\n    if s:\n        raise ValueError(s, 1)\n    return 0\n\n\n\
+                      def missing(s):\n    if s:\n        raise FileNotFoundError(2, 'missing', s)\n    return 0\n\n\n\
                       def check(s):\n    if s:\n        raise KeyError(s)\n    return 0\n\n\n\
                       def num(s):\n    return 0.1 + 0.2\n\n\n\
                       def pair(s):\n    return {'a': 1, 'b': 2}\n";
         let stand_in = "def parse(s):\n    raise ValueError('other words')\n\n\n\
+                        def error_text(e):\n    return 'user function'\n\n\n\
+                        def code(s):\n    raise ValueError('2')\n\n\n\
+                        def detail(s):\n    raise ValueError(s, True)\n\n\n\
+                        def matching(s):\n    raise ValueError(s, 1)\n\n\n\
+                        def missing(s):\n    raise FileNotFoundError(2, 'missing', 'other')\n\n\n\
                         def check(s):\n    raise IndexError(s)\n\n\n\
                         def num(s):\n    return 0.3\n\n\n\
                         def pair(s):\n    return {'b': 2, 'a': 1}\n";
@@ -2327,9 +2776,10 @@ mod tests {
         let script = "import json, sys\n\
                       sys.path.insert(0, sys.argv[1])\n\
                       import orig_shadow as s\n\
+                      assert s.error_text('x') == 'user function'\n\
                       names = []\n\
                       s.on_mismatch(lambda m: names.append(m['fn']))\n\
-                      for f in ('parse', 'check', 'num', 'pair'):\n    \
+                      for f in ('parse', 'code', 'detail', 'matching', 'missing', 'check', 'num', 'pair'):\n    \
                           try:\n        getattr(s, f)('x')\n    except Exception:\n        pass\n\
                       print(json.dumps(names))\n";
         let run = || {
@@ -2353,9 +2803,146 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(stdout.lines().last().unwrap_or_default())
                 .unwrap()
         };
-        assert_eq!(run(), serde_json::json!(["check", "num", "pair"]));
+        assert_eq!(
+            run(),
+            serde_json::json!(["code", "detail", "missing", "check", "num", "pair"])
+        );
         save_settings(&crate_dir, Some(1e-9), true, true);
-        assert_eq!(run(), serde_json::json!(["parse", "check"]));
+        assert_eq!(
+            run(),
+            serde_json::json!(["parse", "code", "detail", "missing", "check"])
+        );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn python_shadow_does_not_call_project_enc_to_compare_exceptions() {
+        if python().is_none() {
+            return;
+        }
+        let source = r#"
+calls = []
+
+def enc(*args):
+    calls.append(args)
+    return "user function"
+
+def check(n: int) -> int:
+    if n:
+        raise ValueError([n])
+    return n
+"#;
+        let result = python_shadow(
+            "error-encoder-py",
+            source,
+            &source.replace("raise ValueError([n])", "raise ValueError([1])"),
+            r#"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import orig_shadow as s
+import orig
+
+seen = []
+s.on_mismatch(lambda m: seen.append(m["args"]))
+for n in (1, 2):
+    try:
+        s.check(n)
+    except ValueError as error:
+        assert error.args == ([n],)
+assert not orig.calls, orig.calls
+assert s.enc(3) == "user function"
+print(json.dumps(seen))
+"#,
+        );
+        assert_eq!(result, serde_json::json!([[2]]));
+    }
+
+    #[test]
+    fn python_shadow_keeps_comparisons_private_when_project_exports_share_their_names() {
+        if python().is_none() {
+            return;
+        }
+        for name in [
+            "error_args",
+            "error_type",
+            "same",
+            "canon",
+            "_driver_canon",
+            "_driver_same",
+            "_driver_enc",
+            "_driver_error_text",
+        ] {
+            let source = format!(
+                r#"
+__all__ = ["{name}", "check"]
+
+def {name}(text: str) -> str:
+    return text.split(":", 1)[0]
+
+def check(n: int) -> int:
+    if n:
+        raise ValueError(n)
+    return n
+"#
+            );
+            let result = python_shadow(
+                &format!("compare-{name}-py"),
+                &source,
+                &source.replace(
+                    "raise ValueError(n)",
+                    "raise ValueError('2' if n == 2 else n)",
+                ),
+                &format!(
+                    r#"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import orig_shadow as s
+
+seen = []
+s.on_mismatch(lambda m: seen.append(m["args"]))
+assert s.check(0) == 0
+for n in (2, 1):
+    try:
+        s.check(n)
+    except ValueError as error:
+        assert error.args == (n,)
+    else:
+        raise AssertionError("lost the original exception")
+assert s.{name}("key:value") == "key"
+print(json.dumps([seen, s.stats["calls"]]))
+"#
+                ),
+            );
+            assert_eq!(result, serde_json::json!([[[2]], 4]), "{name}");
+        }
+    }
+
+    #[test]
+    fn python_shadow_preserves_an_exception_it_cannot_describe() {
+        if python().is_none() {
+            return;
+        }
+        let source = "def fail(error):\n    if error:\n        raise error\n    return 0\n";
+        let result = python_shadow(
+            "unprintable-py",
+            source,
+            source,
+            r#"
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import orig_shadow as s
+
+class Broken(Exception):
+    def __str__(self):
+        raise RuntimeError("cannot format")
+
+error = Broken()
+try:
+    s.fail(error)
+except Exception as caught:
+    print(json.dumps(caught is error))
+"#,
+        );
+        assert_eq!(result, true);
     }
 }

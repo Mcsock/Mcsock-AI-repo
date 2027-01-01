@@ -47,6 +47,29 @@ function toYargsScalarType(type: string): 'number' | 'boolean' | 'string' {
   return type === 'boolean' ? 'boolean' : 'string';
 }
 
+function buildBaseYargsOptions(
+  opt: ArgDef,
+): Pick<PositionalOptions, 'describe' | 'array' | 'type' | 'choices'> {
+  const options: Pick<
+    PositionalOptions,
+    'describe' | 'array' | 'type' | 'choices'
+  > = {
+    describe: opt.description,
+  };
+  if (opt.type === 'array') {
+    options.array = true;
+    if (opt.items?.type) {
+      options.type = toYargsScalarType(opt.items.type);
+    }
+  } else {
+    options.type = toYargsScalarType(opt.type);
+  }
+  if (opt.enum) {
+    options.choices = opt.enum;
+  }
+  return options;
+}
+
 /**
  * Registers positional and flag definitions for a tool command on a yargs
  * builder instance.
@@ -57,33 +80,25 @@ export function registerCommandArgs(
 ): void {
   for (const [argName, opt] of Object.entries(args)) {
     if (opt.positional) {
-      const options: PositionalOptions = {
-        describe: opt.description,
-      };
-      if (opt.type === 'array') {
-        options.array = true;
-      } else {
-        options.type = toYargsScalarType(opt.type);
-      }
+      const options: PositionalOptions = buildBaseYargsOptions(opt);
       if (opt.default !== undefined) {
         options.default = opt.default;
-      }
-      if (opt.enum) {
-        options.choices = opt.enum;
+      } else if (
+        opt.type === 'array' &&
+        opt.required &&
+        (opt.minItems ?? 0) > 0
+      ) {
+        // Clear yargs's implicit `default: []` on required variadic positionals
+        // so `--help` does not print `[default: []]`.
+        options.default = undefined;
       }
       y.positional(argName, options);
     } else {
-      const options: Options = {
-        describe: opt.description,
-        type: opt.type === 'array' ? 'array' : toYargsScalarType(opt.type),
-      };
+      const options: Options = buildBaseYargsOptions(opt);
       if (opt.default !== undefined) {
         // Document the default in --help without populating argv, so the
         // daemon applies its current tool schema and config defaults.
         options.defaultDescription = JSON.stringify(opt.default);
-      }
-      if (opt.enum) {
-        options.choices = opt.enum;
       }
       y.option(argName, options);
     }
@@ -92,10 +107,12 @@ export function registerCommandArgs(
 
 /**
  * How an option takes its value. `text` is a free-form string, which can start
- * with `-`. `value` is any other single value: a number or one of a fixed set
- * of choices.
+ * with `-`. `text-array` is an array of free-form strings, whose items can
+ * start with `-`. `array` is any other array option (for example, numbers or a
+ * fixed set of choices). `value` is any other single value: a number or one of
+ * a fixed set of choices.
  */
-export type OptionKind = 'boolean' | 'array' | 'text' | 'value';
+export type OptionKind = 'boolean' | 'array' | 'text-array' | 'text' | 'value';
 
 /**
  * Options that are available on every tool command and are consumed by yargs
@@ -137,7 +154,7 @@ export function getCommandArgSpec(
       positionalCount++;
       variadic = arg.type === 'array';
     } else {
-      options.set(name, toOptionKind(arg.type, arg.enum));
+      options.set(name, toOptionKind(arg.type, arg.enum, arg.items));
     }
   }
   return {options, positionalCount, variadic};
@@ -146,11 +163,15 @@ export function getCommandArgSpec(
 export function toOptionKind(
   type: string | undefined,
   choices?: ReadonlyArray<string | number>,
+  items?: ArgDef['items'],
 ): OptionKind {
   if (type === 'boolean') {
     return 'boolean';
   }
   if (type === 'array') {
+    if (items?.type === 'string' && !items.enum) {
+      return 'text-array';
+    }
     return 'array';
   }
   if (type === 'string' && !choices) {
@@ -232,10 +253,12 @@ function findCommandIndex(argv: readonly string[]): number {
  *   `--flag` in a positional slot is passed through as text, while an unknown
  *   flag after all positionals are filled is still rejected by yargs;
  * - it starts with `-`, is neither `--` nor a known option of the command, and
- *   follows an option that takes free-form text, as in
- *   `--geolocation -33.86,151.2`. After an option that takes a number or one
- *   of a fixed set of choices, such a token is left to yargs, which rejects
- *   it.
+ *   follows an option that takes free-form text (as in
+ *   `--geolocation -33.86,151.2`) or appears among the values of an option
+ *   that takes an array of free-form text (as in
+ *   `--computed-properties --brandTone color --accent`). After an option that
+ *   takes a number, a fixed set of choices, or an array of such values, such a
+ *   token is left to yargs, which rejects it.
  *
  * `getSpec` resolves the spec of a command by name and returns `undefined`
  * for tokens that are not a tool command.
@@ -295,16 +318,27 @@ export function shieldLiteralArgs(
     const kind = spec.options.get(optionName(token));
     if (kind !== undefined) {
       result.push(token);
-      if (token.includes('=')) {
+
+      // For single flags (e.g. `--page-size=5`), `=` already includes the value,
+      // so skip to the next token. For array flags (e.g. `--computed-properties=a --b`),
+      // yargs keeps reading the next words into the array, so enter the loop below.
+      if (token.includes('=') && kind !== 'array' && kind !== 'text-array') {
         continue;
       }
       if (kind === 'boolean') {
         if (/^(true|false)$/.test(argv[i + 1] ?? '')) {
           result.push(argv[++i]);
         }
-      } else if (kind === 'array') {
-        while (i + 1 < argv.length && !argv[i + 1].startsWith('-')) {
-          result.push(argv[++i]);
+      } else if (kind === 'array' || kind === 'text-array') {
+        while (i + 1 < argv.length) {
+          const next = argv[i + 1];
+          if (!next.startsWith('-') || NEGATIVE_NUMBER.test(next)) {
+            result.push(argv[++i]);
+          } else if (kind === 'text-array' && isLiteralOptionValue(next)) {
+            shield(argv[++i]);
+          } else {
+            break;
+          }
         }
       } else if (i + 1 < argv.length) {
         const value = argv[++i];

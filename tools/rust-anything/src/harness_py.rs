@@ -268,7 +268,8 @@ pub fn record(
     let out = crate_dir.join(CASES);
     let pending = crate_dir.join(WORK_DIR).join("recording.jsonl");
     // The lines the cases run in the unit's files, for `recording::python_coverage`.
-    let coverage_files = source_files(crate_dir, &Manifest::load(crate_dir)?, "coverage-sources")?;
+    let manifest = Manifest::load(crate_dir)?;
+    let coverage_files = source_files(crate_dir, &manifest, "coverage-sources")?;
     let coverage_dir = crate_dir.join(WORK_DIR).join(crate::harness::COVERAGE_DIR);
     crate::harness::record_cases(
         cases,
@@ -284,6 +285,7 @@ pub fn record(
                 .arg(part)
                 .env("RUST_ANYTHING_COVERAGE", &coverage_dir)
                 .env("RUST_ANYTHING_COVERAGE_FILES", &coverage_files.0)
+                .env("RUST_ANYTHING_COVERAGE_ROOT", &manifest.root)
                 .env("PYTHONHASHSEED", "0")
                 // Recording must not leave `__pycache__` folders in the source tree.
                 .env("PYTHONDONTWRITEBYTECODE", "1");
@@ -292,7 +294,7 @@ pub fn record(
                 None => cmd.env_remove(crate::reach::ENV),
             };
             crate::pin::apply(&mut cmd, crate_dir)?;
-            crate::enable::original_only(&mut cmd, &Manifest::load(crate_dir)?);
+            crate::enable::original_only(&mut cmd, &manifest);
             Ok(cmd)
         },
     )?;
@@ -428,6 +430,14 @@ pub(crate) fn diff_from(
     crate::harness::read_sealed_result(crate_dir, &out, "python", &key, output)
 }
 
+/// The recorded cases text without a leading UTF-8 BOM: `bench` hands the text to the Python
+/// driver, which parses each line with `json.loads`, and editors on some platforms save one.
+fn bench_cases(path: &Path) -> Result<String> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(crate::lang::without_bom(&text).to_string())
+}
+
 pub fn bench(crate_dir: &Path, manifest: &Manifest, min_ms: u64) -> Result<Vec<BenchRow>> {
     let cases = crate_dir.join(CASES);
     if !cases.exists() {
@@ -474,7 +484,7 @@ pub fn bench(crate_dir: &Path, manifest: &Manifest, min_ms: u64) -> Result<Vec<B
             "sources": modules,
             "min_ms": min_ms,
         }),
-        &std::fs::read_to_string(&cases).with_context(|| format!("reading {}", cases.display()))?,
+        &bench_cases(&cases)?,
     );
     let mut cmd = Command::new(python()?);
     crate::enable::original_only(&mut cmd, manifest);
@@ -1022,8 +1032,8 @@ def load(path):
 
 def error_text(e):
     """The recorded error: a string for an exception raised with just its message (the usual
-    case), an object when the message holds a lone surrogate or the constructor got more than
-    the message. The object keeps the class's `args`, so a port can raise the same
+    case), an object for a lone surrogate, extra arguments or separate OSError fields.
+    The object keeps the class's `args`, so a port can raise the same
     `ValueError("negative", -2)` and `diff` can see a dropped argument."""
     message = str(e)
     encoded = enc_str(message)
@@ -1046,15 +1056,19 @@ def error_text(e):
         extra = bool(args) and (len(args) > 1 or not implied(args[0]))
     except TypeError:  # noqa: BLE001
         extra = False
-    if extra:
-        details = {"type": kind, "message": encoded, "args": enc(list(args))}
-        if isinstance(e, OSError):
-            # OSError strips the paths from args, but renders them in str(e).
-            for key in ("filename", "filename2", "winerror"):
+    fields = {}
+    if isinstance(e, OSError):
+        # HTTPError keeps its URL in filename even when args is empty.
+        for key in ("filename", "filename2", "winerror"):
+            try:
                 value = getattr(e, key, None)
-                if value is not None:
-                    details[key] = enc(value)
-        return {"$error": details}
+            except Exception:  # noqa: BLE001
+                # HTTPError can delegate a missing field to an absent response stream.
+                continue
+            if value is not None:
+                fields[key] = enc(value)
+    if extra or fields:
+        return {"$error": {"type": kind, "message": encoded, "args": enc(list(args)), **fields}}
     if isinstance(encoded, dict):
         return {"$error": {"type": kind, "message": encoded}}
     return f"{kind}: {message}"
@@ -1294,42 +1308,90 @@ def code_lines(path):
     return lines - doc_lines
 
 
+NOT_LOCAL = frozenset(("site-packages", "dist-packages", "node_modules", ".rust-anything"))
+NOT_LOCAL_WITH = ("pyvenv.cfg", "rust-anything.json")
+
+
+def local_folders(root):
+    below = os.path.join(root, "")
+    stdlib = getattr(os, "__file__", None)
+    known = {os.path.dirname(os.path.realpath(stdlib)): False} if stdlib else {}
+
+    def local(folder):
+        if folder not in known:
+            known[folder] = folder == root or (
+                folder.startswith(below)
+                and os.path.basename(folder) not in NOT_LOCAL
+                and not any(os.path.isfile(os.path.join(folder, name)) for name in NOT_LOCAL_WITH)
+                and local(os.path.dirname(folder))
+            )
+        return known[folder]
+
+    return local
+
+
+def importing(frame):
+    while frame and not frame.f_code.co_filename.startswith("<frozen importlib._bootstrap"):
+        frame = frame.f_back
+    return frame is not None
+
+
 def coverage_start():
-    """Notes the lines the cases run in the unit's files (`RUST_ANYTHING_COVERAGE_FILES`), with
+    """Notes the lines the cases run in the unit's files (`RUST_ANYTHING_COVERAGE_FILES`), and
+    which modules below `RUST_ANYTHING_COVERAGE_ROOT` were loaded and which ran in a case, with
     the standard library only: `sys.monitoring` from 3.12, `sys.settrace` before. Each line is
     noted once (on 3.12+ its event is then turned off, so a long recording does not slow down).
-    Returns a function that writes the report to `RUST_ANYTHING_COVERAGE` when a line was reached
-    since the last write: `record` calls it after each case, so a driver killed on a case that
+    Returns a function that writes the reports to `RUST_ANYTHING_COVERAGE` when there is more to
+    say since the last write: `record` calls it after each case, so a driver killed on a case that
     timed out keeps what the cases before it reached. Under `--sandbox` that folder is read-only,
-    as it is for Node's V8 coverage, and no report is written."""
+    as it is for Node's V8 coverage, and no report is written. The second function takes whether
+    a case runs now."""
     out_dir = os.environ.get("RUST_ANYTHING_COVERAGE")
     files_path = os.environ.get("RUST_ANYTHING_COVERAGE_FILES")
     if not out_dir or not files_path:
-        return None
+        return None, None
     import atexit
 
     files = {os.path.realpath(f) for f in json.load(open(files_path, encoding="utf-8"))}
     hit = {f: set() for f in files}
+    local = local_folders(os.path.realpath(os.environ["RUST_ANYTHING_COVERAGE_ROOT"]))
     names = {}
+    loaded, ran, rearmed = set(), set(), set()
+    in_case = rearm = False
 
     def watched(filename):
         if filename not in names:
-            real = os.path.realpath(filename) if filename and filename[0] != "<" else None
-            names[filename] = real if real in files else None
+            real = os.path.realpath(filename) if filename and filename[0] != "<" else ""
+            wanted = real in files or (real.endswith(".py") and local(os.path.dirname(real)))
+            names[filename] = real if wanted else None
         return names[filename]
+
+    def note(f, frame):
+        nonlocal rearm
+        loaded.add(f)
+        if in_case and not importing(frame):
+            ran.add(f)
+            if f not in files:
+                names[frame.f_code.co_filename] = None
+        elif f not in rearmed:
+            rearmed.add(f)
+            rearm = True
 
     monitoring = getattr(sys, "monitoring", None)
     if monitoring is not None:
         free = [t for t in range(6) if monitoring.get_tool(t) is None]
         if not free:
-            return None
+            return None, None
         tool = monitoring.COVERAGE_ID if monitoring.COVERAGE_ID in free else free[0]
         monitoring.use_tool_id(tool, "rust-anything")
 
         def line(code, number):
             f = watched(code.co_filename)
             if f is not None:
-                hit[f].add(number)
+                if f in files:
+                    hit[f].add(number)
+                if f not in ran:
+                    note(f, sys._getframe(1))
             return monitoring.DISABLE
 
         monitoring.register_callback(tool, monitoring.events.LINE, line)
@@ -1340,6 +1402,10 @@ def coverage_start():
         def calls(frame, event, arg):
             f = watched(frame.f_code.co_filename)
             if f is None:
+                return None
+            if f not in ran:
+                note(f, frame)
+            if f not in files:
                 return None
 
             def lines(frame, event, arg):
@@ -1352,13 +1418,18 @@ def coverage_start():
         sys.settrace(calls)
         threading.settrace(calls)
 
-    known = {}
-    saved = [-1]
+    def running(case):
+        nonlocal in_case, rearm
+        if case and rearm and monitoring:
+            monitoring.restart_events()
+            rearm = False
+        in_case = case
 
-    def save():
-        count = sum(len(h) for h in hit.values())
-        if count == saved[0]:
-            return
+    known = {}
+    saved = {}
+    modules = 0
+
+    def reached():
         report = {}
         for f in sorted(files):
             if f not in known:
@@ -1366,22 +1437,43 @@ def coverage_start():
             lines = known[f]
             if lines is not None:
                 report[f] = {"lines": sorted(lines), "reached": sorted(hit[f] & lines)}
-        path = os.path.join(out_dir, "python-%d.json" % os.getpid())
+        return report
+
+    def write(name, count, report):
+        if saved.get(name) == count:
+            return True
+        path = os.path.join(out_dir, "%s-%d.json" % (name, os.getpid()))
         try:
             os.makedirs(out_dir, exist_ok=True)
             with open(path + ".tmp", "w", encoding="utf-8") as out:
-                json.dump(report, out)
+                json.dump(report(), out)
             os.replace(path + ".tmp", path)
         except OSError:
+            return False
+        saved[name] = count
+        return True
+
+    def save():
+        nonlocal modules
+        if not write("python", sum(len(h) for h in hit.values()), reached):
             return
-        saved[0] = count
+        if len(sys.modules) != modules:
+            modules = len(sys.modules)
+            for module in list(sys.modules.values()):
+                try:
+                    f = watched(object.__getattribute__(module, "__dict__")["__file__"])
+                except Exception:  # noqa: BLE001
+                    continue
+                if f is not None:
+                    loaded.add(f)
+        write("modules", (len(loaded), len(ran)), lambda: {"loaded": sorted(loaded), "ran": sorted(ran)})
 
     atexit.register(save)
-    return save
+    return save, running
 
 
 def record(inputs_path, out_path):
-    save_coverage = coverage_start()
+    save_coverage, case_running = coverage_start()
     reach = None
     if os.environ.get("RUST_ANYTHING_REACH"):
         reach = importlib.import_module("rust_anything_reach").start(os.environ["RUST_ANYTHING_REACH"])
@@ -1401,7 +1493,11 @@ def record(inputs_path, out_path):
             if PIN_CASE:
                 PIN_CASE(index)
             initialized = {}
+            if case_running:
+                case_running(True)
             result = run_case(modules[c["module"]], c, capture=initialized)
+            if case_running:
+                case_running(False)
             if initialized:
                 result["python_initialized"] = initialized
             line = {k: c[k] for k in ("fn", "class", "ctor", "calls", "args", "kwargs") if k in c}
@@ -1467,11 +1563,9 @@ def error_type(error):
 
 
 def error_args(error):
-    """The constructor arguments recorded with an error, when the original kept any but the
-    message; None for an error recorded as plain text."""
-    if isinstance(error, dict) and set(error) == {"$error"}:
-        return error["$error"].get("args")
-    return None
+    """Include the paths and Windows error code that OSError keeps outside e.args."""
+    details = error["$error"] if isinstance(error, dict) and set(error) == {"$error"} else {}
+    return [details.get(key) for key in ("args", "filename", "filename2", "winerror")]
 
 
 def same(expected, actual, sort, messages=False):
@@ -1723,6 +1817,7 @@ mod tests {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         }
     }
 
@@ -1898,6 +1993,38 @@ for args in [("bad",), ("bad", 1)]:
 out["bool_args_differ_from_int"] = not m.same(failure(True), failure(1), False)
 out["dropped_args_rejected"] = not m.same(failure(True), {"error": "ValueError: bad"}, False)
 out["kept_args_accepted"] = m.same(failure(2), failure(2), False)
+def missing(path, dest=None, code=None):
+    e = FileNotFoundError(2, "missing", path, None, dest)
+    if code is not None:
+        e.winerror = code
+    return {"error": m.error_text(e)}
+want = missing(b"src", "dst", 2)
+assert m.same(want, missing(b"src", "dst", 2), False)
+for got in [missing(b"other", "dst", 2), missing(b"src", "other", 2),
+            missing(b"src", "dst", 3), missing(b"src")]:
+    assert not m.same(want, got, False)
+    assert not m.same(got, want, True)
+assert not m.same(missing(""), {"error": m.error_text(FileNotFoundError(2, "missing"))}, False)
+from urllib.error import HTTPError
+def not_found(url):
+    return {"error": m.error_text(HTTPError(url, 404, "Not Found", None, None))}
+a, b = not_found("https://example.org/a"), not_found("https://example.org/b")
+assert not m.same(a, b, False)
+assert not m.same(a, b, False, True)
+assert a["error"]["$error"]["args"] == []
+assert m.same(a, not_found("https://example.org/a"), False)
+class MissingCode(OSError):
+    @property
+    def winerror(self):
+        raise KeyError("file")
+partial = MissingCode()
+partial.filename = "input.txt"
+details = m.error_text(partial)["$error"]
+assert details["filename"] == "input.txt" and "winerror" not in details
+code_only = OSError("missing")
+code_only.winerror = 2
+assert m.error_text(code_only)["$error"]["winerror"] == 2
+assert m.error_text(OSError("missing")) == "OSError: missing"
 for kind in [ValueError, TypeError, RuntimeError]:
     number = m.error_text(kind(2))
     string = m.error_text(kind("2"))
@@ -2406,6 +2533,78 @@ print(json.dumps(out))
     }
 
     #[test]
+    fn only_the_repositorys_own_folders_are_local_to_the_recorder() {
+        if !Command::new(python().unwrap())
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "rust-anything-driver-py-local-{}",
+            std::process::id()
+        ));
+        let root = dir.join("node_modules/repository");
+        for folder in [
+            "src/app/services",
+            "lib/python/site-packages/pkg",
+            "lib/python/dist-packages/pkg",
+            "web/node_modules/pkg",
+            "rust/port/.rust-anything",
+            "env/lib/pkg",
+            "rust/other-rs/python",
+        ] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for marker in [
+            "pyvenv.cfg",
+            "env/pyvenv.cfg",
+            "rust/other-rs/rust-anything.json",
+        ] {
+            std::fs::write(root.join(marker), "").unwrap();
+        }
+        let driver = dir.join("driver.py");
+        std::fs::write(&driver, DRIVER_PY).unwrap();
+        let script = r#"
+import importlib.util, json, os, sys
+spec = importlib.util.spec_from_file_location("driver", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+root = os.path.realpath(sys.argv[2])
+local = m.local_folders(root)
+folders = [folder for folder, _, _ in os.walk(root) if local(folder)]
+stdlib = os.path.dirname(os.path.realpath(os.__file__))
+print(json.dumps({
+    "local": sorted(os.path.relpath(folder, root).replace(os.sep, "/") for folder in folders),
+    "beside": local(root + "-other") or local(os.path.dirname(root)),
+    "stdlib": m.local_folders(os.path.dirname(stdlib))(stdlib) or m.local_folders(stdlib)(stdlib),
+}))
+"#;
+        let output = Command::new(python().unwrap())
+            .arg("-c")
+            .arg(script)
+            .arg(&driver)
+            .arg(&root)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(output.status.success(), "{output:?}");
+        let found: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            found,
+            serde_json::json!({
+                "local": [
+                    ".", "lib", "lib/python", "rust", "rust/port",
+                    "src", "src/app", "src/app/services", "web",
+                ],
+                "beside": false,
+                "stdlib": false,
+            })
+        );
+    }
+
+    #[test]
     fn validate_python_override_reports_missing_without_workload() {
         let missing_path = Path::new("/no/such/venv/bin/python3");
         let err = validate_python_override(missing_path, missing_path)
@@ -2426,5 +2625,22 @@ print(json.dumps(out))
             format!("{PYTHON_ENV}={}: not found on PATH", missing_cmd.display())
         );
         assert!(!err.contains("workload"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod bench_bom_tests {
+    use super::*;
+
+    #[test]
+    fn bench_cases_saved_with_a_utf8_bom_are_read() {
+        let dir = crate::app::temp_dir("py-bench-bom").unwrap();
+        let path = dir.join(CASES);
+        std::fs::write(&path, "\u{feff}{\"fn\":\"f\",\"args\":[1],\"ok\":2}\n").unwrap();
+        let text = bench_cases(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let first = text.lines().next().unwrap();
+        assert!(first.starts_with('{'), "{first:?}");
+        assert!(serde_json::from_str::<Value>(first).is_ok());
     }
 }

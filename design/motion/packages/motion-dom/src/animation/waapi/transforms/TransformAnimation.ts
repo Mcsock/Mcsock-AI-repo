@@ -306,6 +306,11 @@ export const getTransformComposition = (
         (composes && name !== "transform" && acceleratedValues.has(name))) &&
     motionValue.owner?.current instanceof HTMLElement &&
     supportsWaapi() &&
+    /**
+     * The group builds its animations with new KeyframeEffect(), which
+     * some renderers with Element.animate, like crawlers', don't have.
+     */
+    typeof KeyframeEffect !== "undefined" &&
     supportsLinearEasing()
         ? composition
         : undefined
@@ -1428,16 +1433,17 @@ function createGroup(owner: TransformOwner): TransformGroup {
     }
 
     const demote = (canReturn?: boolean): true | void => {
-        if (group.isJS || isEnded) return
-
         /**
          * Unless only another animation is holding the group on the
-         * main thread, these animations stay there until they end.
+         * main thread, these animations stay there until they end, even
+         * if something is holding it there already.
          */
         tracks.forEach((track) => {
             track.isAccelerated() && track.sync()
             canReturn || (track.canAccelerate = false)
         })
+
+        if (group.isJS || isEnded) return
 
         group.isJS = true
         built.clear()

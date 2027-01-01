@@ -356,30 +356,48 @@ fn fit<S: AsRef<str>>(route: &Route, parts: &[S], broad: bool) -> Fit {
             segs = &segs[..segs.len() - 1];
         }
     }
-    let wild = segs.contains(&Seg::Wild);
-    // An unevaluated segment may be optional: the request may lack it.
-    let min = if wild {
-        segs.len().saturating_sub(1)
-    } else {
-        segs.len()
-    };
-    if parts.len() < min || (!route.tail && parts.len() > segs.len()) {
+    if let Some(first) = segs.iter().position(|s| *s == Seg::Wild) {
+        let last = segs.iter().rposition(|s| *s == Seg::Wild).unwrap_or(first);
+        let head = &segs[..first];
+        let tail = &segs[last + 1..];
+        // A form that cannot be evaluated may stand for any number of segments: the head and
+        // the tail still have to fit, and the middle is the wild form.
+        if parts.len() < head.len() + tail.len() {
+            return Fit::No;
+        }
+        let fits_at = |segs: &[Seg], at: usize| {
+            segs.iter()
+                .zip(&parts[at..])
+                .all(|(s, p)| seg_fits(s, p.as_ref(), broad))
+        };
+        let end = parts.len() - tail.len();
+        let start = if route.method == "USE" {
+            head.len()
+        } else {
+            end
+        };
+        if fits_at(head, 0) && (start..=end).any(|at| fits_at(tail, at)) {
+            return Fit::Maybe;
+        }
+        return Fit::No;
+    }
+    if parts.len() < segs.len() || (!route.tail && parts.len() > segs.len()) {
         return Fit::No;
     }
     for (seg, part) in segs.iter().zip(parts) {
-        let part = part.as_ref();
-        match seg {
-            Seg::Literal(l) if l == part || (broad && l.eq_ignore_ascii_case(part)) => {}
-            Seg::Literal(_) => return Fit::No,
-            Seg::Param(conv) if conv_fits(*conv, part) => {}
-            Seg::Param(_) => return Fit::No,
-            Seg::Wild => {}
+        if !seg_fits(seg, part.as_ref(), broad) {
+            return Fit::No;
         }
     }
-    if wild || route.tail {
-        Fit::Maybe
-    } else {
-        Fit::Yes
+    if route.tail { Fit::Maybe } else { Fit::Yes }
+}
+
+/// Does one route segment answer one segment of the request?
+fn seg_fits(seg: &Seg, part: &str, broad: bool) -> bool {
+    match seg {
+        Seg::Literal(l) => l == part || (broad && l.eq_ignore_ascii_case(part)),
+        Seg::Param(conv) => conv_fits(*conv, part),
+        Seg::Wild => true,
     }
 }
 
@@ -560,6 +578,22 @@ mod tests {
     }
 
     #[test]
+    fn a_wild_form_that_spans_several_segments_competes() {
+        let i = index(
+            &[
+                ("GET /files/a/b/edit", None),
+                ("GET /files/<path:p>/edit", None),
+            ],
+            0,
+            &[request("r", "GET", "/files/a/b/edit", 200)],
+        );
+        assert!(
+            linked(&i, "GET /files/a/b/edit").is_empty(),
+            "the path converter can answer the request"
+        );
+    }
+
+    #[test]
     fn a_sole_exact_route_with_a_2xx_response_is_linked() {
         let i = index(
             &[("GET /a", None), ("GET /b", None)],
@@ -730,6 +764,17 @@ mod tests {
         let mw = route("USE /api", None);
         assert!(mw.unlinkable.is_some() && mw.tail);
         assert!(fits(&mw, "/api/x/y") == Fit::Maybe);
+    }
+
+    #[test]
+    fn a_middleware_behind_a_wild_form_still_answers_what_is_below_it() {
+        let mw = route("USE /api/:v(\\d+)/files", None);
+        assert!(fits(&mw, "/api/1/files") == Fit::Maybe);
+        assert!(fits(&mw, "/api/1/files/a/b") == Fit::Maybe);
+        assert!(fits(&mw, "/api/1/users/a") == Fit::No);
+        let get = route("GET /api/:v(\\d+)/files", None);
+        assert!(fits(&get, "/api/1/files") == Fit::Maybe);
+        assert!(fits(&get, "/api/1/files/a") == Fit::No);
     }
 
     #[test]

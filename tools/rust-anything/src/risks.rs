@@ -729,6 +729,7 @@ pub fn compiled_by(decorator: &str) -> Option<&'static str> {
 
 /// The Python functions a decorator compiles: name, line of the `def`, compiler.
 pub fn python_compiled(source: &str) -> Vec<(String, u32, &'static str)> {
+    let source = crate::lang::without_bom(source);
     let mut out = Vec::new();
     let (mut pending, mut depth) = (None, 0i32);
     for (i, line) in source.lines().enumerate() {
@@ -822,6 +823,7 @@ pub fn regex_needs_fancy(pattern: &str, flags: &str) -> bool {
                     || rest.starts_with(b"?!")
                     || rest.starts_with(b"?<=")
                     || rest.starts_with(b"?<!")
+                    || rest.starts_with(b"?P=")
                 {
                     return true;
                 }
@@ -1018,6 +1020,12 @@ mod tests {
     }
 
     #[test]
+    fn a_byte_order_mark_before_a_decorator_still_marks_the_function_compiled() {
+        let source = "\u{feff}@njit\ndef step(x, dt):\n    return x + dt\n";
+        assert_eq!(python_compiled(source), [("step".to_string(), 2, "numba")]);
+    }
+
+    #[test]
     fn detects_classes_that_differ_between_engines() {
         assert!(super::regex_classes_differ("^\\d+$"));
         assert!(super::regex_classes_differ("[\\w-]+"));
@@ -1043,11 +1051,13 @@ mod tests {
             r"\(?!a\)",
             r"\(?<=a\)",
             r"\(?<!a\)",
+            r"\(?P=name\)",
             r"\\k<name>",
             r"[(?=]",
             r"[(?!]",
             r"[(?<=]",
             r"[(?<!]",
+            r"[(?P=name)]",
             r"[\k<name>]",
             r"[\](?=a)]",
             r"[é(?=]",
@@ -1066,6 +1076,7 @@ mod tests {
             r"(?<=a)b",
             r"(?<!a)b",
             r"(?<name>a)\k<name>",
+            r"(?P<name>a)(?P=name)",
             r"\\(?=a)",
             r"\\\k<name>",
             r"\\\1",
@@ -1079,5 +1090,6 @@ mod tests {
                 "real lookaround or backreference should need fancy regex: {fancy}"
             );
         }
+        assert!(!regex_needs_fancy(r"(?P<name>\w+)", ""));
     }
 }

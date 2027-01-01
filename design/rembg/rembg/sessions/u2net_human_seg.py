@@ -1,5 +1,5 @@
 import os
-from typing import List
+from typing import Any
 
 import numpy as np
 from PIL import Image
@@ -11,10 +11,11 @@ from .base import BaseSession
 
 class U2netHumanSegSession(BaseSession):
     """
-    This class represents a session for performing human segmentation using the U2Net model.
+    This class represents a session for performing human segmentation using the U2Net
+    model.
     """
 
-    def predict(self, img: PILImage, *args, **kwargs) -> List[PILImage]:
+    def predict(self, img: PILImage, *args: Any, **kwargs: Any) -> list[PILImage]:
         """
         Predicts human segmentation masks for the input image.
 
@@ -35,10 +36,7 @@ class U2netHumanSegSession(BaseSession):
 
         pred = ort_outs[0][:, 0, :, :]
 
-        ma = np.max(pred)
-        mi = np.min(pred)
-
-        pred = (pred - mi) / (ma - mi)
+        pred = self.stretch_probabilities(pred)
         pred = np.squeeze(pred)
 
         mask = Image.fromarray((pred * 255).astype("uint8"), mode="L")
@@ -47,7 +45,7 @@ class U2netHumanSegSession(BaseSession):
         return [mask]
 
     @classmethod
-    def download_models(cls, *args, **kwargs):
+    def download_models(cls, *args: Any, **kwargs: Any) -> str:
         """
         Downloads the U2Net model weights.
 
@@ -78,7 +76,7 @@ class U2netHumanSegSession(BaseSession):
         return os.path.join(cls.model_dir(*args, **kwargs), fname)
 
     @classmethod
-    def name(cls, *args, **kwargs):
+    def name(cls, *args: Any, **kwargs: Any) -> str:
         """
         Returns the name of the U2Net model.
 

@@ -53,7 +53,24 @@ error Go compares its message, the effects and the recorded sentinel's name, not
 values (a case recorded without `post` compares no effects); calls that return no error compare
 every value. Swift compares the message unless the type is a trap, and a recorded trap is matched
 by a Rust panic as well as by a returned error. So a different message fails there with or without
-`--messages`. Python has one exception, in the scalar comparison only: a differing error whose
+`--messages`.
+
+Python also checks separately recorded exception arguments. For example, `ValueError(2)`
+and `ValueError("2")` print the same text, but callers see different types in `e.args[0]`.
+Both `diff` and `shadow` report the difference even without `--messages`.
+In shadow mode the caller still receives the original exception. If your Python
+project exports `same`, `canon`, `error_type` or `error_args`, regenerate older shadow
+modules so comparisons no longer call those exports.
+
+For an `OSError`, the comparison includes
+`filename`, `filename2` and `winerror`, even without `--messages`. For example, a port that
+raises `FileNotFoundError(2, "missing", "other.txt")` for a missing `input.txt` fails replay
+even though both exceptions have the same `args`. The fields also count when `args` is empty.
+For example, `urllib.error.HTTPError` stores the URL in `filename`. If reading one of these
+fields raises an exception, the recorder skips that field and keeps the others. Re-record
+old cases that lack those fields.
+
+Python has one exception, in the scalar comparison only: a differing error whose
 message starts `TypeError: argument '` is accepted when the original raised any error (a prefix
 check, not a check of what refused the argument). The batch check compares the type without that
 exception. A lone surrogate is the usual cause: printing one raises `UnicodeEncodeError` in the
@@ -63,10 +80,26 @@ If the Rust code panics anyway, the bridge catches it at the boundary and return
 ("Rust panic: ..."), and a panic never counts as the original's error. A Swift crate is the
 exception: there a panic is a trap, and it matches a recorded trap (and only a trap), as
 DECISIONS M14 says. `gate` fails a port that uses `unwrap`, `expect` or `panic!` where the
-original throws, and needs a recorded failing case for every error path.
+original throws, and needs a recorded failing case for every function that fails on purpose.
 
 **Will my app's API change?** No. Callers import the same functions (or the shadow module, which
 runs both and returns the original's result while you build confidence).
+If your TypeScript or JavaScript module exports a name the shadow uses internally,
+such as `createRequire` or `Set`, callers can still import it by that name.
+Regenerate older shadows if you see a duplicate declaration when loading them.
+
+For TypeScript, JavaScript and Python functions that change arguments or print, `shadow`
+runs the port on copies of the arguments. It preserves the distinction between a Node.js
+`Buffer` and a plain `Uint8Array` when comparing the arguments after the call.
+
+In Python it compares changes to keyword arguments as well as positional ones. For a call such as
+`sort_in_place(xs=items)`, a mismatch report shows the input in `kwargs` and each version's
+resulting list in `kwargs_after`.
+
+**Can I put the TypeScript shadow on another drive?** Yes. For example, run
+`rust-anything shadow C:\port --out D:\checks\util.shadow.ts`. The shadow uses relative
+paths where possible. It stores an absolute path for each module on a different drive,
+so regenerate the shadow if you move one of those modules.
 
 **Is Rust always faster?** No, and rust-anything says so. A small function called once per item
 is often slower in Rust, because each call crosses a bridge; V8, the JVM and Go run such functions
@@ -181,8 +214,9 @@ installs each one:
 A missing optional runtime skips its tests instead of failing them; `RUST_ANYTHING_REQUIRE` makes
 them fail. See [Install](install.md#install).
 
-**A command was stopped for running too long. Which limit is it?** Two environment variables set
-the main limits, in seconds (a number above zero; anything else is ignored and the default applies):
+**A command was stopped for running too long. Which limit is it?** Three environment variables
+set the main limits (a number above zero; anything else is ignored and the default applies). The
+first two are in seconds:
 
 - `RUST_ANYTHING_COMMAND_TIMEOUT` limits each command rust-anything runs for you: your test
   runner, your build and the quick helper commands. The defaults are 30 minutes for tests and
@@ -198,7 +232,7 @@ the main limits, in seconds (a number above zero; anything else is ignored and t
   unless `--allow-dropped` accepts it. The driver ends after such an input, and `record` goes on
   with a new one that runs again only the recorded inputs, as after a timeout.
 
-A third one, `RUST_ANYTHING_SEARCH_TIME`, limits how long `record` looks for inputs that reach the
+A fourth one, `RUST_ANYTHING_SEARCH_TIME`, limits how long `record` looks for inputs that reach the
 original's rare conditions (TS/JS and Python): 20 seconds by default, 0 turns it off. See
 [Inputs and values](inputs.md#inputs-for-conditions-no-input-reached).
 

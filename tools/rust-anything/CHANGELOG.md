@@ -2,8 +2,212 @@
 
 ## Unreleased
 
-- `diff --sandbox` replays recorded cases with the same network and file write limits as `record --sandbox` on supported host drivers (#2930). The first line of the verdict says so.
+- A whole app ported by hand: `gate` builds the port's program itself before it replays the recorded cases. It used to run the program the last full `app replay --build` had saved, so after an edit without a new build it tested the old program and could pass. In a fresh checkout nothing was saved, so there, and in the GitHub Action, it always failed. The build goes by the content of the files, not by their dates, and cargo runs inside `rust/`, so `rust/.cargo/config.toml` and `rust/rust-toolchain.toml` count.
+- `gate` of such a port no longer takes the original for the port: `app replay --build "node cli.js"` with the recorded command itself is not saved as the port's build, and `gate --build` refuses it. A saved script or packaged copy counts only for the code it passed with.
+- A passing `gate` of such a port leaves nothing behind in `git status`: `rust/.rust-anything/` and the `rust/target/` a second copy of the port builds in keep themselves out of git, and `rust/app-cases/replay-report.md` is written only when a case differs or the report there says something else.
+- The skill ends a whole-app port with a short "How to check a change" at the top of `rust/DECISIONS.md`. We asked 24 fresh Claude sessions to clean up a finished port: with such a note 16 of 16 ran `gate` after their last edit, without one 3 of 8 ran our checks.
+- `app replay`, `app drift` and `gate` refuse a `--build` program that is older than the sources cargo built it from, as `diff` already does for a single unit, and `gate` refuses one that cargo built from another folder. `--json` and the MCP tools answer `stale_build`.
+- Claude Code finds the MCP tools with everyday words. It shows the model only tool names and lets it search for the rest, so "undo the port" or "where is it slow" often missed `disable` and `profile`. Each tool now carries the words people type (`_meta` "anthropic/searchHint"). In 52 searches for situations a model made up after the words were final, the right tool was among the first five 50 times instead of 30.
+- Codex: `setup` and the Codex plugin now give each tool call an hour. Codex stops a call after its own limit (60 seconds by its docs, 300 in version 0.180), which can cut off a first build or a big `gate`. A `tool_timeout_sec` of your own stays. Run `rust-anything setup` again to get it.
+- A plain `git clone` of the repository loads about 260 MB instead of 2 GB. The branch with the contributor cards kept every old version of each picture; now it holds only the current ones.
+- The skill says how to go on when nobody can answer, such as in a headless or background run: keep every check, take the recommended answers and write them to `rust/DECISIONS.md` as assumed. Agents used to skip `record` and `gate` there, because the skill waited for the user.
+- `obligations` now recognizes Python CLI scripts declared in nested `pyproject.toml` files, including Poetry scripts.
+- PHP: `disk_free_space()`, `disk_total_space()`, `getrusage()`, `localeconv()`, `nl_langinfo()`, `PHP_OS`, `PHP_OS_FAMILY` and `PHP_BINARY` count as reading the environment, like `php_uname()`, so `bridge` keeps a function that uses one in PHP. The recording held this machine's value, such as the path of its PHP binary.
+- `record` no longer fails as a whole when the original ends the process with the same message on two inputs in a row, such as Python's `sys.exit("bad input")` or Ruby's `abort("bad input")`. It names each of those inputs, as it already did for an exit without a message, and `--allow-dropped` keeps the rest.
+- `app record` now reads `echo -e 'a\nb' | mytool` from documented examples as bash does, with its escapes and options. Record again to update the saved input.
+- TypeScript: `record`, `bench` and `go` run enums, namespaces, parameter properties, import
+  aliases and `<T>x` assertions on Node 26. Node 26 removed `--experimental-transform-types`, so
+  after Node reports strip-only syntax the imported TS files are transformed with oxc and the
+  original runs again. Node versions that still accept the flag keep the old path.
+
+- `app record` now reads `printf '%s\n' one two | mytool` from documented examples. It also records CRLF, escaped backslashes and `%%` correctly in `printf` formats. Record again to update the saved input.
+
+- `gate --sandbox` replays recorded behavior with the same network and file write limits as `record --sandbox` on supported host drivers, also as `sandbox` in the MCP tool `gate` (#2930). Builds and batch checks stay outside the sandbox. The first line of the verdict says so.
+- `gate --sandbox` also tries its held-out inputs in the sandbox, on the original and the port, and a pass counts as the unit's gate. `record --sandbox` now saves that it was used and `gate --sandbox` needs that, so an older sandboxed recording has to be made again. `map`, `confidence`, `gate --history`, the audit log and JUnit say that a gate ran in the sandbox, and `enable` and `report` replay the port as the last gate did. When a plain `diff` or `gate` fails on such a recording, it says to add `--sandbox` (reported in #2930 by @DragonJAR).
+- TypeScript and JavaScript: `shadow` can now load the original and the port from different Windows drives. Paths with apostrophes, `#` or a literal `%20` also work in Node. Regenerate the shadow to pick up the fix.
+- `app record` now recognizes the checkout in local file URLs such as those in Node stack traces. After a move, `app replay` also distinguishes parallel workspaces such as `app@2` from the checkout `app`.
+
+- A second `gate` of a unit that is the whole repository, such as a Go package next to `go.mod`, no longer says that the original changed. The line the first run wrote to `rust/audit.jsonl` counted as one of the unit's files, and so did the port map and the port rules.
+
+- `app front-door` never starts the original server on the port the front door serves on. When the system happened to pick that number, requests went straight to the original.
+
+- `app record --normalize key-order` now marks changing JSON values in the same layout that `app replay` compares. A changing number could make the original app fail its own recording.
+
+- With `--normalize key-order`, JSON Lines output now replays when a number changes between runs. Replay still checks the stable fields on each line and the number of rows.
+
+- For cases recorded with `--normalize key-order`, `app replay` still masks JSON keys when a changing number first matches a pattern on replay. Sorting the original keys could reject a valid result or miss a duplicate key after normalization.
+
+- On Windows, `app record` recognizes repository and temporary case paths printed with forward slashes. Those paths could make the original app fail replay in a new process or after moving the repository. On all platforms, a sibling such as `app.backup` keeps its own name when the repository is `app`.
+
+- `app record --http` no longer skips curl examples that group `-G` with other short flags, such as `curl -sG` or `curl -GsS`.
+
+- `app record --http` now records curl examples that use `=` to supply a long option's value, such as `--header='X-Tag: a=b'` or `--data-urlencode='q=a b'`. Record again to include these previously skipped examples.
+
+- `app record --http` now reads curl form options such as `;FileName=Cover.jpg` and `;TYPE=image/jpeg` regardless of case. It could previously skip a file upload or send the options as part of a field's value. It also skips unsupported file lists instead of recording just the first file.
+
+- `app record --http` resolves `.` and `..` in curl example paths unless the command uses `--path-as-is`. An example like `curl http://localhost/api/../version` could record a different route from the one curl requested.
+
+- `app record --http` now sends curl example paths such as `/café` as `/caf%C3%A9`. It also matches curl's uppercase percent escapes in paths and data appended by `-G`. When `-G` appends data, curl resolves dot segments even with `--path-as-is`.
+
+- TS/JS: when a port replaces a nested `Uint8Array` with a `Buffer` of the same length or vice versa, `index.cjs` now gives the caller the new type. It used to overwrite the old array's bytes and keep its type.
+
+- TS/JS recordings and the JSON path of `index.cjs` now treat sparse array holes as `undefined`. A port returning `null` at a missing index could pass replay. Record again and regenerate wrappers and shadows to pick up the fix.
+
+- Python: `diff`, custom batch checks and `shadow` now catch a changed or missing `OSError` filename, second filename or Windows error code without `--messages`. Python keeps those fields outside `args`.
+
+- `record --from-tests` now stores relative TS/JS test paths on Windows and decodes file URLs. A space or parenthesis in a path could leave an escaped or truncated filename in `cases.jsonl`.
+
+- TypeScript and JavaScript shadows could fail to load or throw during comparison when an export shared a name with an import or a global such as `createRequire`, `legacy0`, `Set` or `Object`. Regenerate the shadow to keep those names separate.
+
+- TS/JS: `record`, `diff` and `shadow` now read stdout as one UTF-8 stream per call. Splitting a character across writes could make a correct port fail and a port printing replacement characters pass.
+
+- Go: `shadow` now reports a mismatch when the port returns a different sentinel error with the same message. Regenerate the shadow package to pick up the check.
+
+- Go shadows used to report matching NaNs as different and miss a change from `-0` to `+0`. Regenerate the shadow package to compare these floats correctly in results and changed arguments.
+
+- Go wrappers and shadows keep exported sentinel error aliases even when an alias refers to another alias declared later or in another file. Callers using the older name could fail to compile. The shadow also avoids name collisions between sentinels and its counters.
+
+- On Windows, Python `record --from-tests` keeps the test location when a helper runs from another drive. Recorded test paths now use forward slashes on Windows too.
+
+- Python: `bridge` preserves `/` in PyO3 signatures. The bindings used to accept positional-only arguments by keyword.
+
+- Go: a struct that `New<Type>` or `New` makes, such as `NewVerifier(...) *Verifier`, is now ported with its methods and its state: `record` and `diff` run sequences of calls, and the Go wrapper keeps the type, the constructor, the methods and the errors. A type that cannot cross stays in Go with the reason, and for a function that reads the environment `bridge` now says to export one that takes the values as parameters (reported in #2927 by @DragonJAR).
+
+- Go: `bridge` names the exported methods, declared on an exported type name, that stay in Go, and explains how to expose them through top-level functions.
+
+- Go: `refresh` and `build` now refuse a port that declares a Go `string` or `[]string` as another type, such as `Vec<i64>`, and name the function, the parameter or result, and the type to use (`Vec<u8>` for the exact bytes). `record` worked with such a port, and `diff` then failed every case with `invalid type: string "a", expected a sequence` (reported in #2925 by @DragonJAR).
+
+- Go: a ported function that takes nothing and prints no longer panics with `invalid type: null, expected a sequence`. The wrapper sent `null` in place of an empty argument list.
+
+- Go: `gate` no longer asks for a recorded failing case of a function that never returns an error, such as `Close() error { return nil }` or a `Write` that never sets its `err` result. No input could make it fail. When a failing case is missing, the suggested command is now `record --inputs`, no longer `diff`.
+
+- A class or Go type with a method such as `len()`, `next()` or `toString()` no longer fails `gate`'s clippy check: `bridge` writes the matching `#[allow(...)]` above the port's `impl`. A class named `Self` becomes `SelfClass` in Rust.
+
+- Go: `record` preserves invalid UTF-8 bytes in stdout, including output before a panic. Previously a port printing replacement characters could pass `diff`. Record affected cases again to recover the original bytes.
+
+- For TypeScript and JavaScript, a custom iterator on a typed array or Buffer could make `diff` accept the wrong bytes. Record affected cases again and run `refresh` to update how `index.cjs` reads bytes in structured arguments.
+
+- On Windows, `js-compat` now reads fixed offsets such as `TZ=GMT+05:30` as Node does. Local dates and times used to come out in UTC.
+
+- `js-compat` now quotes only the first 1000 UTF-16 code units of a long invalid `BigInt` input followed by `…`, matching Node's error message.
+
+- `app replay` with `--normalize key-order` (or `json`) keeps large integer IDs distinct. A port returning `18446744073709551617` where the original returned `18446744073709551616` could pass because both rounded to the same float.
+
+- `app record` now honors a curl example's explicit `User-Agent` or `Referer` header even when `-A` or `-e` also sets it. A removed header could come back, or the server could receive two values.
+
+- HTTP cases from curl examples: `app record` now reads `--data-urlencode` with a non-UTF-8 file or an `@` in the field name before `=`. It used to skip these requests. An empty file contributes no bytes, and `-G` no longer adds a `?` for empty data.
+
+- Python `shadow` now catches different changes to arguments passed by keyword, even when both functions return the same value. Regenerate the shadow module to pick up the check.
+
+- Python: `diff` and `shadow` could accept a changed string in a dict such as `{"$float": "1.0"}` when float tolerance was enabled. These strings now have to match exactly.
+
+- Python `shadow` now catches changes to exception arguments that leave the message unchanged, such as raising `ValueError("2")` in place of `ValueError(2)`. Regenerate the shadow module to pick up the check.
+
+- Python `shadow` could replace the original exception with an `AttributeError` or recurse when comparing calls in a project that exports `error_args`, `error_type`, `same` or `canon`. Regenerate the shadow module to keep those comparisons private.
+
+- Python: `gate` recognizes values from local modules the unit imports, including through another module. It used to flag those values as recorded answers in Rust literals and included data files (#2934, reported by @jags111).
+
+- On Windows, Python `record --from-tests` could miss every call when the test runner imported a module through an extended path. Run `record` again to capture those calls.
+
+- Go: `bridge` keeps fixed arrays with byte slices in map values, such as `[2]map[string][]byte`, in Go. The bridge expected lists of numbers where Go sent base64 strings.
+
+- `js-compat` now expands `$&` to the match passed to `jsre::get_substitution`. It used to copy text from the input even when a custom `exec` returned a different match.
+
+- TypeScript and JavaScript `shadow` now keeps Node.js Buffers in the argument copies it sends to a port. Turning a Buffer into a plain Uint8Array could report a mismatch even when both implementations made the same changes.
+
+- TS/JS: `diff` and `shadow` could accept plain objects in place of returned errors, symbols or cycles. Record again and regenerate shadows if your results contain objects with a single `$error`, `$symbol` or `$cycle` key.
+
+- TypeScript and JavaScript ports that change an argument in place now update nested regular expressions in the caller's objects, arrays and map values. The wrapper used to keep the old pattern even when the source or flags changed.
+
+- Go ports using `Vec<Vec<u8>>` now round-trip named string slices such as `type Words []string` byte for byte. The JSON bridge used to reject even plain text in these slices.
+
+- Go: the JSON wrapper sends `[]byte` and `[]uint8` arguments as lists of numbers. A port that changed the slice in place or took a `uint64` alongside it used to receive a base64 string that Rust could not decode as `Vec<i64>`. The wrapper rejects overlapping byte slice arguments before calling Rust if the port can write to either one.
+
+- Python: `gate`'s `size` counts the files the recorded cases ran, not the unit's file alone. A small module that calls the originals next to it, such as one that returns `model_dump()` of a pydantic result, used to fail for a port of the real code. Record again to get the new count. [docs/types.md](docs/types.md#dataclass-and-pydantic-results) shows this pattern for functions that return a dataclass or pydantic object (#2961, reported by @jags111).
+
+- Python: a recording now covers every module of the repository that Python loaded for it, and `gate` recognizes the values those modules spell out. In a `src/` layout, for `from . import values` with the table in `__init__.py`, and for a computed import, such a module could change without the recording getting stale, and its values were called recorded answers. Recordings made before stay valid; record again to cover those modules. `gate --base` looks up a file that only the new recording names in the base commit, and reports it only when it changed since (#2934, reported by @jags111).
+
+- On Windows, `record` and `gate` now follow absolute TypeScript and JavaScript imports with a drive letter. Changing a helper loaded by `require` could leave a recording looking current if none of the recorded cases ran the helper.
+- On Windows, `record` now watches conditions in JavaScript, TypeScript and Python files so it can find inputs that trigger rare exceptions.
+
+## 6.5.0 (2026-12-29)
+
+- **Security:** `app capture --save-cases` skips a request or response that holds a private key block (`-----BEGIN ... PRIVATE KEY-----`, also inside JSON or a form) or a known access key format, even when no field name gives it away. Such a key used to be saved in the local case files as plain text. Reported by @rjaysolamo.
+- `rust-anything.json` takes `proved_dependencies`: a path dependency that cannot be bridged itself, the test of the port that proves it, and the `source_id` of the source it was proved on. `gate` then leaves that crate out of `size` and does not count recorded values in it; a program it starts, a library it loads or a read of the recording still fails (#2896 by @leninworld, asked for in #2867 by @tcuber11).
+- `gate` reads a path dependency inside the port's `tests/` folder like the port. It counted as test code before, so a library it loaded was only a note. `dlsym` now counts as loading a library.
+- `app lift` takes crates that inherit from the workspace in `rust/Cargo.toml` or embed data files from outside `rust/`: the copy it builds and checks lacked both. A process that starts the app itself (`std::env::current_exe()`) or another binary the lift ships is listed and no longer blocks the lift (#2929 by @iorl566).
+- `diff --sandbox` replays recorded cases with the same network and file write limits as `record --sandbox` on supported host drivers, also as `sandbox` in the MCP tool `diff` (#3015 by @JohnAdib, reported in #2930 by @DragonJAR). The first line of the verdict says so.
+- `setup` and `doctor` support AtomCode: the MCP server in `~/.atomcode/mcp.json` and the skill in `~/.atomcode/skills` (requested in #3048 by @TheoCui-Saulcy). A file that uses `servers`, the older name for `mcpServers`, keeps it. A file with both is left as it is, because AtomCode rejects it.
+- Go: `gate` reads the same-module packages a unit imports when its `literals`, `runtime`, `spawns` and `stdlib_copies` checks read the original, as `size` already did (#3134 by @draarivpatel-ui, reported in #2934 by @DragonJAR).
 - Python: a recorded dataclass that holds a plain `Enum` member replays in `diff`, `batch` and `bench` (#2974, #2975 by @aris1009). A field that holds a class of your own is still refused.
+- `analyze` counts more files as tests instead of planning them as code to port. TypeScript and JavaScript: Jest mocks in `__mocks__`, Cypress files (`login.cy.ts`), `login.e2e.ts` and Nest's `app.e2e-spec.ts` (#3065 by @x7). Python: a `tests.py`, which Django makes for every app, when it uses `unittest`, `pytest` or `django.test` (#3067 by @x7).
+- Java, Kotlin, Swift and C#: more test code stays out of the port. Java and Kotlin: the folders that Gradle names with `test` first or `Test` last, such as `src/androidTest`, `src/integrationTest`, `src/testFixtures` and `src/iosTest` (#3045, #3080 by @x7). Swift: the folders of Xcode's test targets, such as `ShopTests` and `ShopUITests` (#3054 by @x7). C#: projects that use `MSTest.Sdk` (#3055 by @x7).
+- `analyze --whole-app` recognizes more servers. Kotlin: Ktor (`embeddedServer`) and Spring Boot (`runApplication`). TypeScript and JavaScript: `Bun.serve`, `Deno.serve`, Next.js, Nuxt and Remix by the start script in `package.json`, and Cloudflare Workers by `main` in the wrangler config. Python: aiohttp, Starlette, and Django by its `wsgi.py` or `asgi.py`. Go: Gin and other frameworks, and gRPC servers. Ruby: Sinatra, and an app with a `config.ru` and no gemspec. They were planned as command-line tools or libraries (#3073, #3078, #3096, #3105, #3106, #3109 by @x7).
+- `analyze --whole-app` finds more entry points: `console_scripts` and `gui_scripts` in `setup.py` and `setup.cfg` (#3070 by @x7), Swift's `main.swift` and Python's `__main__.py` (#3077 by @x7), and C# projects with the output type `WinExe`, such as WPF apps (#3027 by @x7). Such apps were planned as libraries. In a Ruby repository with several gemspecs, the executables of all of them are listed, not those of one (#2998 by @XiaoBinGan).
+- `analyze --whole-app` reads declared dependencies that it used to show as not declared or leave out. Python: `[packages]` in a `Pipfile`, `install_requires=REQUIRES` in `setup.py` when the list stands above the call, a `requirements/` folder, conda's `environment.yml`, `[project.optional-dependencies]` and Poetry's groups, without those for tests and docs (#3068, #3069, #3099, #3111, #3114 by @x7). Java and Kotlin: a Gradle version catalog (`implementation(libs.okio)`, bundles too), and every dependency of a Groovy line such as `implementation 'a:b:1.0', 'c:d:2.0'` (#3044, #3081 by @x7). Ruby: production gems written as `gem "pg", group: :production` or in `group :staging, :production do` (#3023, #3024 by @x7).
+- `analyze --whole-app` matches an import to the package the project declares, also when the two have different names: PHP namespaces (`Stripe\Charge` and `stripe/stripe-php`), C# namespaces (`BenchmarkDotNet.Attributes`), Java and Kotlin packages (`javax.inject`, `kotlinx.coroutines`), Ruby gems with a `require:` and the parts of Rails, Python packages (`rest_framework` and `djangorestframework`) and Swift modules (`NukeUI` in `Nuke`). Each was listed twice, once as not declared and once as declared but unused (#3100, #3103, #3108, #3112, #3115, #3116, #3117, #3118 by @x7).
+- `analyze` lists libraries it used to take for a part of the platform. C#: more `Microsoft` packages that come from NuGet, such as `Microsoft.Data.SqlClient` (#3029 by @x7). Java and Kotlin: `javax` packages that are not in the JDK, such as `javax.servlet` and `javax.inject` (#3028 by @x7).
+- `analyze` no longer lists parts of a platform as unknown libraries, which lowered a unit's readiness: Apple's frameworks such as `CoreLocation`, `Charts` and `RealityKit` (#3040, #3098 by @x7), the namespaces of the Android and Apple SDKs in C# (`Android.App`, `UIKit`) (#3110 by @x7), `R`, `BuildConfig` and the data binding classes that the Android build makes (#3104 by @x7), the rest of Ruby's standard library such as `delegate`, `ipaddr` and `net/https` (#3025 by @x7), PHP's own namespaces such as `Random\Randomizer` and `Pdo\Mysql` (#3072 by @x7), and the C11 and C23 headers such as `<stdatomic.h>` and `<threads.h>` (#3038 by @x7). For `<complex.h>` it names the crate `num-complex`.
+- `analyze` judges a risk by the code and not by a word in a text or in part of a name: Ruby's `JSON` calls (#3089), PHP's `Reflection` and `Fiber` classes (#3090), Kotlin's `@Synchronized` and `@Volatile` (#3091), C attributes such as `packed` (#3146), PowerShell patterns that are put together at run time, such as `-match "$prefix\d+"` (#3147), and Swift code that uses `Double` or `Float` (#3148) (all by @brixtonpham).
+- HTTP cases from curl examples: requests with `--data-urlencode`, with `-G` or `--get` (the data goes into the query), with short flags in one group (`-sX POST`), with the data right after its flag (`-d'{"x":1}'`) or with a login (`-u user:password`) are recorded. They were skipped (#3021, #3083, #3084, #3085, #3095 by @x7). A real password in an example is still refused.
+- HTTP cases from curl examples: headers and cookies are sent as curl sends them. `-H 'Accept:'` leaves the header out instead of sending it empty, and an example with `-H 'X-Name;'` sends it empty instead of being skipped (#3047 by @x7). Several `-b` values are joined instead of only the last one being sent, and an example that takes its cookies from a file (`-b cookies.txt`) is skipped with a note. The file's name used to be sent as the cookie (#3046 by @x7).
+- HTTP cases from curl examples: the pieces of a body in several `--json` flags are joined as curl does, without an `&` between them (#3020 by @x7), and an uploaded `.svg` file is sent as `image/svg+xml` (#3022 by @x7).
+- `obligations` lists an import as not followed when only a type declaration backs it and that declaration has a value, as in `import { run } from "./native"` next to `native.d.ts`. It was left out without a word, so a family you attested before may need `obligations attest` again. Declarations that hold only types are still ignored, now also as `.d.mts` and `.d.cts` (#3005 by @XiaoBinGan), and such files no longer count as code that was not read (#3003 by @XiaoBinGan).
+- `obligations`: aiohttp routes for the methods `CONNECT` and `QUERY` are listed with their method and path. They were listed as `GET CONNECT` and `GET QUERY`, or not at all (#3032 by @XiaoBinGan). A server class from `apollo-server-*`, `@adonisjs/*` or `@elysiajs/*` that the code uses only as a type, for example of a constructor parameter, is reported as a framework without a detector (#3036 by @XiaoBinGan).
+- `obligations`: an option whose alias is computed is reported as not resolved instead of being left out (#3132), a recorded `-` before a flag no longer hides that flag (#3137), Python files that call `parse_intermixed_args()` count as scripts (#3141), and `middleware.mts`, `.cts` and `.cjs` give their routes (#3149) (all by @XiaoBinGan). `node:sqlite`, `node:test` and `node:sea` count as Node's own modules when routes are read.
+- `obligations` for Python: the variables read with `dj_db_url()`, `dj_email_url()` and `dj_cache_url()` of `environs` are listed (#3154). `os.path.expandvars("${APP_HOME:-$HOME}")` no longer lists `HOME`, because Python takes everything in the braces as one name (#3155). A click command that is added with `add_command` but not defined in the file also marks the flags as not fully listed (#3156) (all by @XiaoBinGan).
+- TypeScript and JavaScript: `analyze` follows imports that start at tsconfig's `baseUrl` (`utils/date` for `src/utils/date.ts`), names from the `imports` of a `package.json` (`#lib/date`) or a `deno.json`, `paths` in a tsconfig that the main one refers to (as in Vite's templates), SvelteKit's `$lib`, `import x = require("./file")`, workers started with `new Worker(new URL("./job.ts", import.meta.url))`, and `import()` of a template without a variable. They were listed as npm packages or not followed at all, so the plan could put files in the wrong order (#3062, #3066, #3094, #3101, #3107, #3113, #3119, #3121 by @x7).
+- TypeScript and JavaScript: a path alias for a file that is not planned code, such as `@root/package.json` or a config file, is no longer listed as an npm package (#3063 by @x7).
+- TypeScript and JavaScript: an `exports` pattern such as `"./*": "./src/feature-*.js"` makes only the files that match all of it entries, not every file in `src` (#3123 by @leninworld).
+- TypeScript and JavaScript: when two entry files of a package export different functions under one name, `analyze` lists both in the public API (`seam` in `--json`). The second one was left out (#3031 by @XiaoBinGan).
+- JavaScript with a `.d.ts`: the types of a function declared as `export declare const slugify: (s: string) => string` reach the port. They were ignored, unlike those of an `export declare function` (#3001 by @XiaoBinGan).
+- Svelte and Vue: a `<script>` tag with a `>` inside an attribute, as in `generics="T extends Record<string, unknown>"`, no longer gives a parse error, and its imports are followed (#3064 by @x7).
+- The JavaScript helpers for ports (`js-compat`) match Node in three more places: upper case of characters that become several, such as `ß` and `ﬃ` (#3125), dates whose year or month is just past the limit, which are invalid (#3124), and a `replace` callback that uses the same regular expression, which made the port panic (#3139) (all by @XiaoBinGan).
+- Python: `analyze` knows eight more libraries by the name the code imports, each with a crate: `cv2`, `attr`, `Crypto`, `dotenv`, `serial`, `git`, `zmq` and `dns` are `opencv-python`, `attrs`, `pycryptodome`, `python-dotenv`, `pyserial`, `gitpython`, `pyzmq` and `dnspython`. With `--whole-app` each was listed twice, once as declared but unused and once as not declared (#3082 by @x7).
+- Python: `importlib.import_module("shop.tax")` and `__import__` with a literal name are followed like an import. They counted as dynamic code (#3120 by @x7). With `choice.py` next to `choice/__init__.py`, `import choice` means the package, as in Python (#3088 by @leninworld).
+- Python: `__all__ = (["a", "b"])`, a list in parentheses, is read. `analyze` fell back to every name without an underscore (#3014 by @leninworld).
+- Python: `if __name__ == r"__main__":` and other spellings of that string (`u"..."`, triple quotes, two joined strings) count as the main guard, so a function it calls stays in Python as the command-line entry point (#3050 by @leninworld).
+- Python: `Path.hardlink_to()` and `Path.lchmod()` count as calls that change a file. `gate` names them under `side effects`, and `record` does not run such a function extra times to search for inputs (#2997 by @XiaoBinGan).
+- C: a project header included with angle brackets (`#include <shop/cart.h>`) is followed when it lies in the root, `include` or `src`. It was listed as an unknown library, and the link between the files was lost. Still listed as a library are `<shop.h>` when there is a `shop.c`, and `<shop/cart.h>` when its code is in a file such as `src/cart.c` (#3071 by @x7).
+- C: functions under `#if (1)`, `#if ((0))` and other conditions in parentheses are read like those without them. A function under `#if (1)` could not be bridged (#3138 by @XiaoBinGan).
+- C#: packages in `Directory.Build.props` count for the projects below it, except what depends on a `Condition`. They were shown as not declared, and a test project that gets `xunit` there was planned as code to port (#3056 by @x7).
+- C#: a `using` finds the project's own code in more cases: when the project sets `<RootNamespace>Acme.Shop</RootNamespace>`, as `using static Acme.Shop.Prices`, as an alias of a class (`using Order = Acme.Shop.Order;`) and with `global::` in front. It was listed as an unknown package (#3057, #3058, #3097, #3102 by @x7).
+- C#: a product as an argument, such as `Math.Round(net * rate, 2)`, no longer counts as a pointer, and methods inside `#if` and `#else` are listed (#2893).
+- C#: `dynamic` counts as dynamic typing only where it is a type. A variable, field or method of that name counted too (#3162 by @brixtonpham).
+- Go: a `go.mod` that names its module in a block (`module (` on one line, the path on the next) is read. The module was named `(`, and imports of its own packages counted as external (#3017 by @leninworld).
+- Go: `for ... range` counts as one loop, not two (#3160 by @brixtonpham).
+- Go: `bench` times ports that take `Vec<u8>` for a string, and the batch checks no longer leave out recorded strings that are not UTF-8 (#3135 by @wasabihu).
+- Java and Kotlin: `analyze` finds OkHttp by its package `okhttp3` (#3060 by @x7), and lists a library that is not in the crate table once by its package (`dagger`), not once for each class (#3061 by @x7).
+- Java and Kotlin: an import of something inside a class, object or enum (`import static com.acme.Price.total`, `com.acme.ui.Size.Large`) finds the project's own file. It was listed as an unknown package (#3059, #3092 by @x7). Kotlin files are also found when their folders leave out the package that all of them share (#3093 by @x7).
+- Java: `package-info.java` and `module-info.java` no longer count as source files to port (#3079 by @x7).
+- Java: a word such as `public`, `static` or `synchronized` in the text of an annotation (`@Deprecated(since = "not public anymore")`) no longer counts as a modifier. It could export a method that is not public, or report threads and shared state that are not there (#3051 by @brixtonpham).
+- Java: `matcher.matches()`, `list.replaceAll(...)` and `Collections.replaceAll(...)` no longer count as a regular expression that is built at run time (#3161 by @brixtonpham).
+- Kotlin: a word in the text of an annotation no longer counts as a modifier: `@Deprecated("do not inline this")` kept a function in Kotlin. `@kotlin.jvm.JvmStatic`, `@[JvmStatic]` and a `JvmStatic` imported under another name are recognized, and an annotation of that name from another package is not (#3019 by @brixtonpham).
+- Kotlin: a `var` with an annotation on the line above it, or with the word `val` in its value (`var mode = "val"`), counts as state that can change, so functions that read it stay in Kotlin (#3052 by @brixtonpham).
+- PHP: includes built with `dirname`, such as `require_once dirname(__FILE__) . '/config.php'`, are followed. They counted as dynamic code, which blocked the file (#3026 by @x7).
+- PHP: a `$` that starts no variable, as in `"/^[a-z]+$/"` or `'price$1.php'`, no longer makes a regular expression or an include count as built at runtime (#3074 by @brixtonpham).
+- PHP: a PHPDoc tag counts only where a line starts with it, or after another tag in a block of one line. An `@return` in a sentence or an email address is no longer read as one, and neither is a tag after a summary on the same line (`/** Adds one. @return int */`). A tab may follow `@param` and `@return` (#3030 by @brixtonpham).
+- PHP: PHPStan and Psalm types such as `int<0, max>`, `non-falsy-string` and `class-string<Model>` are read as `int` and `string`. They became `unknown` (#3043 by @x7).
+- PowerShell: a parameter with a colon in its name (`${Section:Key}`) reaches the port. The wrapper passed `$null` instead. Run `rust-anything refresh` to update a crate you already have (#3009 by @sameermankotia).
+- PowerShell: `app front-door` for a library leaves out functions that the module's manifest does not export (#3152 by @XiaoBinGan).
+- PowerShell: `analyze` finds the module in `Import-Module -RequiredVersion 5.0.0 Pester` and `Import-Module -ErrorAction Stop ./Helpers.psm1`. It took the value of the parameter, `5.0.0` or `Stop`, for the module (#3010 by @brixtonpham). A `/` inside a string, as in `"a/b" * 3`, no longer counts as a division (#3076 by @brixtonpham).
+- Ruby: a `require` of a path built from the file's own folder, such as `File.expand_path("../mygem/util", __FILE__)` or `File.join(__dir__, "util")`, is followed. It counted as dynamic code, which blocked the file (#3039 by @x7). Files loaded with `autoload :Parser, "mygem/parser"` are followed too (#3041 by @x7). In both, `'foo#{bar}'` in single quotes is plain text and `"#@lib"` is not (#3075 by @brixtonpham).
+- Ruby: a method that is made private or removed later in the file is no longer exported, as with `Calculator.private_class_method :triple`, `undef_method` or `remove_method` in `class << self`, or `private :helper` where a module that uses `extend self` is opened again (#2972 by @XiaoBinGan).
+- Ruby: the YARD type `Hash<String, Integer>` is read like `Hash{String => Integer}`. It became `unknown` (#3042 by @x7).
+- Swift: `@objc` and `@MainActor` count only as attributes of their own. The text "Use @MainActor instead" in `@available`, or an attribute named `@MainActorHelper`, no longer keeps a function in Swift, and `@_Concurrency.MainActor` does (#3053 by @brixtonpham).
+- Swift: a package name in `Package.swift` may hold escaped quotes (`"My\"Kit"`), and a package whose name is put together from several strings (`"Kit" + suffix`) is named after its `url` or `path`. The first was named after its `url`, the second after the first string (#3012 by @brixtonpham).
+- Android: a bridge uses the first SDK that has a working `d8` and `android.jar`, and the message names what an incomplete SDK lacks (#3126 by @XiaoBinGan).
+- `app front-door`: a unit whose name is a reserved word in Rust, such as `macro` or `final`, gets a module name that compiles (#3144 by @XiaoBinGan).
+- `app wire` takes routes for the methods `TRACE` and `CONNECT` (#3157 by @XiaoBinGan).
+- `gate`'s entry in the audit log counts only checks that passed. A check that did not run was counted too, as in "2/2 checks, not run: budgets" (#3150 by @XiaoBinGan).
+- `analyze` with an `--exclude` that leaves no file stops with "nothing to plan". It said that everything was planned and found no unit (#2996 by @XiaoBinGan).
+- `diff`: a `RegExp` that crosses the bridge as a plain object is named `marker not revived`, as a `Date` or a `Map` is. It was called a missing key (#3033 by @XiaoBinGan).
+- `brief` does not count a `todo!()` in a raw string that holds quotes (`r#"say "todo!()""#`) as open work (#2995 by @XiaoBinGan).
+- `--version --json` lists the schema of `gate --history --json` (#3004 by @XiaoBinGan).
+- Mail recorded with `--effects smtp`: the `=` of a soft line break at the very end of a quoted-printable part no longer stays in the text (#3086 by @x7).
+- Mail recorded with `--effects smtp`: a second `MAIL FROM` starts a new list of recipients. The recipients named before it were kept (#3159 by @XiaoBinGan).
+- `drift` shows when only the base class of an error has changed. Both lines looked the same (#3145 by @XiaoBinGan).
+- More files may start with a UTF-8 byte order mark: `cases.jsonl` for `equiv` and for `gate`'s `canary` check, `.rust-anything/last-gate.json` and the other saved results that `confidence` reads, the `trace.jsonl` of `app inspect`, `rust-anything-package.json`, `rust/DECISIONS.md`, `cases.jsonl` for `card`, `bench --batch-sizes` and the list of cases that were not compared, the build cache's list of owners, Anneal's receipt, the open questions that `spec` reads, a saved `bench --json`, the evidence for `app client-check`, `fuzz`'s list of inputs that timed out, and the cases `bench` reads for a C port (#3000, #3002, #3006, #3007, #3034, #3035, #3127, #3128, #3130, #3133, #3136, #3140, #3143, #3151, #3153, #3158 by @XiaoBinGan).
 
 ## 6.4.1 (2026-12-27)
 

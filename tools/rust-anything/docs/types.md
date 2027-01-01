@@ -73,6 +73,14 @@ values and returns plain data, then check the class separately with its callers.
 | `{function(string): number}` | `serde_json::Value` | not read: the parameter counts as untyped |
 | `{RegExp}` | `crate::js::RegExp` | its `source` and `flags`, below |
 
+### Sparse arrays
+
+For TypeScript and JavaScript, recordings and the JSON path of `index.cjs` read each array
+index. In `[, null]`, the first value is `undefined` and the second is `null`. The recording
+stores `[{"$undefined":true},null]`. Decoding creates an explicit `undefined` entry, so
+`0 in array` cannot distinguish the original hole from an explicit `undefined` after a round trip.
+Record again if an older recording saved holes as `null`.
+
 ### RegExp
 
 A `RegExp` crosses as data, not as a compiled pattern: `crate::js::RegExp` in the crate's `js.rs`
@@ -82,10 +90,32 @@ the marker `{"$regexp": {"source": "a+", "flags": "gi"}}`: in recordings (`cases
 JSON path of `index.cjs` and on the binary wire (as JSON text, tag 8), and `index.cjs` makes a
 `new RegExp(source, flags)` of a result. A `RegExp` inside a structured value reaches a port that
 takes `serde_json::Value` as that marker; `js::RegExp::from_value` reads it and `to_value` writes
-one. `lastIndex` and other own properties do not cross. A port that takes the user's pattern must
+one. `lastIndex` and other own properties do not cross.
+
+When a port changes an argument in place, `index.cjs` compares a nested `RegExp` with the old
+value at the same property, array index or `Map` key. If the source and flags match, it keeps
+the caller's instance and its `lastIndex`. Otherwise it uses the decoded pattern.
+
+A string key still matches after decoding. An object key becomes a new object, so the wrapper
+cannot find the old value by that key. Even an unchanged `RegExp` under it starts with
+`lastIndex` set to zero.
+
+A port that takes the user's pattern must
 reproduce the original's engine on it (V8's syntax, its errors and its matching): `bridge` says so
 for each such parameter, and a [domain](../skills/rust-anything/languages/typescript.md#declare-the-domain)
 narrows what `record`, `fuzz` and `gate` draw for it.
+
+### Byte arrays
+
+In a structured argument, a `Uint8Array` crosses as `{"$bytes": [1, 2]}` and a Node.js
+`Buffer` as `{"$buffer": [1, 2]}`. At the same property, array index or matching `Map`
+key, `index.cjs` copies bytes into the old array when its kind and length stay the same.
+When a port switches between `Uint8Array` and `Buffer`, the wrapper replaces that value
+and leaves the old array untouched.
+
+`record` and `diff` read the indexed elements of a typed array, including a `Buffer`.
+For a subarray, only the elements in that view count. A custom `Symbol.iterator` does
+not change the recorded values or the bytes `index.cjs` sends in a structured argument.
 
 ## Python
 
@@ -138,6 +168,47 @@ sees the dict. A type of the port's own (a struct, a `BTreeMap`) is read and wri
 parameter gets the dict without the escape, and a map it returns with a marker key, such as
 `{"$set": ...}`, still reaches Python as that marker.
 
+With `--float-tolerance`, `diff` and `shadow` still distinguish the Python dicts
+`{"$float": "1.0"}` and `{"$float": "1.00"}`. Their values are strings. A float under
+the same key, as in `{"$float": 1.0}`, gets the usual tolerance.
+
+### Dataclass and pydantic results
+
+What a port returns reaches Python as plain data, never as an instance of a class. So `bridge`
+keeps a function in Python when its return hint names a class of the same file, and when the class
+comes from another file, `diff` reports a mismatch at `$object`. Put a small module next to the
+originals that returns their results as plain data, and bridge that module as the unit:
+
+```python
+# app/services/_units.py
+from dataclasses import asdict
+
+from app.services.plan import compute_plan
+
+
+def plan_data(size: int) -> dict:
+    return asdict(compute_plan(size))
+```
+
+For a pydantic model, return `compute_plan(size).model_dump()`. The function your app calls then
+rebuilds its object from that data:
+
+```python
+# app/services/plan.py, where compute_plan holds the original code
+def build_plan(size: int) -> Plan:
+    from app.services._units import plan_data
+
+    return Plan(**plan_data(size))
+```
+
+`enable` switches `plan_data`, so `build_plan` gets its data from the port, and from `compute_plan`
+again after `disable`. The import is inside the function because the two modules import each other.
+`Plan(**data)` is enough for a flat dataclass: build nested ones from their own dicts, and use
+`Plan.model_validate(data)` for a pydantic model.
+
+`gate`'s `size` compares the port with the files the recorded cases ran, here `plan.py` with the
+small module, not with the few lines of the small module alone.
+
 ## Go
 
 | Source type | Port type | Notes |
@@ -151,7 +222,7 @@ parameter gets the dict without the escape, and a map it returns with a marker k
 | `float32`, `float64` | `f64` | |
 | `[]string` | `Vec<String>` | |
 | `[]uint64` | `Vec<u64>` | |
-| `[]byte` | `Vec<i64>` | a list of numbers, not bytes |
+| `[]byte`, `[]uint8` | `Vec<i64>` | a direct argument crosses as a list of numbers on both the JSON and binary paths. A nil slice gives an empty list. |
 | `[4]int`, `[32]byte` | `Vec<i64>` | exactly that many items: a list of another length is refused, not padded or cut |
 | `[2]uint64` | `Vec<u64>` | |
 | `map[string]int` | `serde_json::Value` | |
@@ -162,12 +233,35 @@ parameter gets the dict without the escape, and a map it returns with a marker k
 | `chan int` | refused | takes or returns a channel |
 | `any`, `interface{}` | refused | values of any type |
 | `[][4]int` | refused | fixed-size array inside another type |
-| `[2][]byte` | refused | a fixed-size array of byte slices crosses as base64 |
+| `[2][]byte`, `[2]map[string][]byte` | refused | a fixed-size array of byte slices crosses as base64 |
 | `time.Time` | refused | from another package |
+
+Each direct `[]byte` or `[]uint8` argument gets its own Rust vector. If the port takes one by
+`&mut` and it overlaps another byte slice argument, the Go wrapper panics before calling Rust.
+In shadow mode, the same overlap counts as a mismatch and the caller gets the original Go
+result and writes. Disjoint slices of the same array and overlapping read-only arguments are allowed.
+
+The Go shadow treats two NaNs as a match and distinguishes positive and negative zero.
+This applies to `float32` and `float64` in return values and in arguments changed by
+the call, including floats inside structs, maps, slices and arrays.
 
 A trailing `error` result is dropped from the port type: the Rust function returns `Err` where the
 Go one returns an error. Two or more other results cross as one `serde_json::Value` array. An
-`error` parameter, a generic function and a variadic one are refused.
+`error` parameter, a generic function and a variadic one are refused. A pointer can cross in one
+place only: as the result of the function that makes a [struct with methods](#structs-with-methods).
+
+When two exported sentinel errors have the same message, return the intended name from Rust,
+for example `Err("ErrNotFound".into())`. The Go shadow compares the message and which exported
+sentinels match through `errors.Is`, including when the error is wrapped.
+
+The Go wrapper and shadow also export aliases of these errors. For example, if a package
+declares `var ErrLegacy = ErrOld` and `var ErrOld error = ErrNotFound`, all three names
+refer to the same error within each generated package. The declarations can appear in any
+order across the package's files. A variable declared as `any` or an empty interface
+does not expose `Error()`, so the generator skips it.
+
+If a sentinel is named `Calls` or `Mismatches`, the shadow keeps that name for the
+error and appends underscores to the corresponding counter until its name is free.
 
 A struct with an unexported field or a `json:"-"` field is refused as well, and the reason names the
 field: the wrapper writes only the visible fields, so the port would never see its value.
@@ -175,10 +269,82 @@ field: the wrapper writes only the visible fields, so the port would never see i
 Go strings can hold arbitrary non-UTF-8 bytes. A port that keeps `String` receives one U+FFFD per
 invalid byte (matching Go's `range` and `utf8.DecodeRune`); a port that needs byte-exact string
 round-trips can declare a Go `string` parameter or result as `Vec<u8>` (or `Vec<Vec<u8>>` for
-`[]string` / `[N]string`) in `src/port.rs` and run `rust-anything refresh`. A string inside a struct,
-a map or another `serde_json::Value` argument arrives as text, with one U+FFFD per invalid byte; a
-`serde_json::Value` result can hold bytes as `{"$bytes": [...]}`. Batch item and result types still
-use `String`, while fixed Go batch `string` parameters accept `Vec<u8>`.
+`[]string` / `[N]string`) in `src/port.rs` and run `rust-anything refresh`. The same `Vec<Vec<u8>>`
+works for a named slice such as `type Words []string` and its aliases. No other list of numbers can
+hold a Go string: `refresh` and `build` refuse `Vec<i64>` there, and name the function, the parameter
+or result, and the type to use. A string inside a struct, a map or another `serde_json::Value`
+argument arrives as text, with one U+FFFD per invalid byte; a `serde_json::Value` result can hold
+bytes as `{"$bytes": [...]}`. Batch item and result types still use `String`, while fixed Go batch
+`string` parameters accept `Vec<u8>`.
+
+### Structs with methods
+
+A struct that callers make with `New<Type>` (or `New`) and use through its methods is ported as a
+whole, with its state:
+
+```go
+type Store struct {
+	mu    sync.Mutex
+	items map[string]int
+	limit int
+}
+
+func NewStore(limit int) (*Store, error)
+func (s *Store) Put(key string, n int) error
+func (s *Store) Count() int
+```
+
+```rust
+/// Port of class `Store` (`store/store.go:5`).
+pub struct Store {
+    items: HashMap<String, i64>,
+    limit: i64,
+}
+
+impl Store {
+    pub fn new(limit: i64) -> Result<Self, String>
+    pub fn put(&mut self, key: String, n: i64) -> Result<(), String>
+    pub fn count(&self) -> i64
+}
+```
+
+Keep the line `/// Port of class ...` above the struct, `refresh` finds the port by it. Unexported
+fields can have any type, because they stay inside the port. Parameters and results follow the table
+above.
+
+The Go wrapper has the same type, constructor and methods, with the same signatures and errors. A
+value of it is a number for the Rust value, which is freed when Go's garbage collector drops the
+last copy. Calls on one value run one after another, and calls on two values can run at the same
+time. A panic in one call does not stop the calls after it.
+
+A type stays in Go with all its methods, and `bridge` says why, when:
+
+- it has an exported field, an embedded type or a type parameter
+- its constructor or one of its exported methods is refused by the table above, changes an argument
+  or prints
+- one of them, or a function of the package that it calls, reads the clock, random numbers or the
+  environment, or starts a goroutine that goes on after the call
+- a method compares its receiver with `nil`: the wrapper has no Rust value to ask then
+- its constructor can return nil without an error
+- its constructor returns the value itself (`T`, not `*T`) and a method has a pointer receiver
+- a method waits for another goroutine, on a channel, `sync.Cond` or `sync.WaitGroup` of the struct,
+  or returns with a mutex locked
+- none of its methods returns anything, so there is nothing to compare
+
+What is different from the original in the wrapper:
+
+- `Store{}` and `new(Store)` have no Rust value: their first method call panics and says so.
+- A copy of a value is the same value, and two values cannot be compared with `==`.
+- Slices and maps cross as copies. A later change to one is not seen on the other side.
+- A method that waits for another call on the same value, in a way `bridge` does not see, waits
+  forever.
+- Go's garbage collector does not see how much memory a Rust value holds, so it can free dropped
+  values late. A program that makes many large ones needs more memory than with the original.
+
+The port's struct must be `Send`, because Go can call it from any goroutine: no `Rc` in it.
+
+A method can read and write files. As for every Go port, `gate` then says that nothing looked for
+files: check those by hand.
 
 ## C
 
@@ -330,6 +496,8 @@ A record, class or struct declared in the project crosses as `serde_json::Value`
   refuse both);
 - it has no constructor that takes arguments and no public instance fields (static fields are
   fine);
+- no public instance auto-property has a `private`, `protected` or `internal` accessor
+  (`{ get; private set; }`), whose value would be lost;
 - it has at least one property, and each property's type crosses (a `decimal` property refuses
   it, and so does a type that contains itself).
 

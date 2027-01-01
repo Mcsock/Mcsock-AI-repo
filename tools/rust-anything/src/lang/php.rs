@@ -230,7 +230,10 @@ fn argument_name_and_value<'t>(
     arg: Node<'t>,
     source: &'t str,
 ) -> (Option<&'t str>, Option<Node<'t>>) {
-    let mut children = named_children(arg);
+    let mut children: Vec<_> = named_children(arg)
+        .into_iter()
+        .filter(|c| c.kind() != "comment")
+        .collect();
     if let Some(name) = arg.child_by_field_name("name") {
         let val = children.into_iter().find(|c| c.id() != name.id());
         return (Some(text(name, source)), val);
@@ -246,50 +249,60 @@ fn preg_pattern<'t>(node: Node<'t>, source: &'t str) -> Option<Node<'t>> {
     let args = named_children(node.child_by_field_name("arguments")?);
     let parsed: Vec<(Option<&str>, Option<Node>)> = args
         .into_iter()
+        .filter(|c| c.kind() != "comment")
         .map(|arg| argument_name_and_value(arg, source))
         .collect();
     if let Some((_, val)) = parsed.iter().find(|(name, _)| *name == Some("pattern")) {
-        return *val;
+        return val.map(unwrap_parens);
     }
     parsed
         .first()
         .and_then(|(name, val)| name.is_none().then_some(*val).flatten())
+        .map(unwrap_parens)
 }
 
 /// How many folders above the file's own an expression names: 0 for `__DIR__` and
 /// `dirname(__FILE__)`, 1 for `dirname(__DIR__)` and `dirname(__FILE__, 2)`.
-fn folders_up(node: Node, source: &str) -> Option<usize> {
-    if text(node, source) == "__DIR__" {
-        return Some(0);
+fn folders_up<'a>(mut node: Node<'a>, source: &'a str) -> Option<usize> {
+    let mut total = 0usize;
+    loop {
+        node = unwrap_parens(node);
+        if text(node, source) == "__DIR__" {
+            return Some(total);
+        }
+        if node.kind() != "function_call_expression" {
+            return None;
+        }
+        let function = text(node.child_by_field_name("function")?, source);
+        if !function
+            .trim_start_matches('\\')
+            .eq_ignore_ascii_case("dirname")
+        {
+            return None;
+        }
+        let args = named_children(node.child_by_field_name("arguments")?);
+        let mut values = args
+            .into_iter()
+            .filter(|c| c.kind() != "comment")
+            .filter_map(|arg| argument_name_and_value(arg, source).1);
+        let path = unwrap_parens(values.next()?);
+        let levels = match values.next() {
+            Some(n) => {
+                let n = unwrap_parens(n);
+                let raw = text(n, source);
+                // `010` is octal in PHP: leave it computed.
+                raw.parse::<usize>()
+                    .ok()
+                    .filter(|_| !raw.starts_with('0'))?
+            }
+            None => 1,
+        };
+        if text(path, source) == "__FILE__" {
+            return total.checked_add(levels.checked_sub(1)?);
+        }
+        total = total.checked_add(levels)?;
+        node = path;
     }
-    if node.kind() != "function_call_expression" {
-        return None;
-    }
-    let function = text(node.child_by_field_name("function")?, source);
-    if !function
-        .trim_start_matches('\\')
-        .eq_ignore_ascii_case("dirname")
-    {
-        return None;
-    }
-    let args = named_children(node.child_by_field_name("arguments")?);
-    let mut values = args
-        .into_iter()
-        .filter_map(|arg| argument_name_and_value(arg, source).1);
-    let path = values.next()?;
-    let levels = match values.next() {
-        Some(n) => text(n, source)
-            // `010` is octal in PHP: leave it computed.
-            .parse::<usize>()
-            .ok()
-            .filter(|_| !text(n, source).starts_with('0'))?,
-        None => 1,
-    };
-    if text(path, source) == "__FILE__" {
-        return Some(levels - 1);
-    }
-
-    folders_up(path, source)?.checked_add(levels)
 }
 
 fn has_interpolation(node: Node) -> bool {
@@ -299,11 +312,32 @@ fn has_interpolation(node: Node) -> bool {
             .any(|c| !matches!(c.kind(), "string_content" | "escape_sequence"))
 }
 
+fn unwrap_parens(mut node: Node) -> Node {
+    while node.kind() == "parenthesized_expression" {
+        let Some(inner) = named_children(node)
+            .into_iter()
+            .find(|c| c.kind() != "comment")
+        else {
+            break;
+        };
+        node = inner;
+    }
+    node
+}
+
 /// The path a `require`/`include` names: `'x.php'`, `__DIR__ . '/x.php'` or
 /// `dirname(__FILE__) . '/x.php'`.
 fn include_target(arg: Node, source: &str) -> Option<String> {
+    let arg = unwrap_parens(arg);
     let literal = |n: Node| -> Option<String> {
-        (matches!(n.kind(), "string" | "encapsed_string") && !has_interpolation(n)).then(|| {
+        let plain = match n.kind() {
+            "string" => true,
+            "encapsed_string" => named_children(n)
+                .into_iter()
+                .all(|c| c.kind() == "string_content"),
+            _ => false,
+        };
+        plain.then(|| {
             let raw = text(n, source);
             raw.strip_prefix('\'')
                 .and_then(|s| s.strip_suffix('\''))
@@ -320,8 +354,8 @@ fn include_target(arg: Node, source: &str) -> Option<String> {
         });
     }
     if arg.kind() == "binary_expression" && operator(arg, source) == "." {
-        let left = arg.child_by_field_name("left")?;
-        let right = arg.child_by_field_name("right")?;
+        let left = unwrap_parens(arg.child_by_field_name("left")?);
+        let right = unwrap_parens(arg.child_by_field_name("right")?);
         // Deeper than any real tree: leave it computed instead of building the path.
         if let Some(up) = folders_up(left, source).filter(|up| *up < 64) {
             // `dirname(__DIR__) . '.php'` names a file next to that folder, not one in it.
@@ -384,7 +418,7 @@ pub fn scan(source: &str) -> FileFacts {
         | "include_once_expression" => {
             match named_children(node)
                 .into_iter()
-                .next()
+                .find(|c| c.kind() != "comment")
                 .and_then(|a| include_target(a, source))
             {
                 Some(spec) => facts.imports.push(Import {
@@ -396,8 +430,9 @@ pub fn scan(source: &str) -> FileFacts {
             }
         }
         "namespace_use_clause" => {
-            let name = node
-                .named_child(0)
+            let name = named_children(node)
+                .into_iter()
+                .find(|c| c.kind() != "comment")
                 .map_or_else(|| text(node, source), |n| text(n, source));
             let prefix = node
                 .parent()
@@ -424,14 +459,22 @@ pub fn scan(source: &str) -> FileFacts {
             });
         }
         "function_call_expression" => {
-            let callee = node
-                .child_by_field_name("function")
-                .map_or("", |f| text(f, source))
-                .trim_start_matches('\\');
+            let Some(func) = node.child_by_field_name("function") else {
+                return;
+            };
+            let raw = text(func, source).to_ascii_lowercase();
+            let Some(callee) = (match func.kind() {
+                "name" | "qualified_name" => Some(raw.trim_start_matches('\\')),
+                "relative_name" if is_global_namespace(node) => raw.strip_prefix("namespace\\"),
+                _ => None,
+            }) else {
+                return;
+            };
             match callee {
                 "eval" | "create_function" | "assert" => add(&mut facts, Risk::DynamicCode, node),
                 c if REFLECTION.contains(&c) => add(&mut facts, Risk::Reflection, node),
                 c if c.starts_with("preg_")
+                    && !c.contains('\\')
                     && !matches!(c, "preg_last_error" | "preg_last_error_msg" | "preg_quote") =>
                 {
                     let pattern = preg_pattern(node, source);
@@ -476,21 +519,33 @@ pub fn scan(source: &str) -> FileFacts {
             }
         }
         "object_creation_expression" => {
-            let class = text(node, source);
-            if class.contains("Reflection") {
-                add(&mut facts, Risk::Reflection, node);
-            } else if class.contains("Fiber") || class.contains("parallel\\") {
-                add(&mut facts, Risk::Concurrency, node);
+            if let Some(target) = named_children(node)
+                .into_iter()
+                .find(|n| n.kind() != "comment")
+            {
+                let raw = text(target, source).to_ascii_lowercase();
+                let class = match target.kind() {
+                    "name" | "qualified_name" => Some(raw.trim_start_matches('\\')),
+                    "relative_name" if is_global_namespace(node) => raw.strip_prefix("namespace\\"),
+                    _ => None,
+                };
+                if let Some(class) = class {
+                    if class.starts_with("reflection") && !class.contains('\\') {
+                        add(&mut facts, Risk::Reflection, node);
+                    } else if class == "fiber" || class.starts_with("parallel\\") {
+                        add(&mut facts, Risk::Concurrency, node);
+                    }
+                }
             }
         }
         "dynamic_variable_name" => add(&mut facts, Risk::Reflection, node),
         "method_declaration" => {
             let name = node
                 .child_by_field_name("name")
-                .map_or("", |n| text(n, source));
+                .map_or_else(String::new, |n| text(n, source).to_ascii_lowercase());
             if matches!(
-                name,
-                "__call" | "__callStatic" | "__get" | "__set" | "__isset" | "__unset"
+                name.as_str(),
+                "__call" | "__callstatic" | "__get" | "__set" | "__isset" | "__unset"
             ) {
                 add(&mut facts, Risk::Reflection, node);
             }
@@ -524,6 +579,23 @@ pub fn scan(source: &str) -> FileFacts {
         _ => {}
     });
     facts
+}
+
+fn is_global_namespace(mut node: Node<'_>) -> bool {
+    let start = node.start_byte();
+    while let Some(parent) = node.parent() {
+        if parent.kind() == "namespace_definition" {
+            return parent.child_by_field_name("name").is_none();
+        }
+        if parent.kind() == "program" {
+            return named_children(parent)
+                .into_iter()
+                .rfind(|c| c.kind() == "namespace_definition" && c.start_byte() < start)
+                .is_none_or(|ns| ns.child_by_field_name("name").is_none());
+        }
+        node = parent;
+    }
+    true
 }
 
 /// Namespace roots of common Composer packages: `use GuzzleHttp\Client` needs `guzzlehttp/guzzle`.
@@ -574,12 +646,42 @@ fn package_of(spec: &str) -> String {
         )
 }
 
+/// The declared package a namespace most likely comes from. `Laravel\Socialite` is
+/// `laravel/socialite`, and `Stripe\Charge` is the only package of `stripe`, `stripe/stripe-php`.
+fn declared_package<'a>(spec: &str, ws: &'a Workspace) -> Option<&'a str> {
+    let plain = |s: &str| s.replace(['-', '_', '.'], "").to_ascii_lowercase();
+    let mut parts = spec.split('\\').filter(|part| !part.is_empty()).map(plain);
+    let vendor = parts.next()?;
+    let library = parts.next().unwrap_or_default();
+    let mut of_vendor: Vec<(&str, String)> = ws
+        .packages
+        .iter()
+        .flat_map(|p| p.deps.iter().chain(&p.dev_deps))
+        .filter_map(|dep| {
+            let (owner, name) = dep.split_once('/')?;
+            (plain(owner) == vendor).then(|| (dep.as_str(), plain(name)))
+        })
+        .collect();
+    of_vendor.sort();
+    of_vendor.dedup();
+    let mut same = of_vendor.iter().filter(|(_, name)| *name == library);
+    let named = same.next().filter(|_| same.next().is_none());
+    let only = of_vendor
+        .first()
+        .filter(|(dep, _)| of_vendor.len() == 1 && lookup(dep).is_none());
+
+    named.or(only).map(|(dep, _)| *dep)
+}
+
 pub fn resolve(
     from: &str,
     spec: &str,
     index: &HashMap<&str, usize>,
     ws: &Workspace,
 ) -> super::Resolution {
+    if spec.starts_with('/') {
+        return super::Resolution::Unresolved;
+    }
     if spec.starts_with("./") || spec.starts_with("../") || spec.ends_with(".php") {
         let dir = from.rsplit_once('/').map_or("", |(d, _)| d);
         let rel = spec.trim_start_matches("./");
@@ -623,7 +725,13 @@ pub fn resolve(
     if parts.len() <= 1 || built_in.iter().any(|ns| parts[0].eq_ignore_ascii_case(ns)) {
         return super::Resolution::Stdlib;
     }
-    super::Resolution::External(package_of(spec))
+    let package = package_of(spec);
+    if !package.contains('/')
+        && let Some(declared) = declared_package(spec, ws)
+    {
+        return super::Resolution::External(declared.to_string());
+    }
+    super::Resolution::External(package)
 }
 
 fn normalize(path: &str) -> Option<String> {
@@ -2874,6 +2982,52 @@ class Extensible {
     }
 
     #[test]
+    fn a_namespace_names_the_declared_package_of_its_vendor() {
+        let ws = Workspace {
+            packages: vec![Package {
+                name: "app".into(),
+                dir: String::new(),
+                src_root: "app".into(),
+                deps: [
+                    "laravel/framework",
+                    "laravel/socialite",
+                    "stripe/stripe-php",
+                    "bacon/bacon-qr-code",
+                    "spatie/laravel-permission",
+                    "spatie/image",
+                    "acme/foo-bar",
+                    "acme/foobar",
+                    "psr/log",
+                ]
+                .map(String::from)
+                .to_vec(),
+                dev_deps: vec!["mockery/mockery".into()],
+                namespaces: vec!["App".into()],
+            }],
+            files: Vec::new(),
+        };
+        let package = |spec| match resolve("app/A.php", spec, &HashMap::new(), &ws) {
+            crate::lang::Resolution::External(name) => name,
+            _ => panic!("{spec}: not external"),
+        };
+        for (spec, expected) in [
+            (r"Laravel\Socialite\Facades\Socialite", "laravel/socialite"),
+            (r"\Stripe\Charge", "stripe/stripe-php"),
+            (r"Mockery\MockInterface", "mockery/mockery"),
+            (r"Spatie\Image\Image", "spatie/image"),
+            // two packages of the vendor, and neither has the name
+            (r"Spatie\Permission\Models\Role", "Spatie"),
+            (r"Laravel\Scout\Searchable", "Laravel"),
+            (r"Acme\FooBar\Client", "Acme"),
+            (r"Money\Money", "Money"),
+            (r"Psr\Container\ContainerInterface", "Psr"),
+            (r"Illuminate\Support\Str", "laravel/framework"),
+        ] {
+            assert_eq!(package(spec), expected, "{spec}");
+        }
+    }
+
+    #[test]
     fn classes_of_phps_own_namespaces_are_not_packages() {
         let ws = Workspace {
             packages: Vec::new(),
@@ -3378,5 +3532,184 @@ function one_line() { return 1; }\n";
         let dynamic = scan(r#"<?php require "$dir.php";"#);
         assert!(dynamic.imports.is_empty());
         assert!(dynamic.risks.contains_key(&Risk::DynamicCode));
+    }
+
+    #[test]
+    fn object_creation_risks_check_instantiated_class_ast_node() {
+        for src in [
+            r#"<?php new Logger("Reflection failed");"#,
+            "<?php new LightReflection();",
+            r#"<?php new App\ReflectionHelper();"#,
+            r#"<?php new class { public string $msg = "Reflection"; };"#,
+            r#"<?php namespace App; new namespace\ReflectionClass($x);"#,
+        ] {
+            let facts = scan(src);
+            assert!(!facts.risks.contains_key(&Risk::Reflection), "{src}");
+        }
+
+        for src in [
+            r#"<?php new Material("Fiber");"#,
+            "<?php new CarbonFiber();",
+            r#"<?php new App\Fiber();"#,
+            r#"<?php new Logger("parallel\\worker");"#,
+            r#"<?php namespace App { new namespace\Fiber($fn); }"#,
+        ] {
+            let facts = scan(src);
+            assert!(!facts.risks.contains_key(&Risk::Concurrency), "{src}");
+        }
+
+        for src in [
+            "<?php new ReflectionClass($x);",
+            r#"<?php new \ReflectionMethod($a, $b);"#,
+            "<?php new /* note */ ReflectionClass($x);",
+            r#"<?php new namespace\ReflectionClass($x);"#,
+        ] {
+            let facts = scan(src);
+            assert!(facts.risks.contains_key(&Risk::Reflection), "{src}");
+        }
+
+        for src in [
+            "<?php new Fiber($fn);",
+            r#"<?php new \Fiber($fn);"#,
+            r#"<?php new parallel\Runtime();"#,
+            r#"<?php new \parallel\Runtime();"#,
+            "<?php new /* note */ Fiber($fn);",
+            r#"<?php new /* note */ parallel\Runtime();"#,
+            r#"<?php new namespace\Fiber($fn);"#,
+        ] {
+            let facts = scan(src);
+            assert!(facts.risks.contains_key(&Risk::Concurrency), "{src}");
+        }
+    }
+
+    #[test]
+    fn parenthesized_include_targets_resolve_statically() {
+        for (src, expected) in [
+            ("<?php require('helper.php');", "./helper.php"),
+            ("<?php require_once(__DIR__ . '/util.php');", "./util.php"),
+            (
+                "<?php include(dirname(__FILE__) . '/cfg.php');",
+                "./cfg.php",
+            ),
+            ("<?php require((/* c */ __DIR__) . ('/a.php'));", "./a.php"),
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert_eq!(facts.imports.len(), 1, "{src}");
+            assert_eq!(facts.imports[0].specifier, expected, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::DynamicCode), "{src}");
+        }
+
+        for src in [
+            "<?php require($path);",
+            r#"<?php require(__DIR__ . "/$name.php");"#,
+            r#"<?php require(("help\x65r.php"));"#,
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.imports.is_empty(), "{src}");
+            assert!(facts.risks.contains_key(&Risk::DynamicCode), "{src}");
+        }
+
+        let abs = scan("<?php require(('/foo.php'));");
+        assert_eq!(abs.parse_errors, 0);
+        assert_eq!(abs.imports.len(), 1);
+        assert_eq!(abs.imports[0].specifier, "/foo.php");
+        let index = HashMap::from([("src/foo.php", 0usize)]);
+        let ws = Workspace {
+            files: vec![],
+            packages: vec![],
+        };
+        assert!(matches!(
+            resolve("src/main.php", &abs.imports[0].specifier, &index, &ws),
+            super::super::Resolution::Unresolved
+        ));
+    }
+
+    #[test]
+    fn case_insensitive_calls_magic_methods_and_preg_patterns() {
+        let eval_facts = scan("<?php EVAL('1;');");
+        assert_eq!(eval_facts.parse_errors, 0);
+        assert!(eval_facts.risks.contains_key(&Risk::DynamicCode));
+
+        let preg_facts = scan("<?php PREG_MATCH('/(?<=a)b/', $s);");
+        assert_eq!(preg_facts.parse_errors, 0);
+        assert!(preg_facts.risks.contains_key(&Risk::RegexSyntax));
+        assert!(!preg_facts.risks.contains_key(&Risk::DynamicRegex));
+
+        let json_facts = scan("<?php Json_Decode($s);");
+        assert_eq!(json_facts.parse_errors, 0);
+        assert!(json_facts.risks.contains_key(&Risk::Json));
+
+        for src in [
+            "<?php class A { public static function __callstatic($n, $a) {} }",
+            "<?php class A { public function __GET($n) {} }",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::Reflection), "{src}");
+        }
+
+        let global_ns = scan(r"<?php namespace\preg_match('/(?<=a)b/', $s);");
+        assert_eq!(global_ns.parse_errors, 0);
+        assert!(global_ns.risks.contains_key(&Risk::RegexSyntax));
+
+        let local_ns = scan(r"<?php namespace App; namespace\preg_match('/(?<=a)b/', $s);");
+        assert_eq!(local_ns.parse_errors, 0);
+        assert!(!local_ns.risks.contains_key(&Risk::RegexSyntax));
+        assert!(!local_ns.risks.contains_key(&Risk::DynamicRegex));
+
+        for src in [
+            r"<?php preg_helpers\run($x);",
+            r"<?php \preg_utils\match_all($x);",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::DynamicRegex), "{src}");
+        }
+
+        let paren_static = scan("<?php preg_match(('/^[a-z]+$/'), $s);");
+        assert_eq!(paren_static.parse_errors, 0);
+        assert!(!paren_static.risks.contains_key(&Risk::DynamicRegex));
+        assert!(!paren_static.risks.contains_key(&Risk::RegexSyntax));
+    }
+
+    #[test]
+    fn skips_comments_in_include_use_preg_and_guards_dirname_zero() {
+        let zero = scan("<?php require dirname(__FILE__, 0) . '/a.php';");
+        assert_eq!(zero.parse_errors, 0);
+        assert!(zero.risks.contains_key(&Risk::DynamicCode));
+
+        for src in [
+            "<?php preg_match(/* pattern */ '/^a+$/', $s);",
+            "<?php preg_match(pattern: /* regex */ '/^a+$/', subject: $s);",
+            "<?php preg_match('/^a+$/' /* anchor */, $s);",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::DynamicRegex), "{src}");
+        }
+
+        let req = scan("<?php require_once /* autoload */ 'vendor/autoload.php';");
+        assert_eq!(req.parse_errors, 0);
+        assert!(!req.risks.contains_key(&Risk::DynamicCode));
+        assert_eq!(
+            req.imports
+                .iter()
+                .map(|i| i.specifier.as_str())
+                .collect::<Vec<_>>(),
+            vec!["./vendor/autoload.php"]
+        );
+
+        let use_stmt = scan(r"<?php use /* comment */ Foo\Bar;");
+        assert_eq!(use_stmt.parse_errors, 0);
+        assert_eq!(
+            use_stmt
+                .imports
+                .iter()
+                .map(|i| i.specifier.as_str())
+                .collect::<Vec<_>>(),
+            vec![r"Foo\Bar"]
+        );
     }
 }

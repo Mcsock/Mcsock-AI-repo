@@ -274,7 +274,8 @@ pub(crate) fn ident(name: &str) -> String {
         "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn",
         "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref",
         "return", "self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use",
-        "where", "while", "async", "await", "dyn", "gen", "try",
+        "where", "while", "async", "await", "dyn", "gen", "try", "abstract", "become", "box", "do",
+        "final", "macro", "override", "priv", "typeof", "unsized", "virtual", "yield",
     ];
     if out.is_empty()
         || out.starts_with(|c: char| c.is_ascii_digit())
@@ -787,6 +788,9 @@ fn module_declarations(text: &str) -> Vec<(String, String)> {
         )
         .expect("valid regex")
     });
+    // A UTF-8 BOM is valid at the start of a Rust file, and is not part of the
+    // first line's indentation: left in, it hides a module declaration there.
+    let text = crate::lang::without_bom(text);
     let code = blank_comments(text);
     let mut found = Vec::new();
     for caps in DECLARATION.captures_iter(&code) {
@@ -2189,6 +2193,16 @@ mod tests {
     }
 
     #[test]
+    fn reserved_keywords_are_not_used_as_unit_modules() {
+        for word in [
+            "abstract", "become", "box", "do", "final", "macro", "override", "priv", "typeof",
+            "unsized", "virtual", "yield",
+        ] {
+            assert_eq!(ident(word), format!("unit_{word}"));
+        }
+    }
+
+    #[test]
     fn generated_fallback_matches_python_stems_case_insensitively() {
         let code = original_rs(&["Python.EXE".to_string()]);
         assert!(
@@ -2313,6 +2327,14 @@ mod tests {
         let saved = State::load(&explicit_repo).unwrap();
         assert_eq!(saved.commands, ["check", "fmt"]);
         std::fs::remove_dir_all(&explicit_repo).unwrap();
+    }
+
+    #[test]
+    fn a_units_mod_starting_with_a_bom_keeps_its_helper_modules() {
+        let generated = "mod alpha;\n\npub fn dispatch() {}\n";
+        let existing = "\u{feff}mod helper;\nmod alpha;\n";
+        let kept = keep_helper_modules(existing, generated, &["alpha"]);
+        assert!(kept.contains("mod helper;"), "{kept}");
     }
 
     #[test]

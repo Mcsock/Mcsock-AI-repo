@@ -468,7 +468,7 @@ fn pair_indices(len: usize) -> impl Iterator<Item = (usize, usize)> {
 impl Class {
     fn observe(&mut self, row: &Value) {
         self.cases += 1;
-        if row["results"][0].get("error").is_some() {
+        if row["results"][0].get("ok").is_none() {
             self.constructor_errors += 1;
             return;
         }
@@ -926,6 +926,18 @@ impl Report {
                     "Every constructor threw. Include a successful scenario if possible.".into(),
                 );
             } else {
+                if c.unrecognized_calls > 0 {
+                    flag(
+                        &c.name,
+                        None,
+                        "warning",
+                        "unrecognized_calls",
+                        format!(
+                            "{} calls name methods outside this manifest. Check that the recording belongs to this bridge.",
+                            c.unrecognized_calls
+                        ),
+                    );
+                }
                 for (method, &n) in &c.methods {
                     if n == 0 {
                         flag(

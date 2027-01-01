@@ -110,7 +110,7 @@ container. While you work, and when a port you are making needs a fix in rust-an
   - `tests/app_dumped.rs`: `app record --dumped`, a SQLite file compared by its contents.
   - `tests/app_handoff.rs`: `app handoff`, each version reading the files the other one wrote.
   - `tests/app_gate.rs`: `gate` on a port translated by hand: the Rust checks, `app replay` of the
-    recorded cases against `--build` or the saved build, and `obligations --check`.
+    recorded cases against `--build` or the program gate builds, and `obligations --check`.
   - `tests/app_recording.rs`: what `app record` notices: a clock in whole seconds, state shared
     between cases, and files it could not open because `--fresh` was not given.
   - `tests/app_stale.rs`: re-recording replaces the case set; a hand-written case is kept and
@@ -186,6 +186,8 @@ container. While you work, and when a port you are making needs a fix in rust-an
     for its original's repository, and the agent prompt `go` writes carries the rules.
   - `tests/recording.rs`, `tests/record_cwd.rs` and `tests/record_timeout.rs`: `record` flags a
     stale recording, leaves the working directory alone, and stops a case that never returns.
+  - `tests/python_loaded.rs`: which modules of the repository a Python recording loaded and ran, and
+    what the fingerprint, `literals` and `size` read from that.
   - `tests/non_utf8_args.rs`: an argument that is not UTF-8 reaches the parser, which refuses it
     where a command reads text, instead of the CLI panicking.
   - `tests/reach.rs`: `record` searches for inputs that reach the original's rare conditions, and
@@ -208,6 +210,8 @@ container. While you work, and when a port you are making needs a fix in rust-an
   - `tests/go_maps.rs`: nil and empty Go maps reach the port as empty maps.
   - `tests/go_unsigned.rs`: Go `uint64`, `uint` and `uintptr` keep their range in the port.
   - `tests/go_names.rs`: Go functions whose names are not ASCII build and reach the port.
+  - `tests/go_classes.rs`: a Go struct with methods is ported with its state, and an app uses the
+    wrapper from several goroutines.
   - `tests/go_zero_arg_wire_clippy.rs`: a zero-argument Go export generates a crate that passes clippy, also when no
     export of the unit takes an argument.
   - `tests/go_invalid_utf8.rs`: Go strings with invalid UTF-8 decode as one U+FFFD per invalid byte in `String` ports and round-trip untouched when a port opts into `Vec<u8>` or `{"$bytes": [...]}`.
@@ -346,7 +350,7 @@ Translations are welcome and community-maintained. Say which language you are ta
 
 `.github/upstreams.json` lists the projects whose ideas rust-anything rebuilt, each with the commit
 that was read. Every Monday the `upstream` workflow compares each one with its latest commit and,
-when it has moved, opens or updates an issue "Upstream changed: <repo>": features, fixes and other
+when it has moved, opens or updates an issue `Upstream changed: <repo>`: features, fixes and other
 changes first (60 at most), then a count of the refactor, test, docs and chore commits (`sh
 scripts/upstream.sh` prints the same without opening anything). Today it watches everystate and
 REA. Bring over what applies, then

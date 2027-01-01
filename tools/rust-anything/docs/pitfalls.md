@@ -466,9 +466,11 @@ rerun `rust-anything gate <dependency-dir>` on the dependency first, then gate i
 
 **`size` and the fingerprint counted what the import walk found, not what ran.** A walk that missed
 tsconfig `paths` made `size` fail a correct port at 21.3x and left 175 files out of the
-fingerprint, and the `size` line gave no way to tell. `record` now saves the files V8 coverage shows
-the cases ran (`ran`), the fingerprint covers them with the walk's, `size` counts them, and its
-line names the files and lines of both sides. A check's line says what it counted.
+fingerprint, and the `size` line gave no way to tell. `record` now saves the files the cases ran
+(`ran`, from V8 coverage), the fingerprint covers them with the walk's, `size` counts them, and its
+line names the files and lines of both sides. Python had the same gap in a `src/` layout and for a
+unit that only calls the originals next to it: the recorder now notes the files the cases ran and
+the modules Python loaded (`loaded`). A check's line says what it counted.
 
 **`enable` said "On" for a module that did not load.** The block falls back to the original on any
 load error, by design, so a unit shipped without its `.node`, or on a Node without
@@ -1057,6 +1059,13 @@ canonical path (`walk::resolve_root`), and macOS's `/var/folders/...` is a link 
 `/private/var/folders/...`, so a hint built from `std::env::temp_dir()` failed on macOS while Linux
 CI passed (#1826's test before it merged, then `tests/obligations_fallbacks.rs`). Build an expected
 path with `rust_anything::walk::Canonical::canonical`.
+
+**The card branch made every clone 2 GB.** The contributor cards workflow added a commit to
+`contributors` for each update, so 403 commits kept 7,794 versions of the pictures, and a plain
+`git clone` loads every branch with its history. A branch for generated files holds one commit:
+`publish` in `.github/contributor-cards/refresh.py` takes the newest state, copies the new cards
+over it, writes a commit without a parent and pushes it with `--force-with-lease`. Never use
+`--force` there: it drops a card that somebody else pushed in between.
 
 ## Verdicts that could be weakened
 

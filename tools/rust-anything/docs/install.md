@@ -19,23 +19,23 @@ Run `rust-anything setup` to apply them, then run `rust-anything doctor` again.
 
 ## Release evidence
 
-[v6.4.1](https://github.com/erkamyaman/rust-anything/releases/tag/v6.4.1) was published on 2026-12-27. All 9 downloads below matched both the GitHub asset digests and [SHA256SUMS](https://github.com/erkamyaman/rust-anything/releases/download/v6.4.1/SHA256SUMS). This checks the files published for that tag. Runtime compatibility requires separate testing.
+[v6.5.0](https://github.com/erkamyaman/rust-anything/releases/tag/v6.5.0) was published on 2026-12-29. All 9 downloads below matched both the GitHub asset digests and [SHA256SUMS](https://github.com/erkamyaman/rust-anything/releases/download/v6.5.0/SHA256SUMS). This checks the files published for that tag. Runtime compatibility requires separate testing.
 
 | Platform | Download | SHA-256 prefix |
 | --- | --- | --- |
-| macOS (Apple silicon) | [tar.gz](https://github.com/erkamyaman/rust-anything/releases/download/v6.4.1/rust-anything-v6.4.1-aarch64-apple-darwin.tar.gz) | `054bbfd83ea6` |
-| macOS (Intel) | [tar.gz](https://github.com/erkamyaman/rust-anything/releases/download/v6.4.1/rust-anything-v6.4.1-x86_64-apple-darwin.tar.gz) | `e0c62cd6510d` |
-| Linux (glibc, arm64) | [tar.gz](https://github.com/erkamyaman/rust-anything/releases/download/v6.4.1/rust-anything-v6.4.1-aarch64-unknown-linux-gnu.tar.gz) | `7efebcc94862` |
-| Linux (glibc, x64) | [tar.gz](https://github.com/erkamyaman/rust-anything/releases/download/v6.4.1/rust-anything-v6.4.1-x86_64-unknown-linux-gnu.tar.gz) | `9ea2b2e77f34` |
-| Linux (musl, arm64) | [tar.gz](https://github.com/erkamyaman/rust-anything/releases/download/v6.4.1/rust-anything-v6.4.1-aarch64-unknown-linux-musl.tar.gz) | `a9355a3a680e` |
-| Linux (musl, x64) | [tar.gz](https://github.com/erkamyaman/rust-anything/releases/download/v6.4.1/rust-anything-v6.4.1-x86_64-unknown-linux-musl.tar.gz) | `4352ba977b18` |
-| Windows (x64) | [zip](https://github.com/erkamyaman/rust-anything/releases/download/v6.4.1/rust-anything-v6.4.1-x86_64-pc-windows-msvc.zip) | `8b99c80558e3` |
-| Debian / Ubuntu (amd64) | [deb](https://github.com/erkamyaman/rust-anything/releases/download/v6.4.1/rust-anything_6.4.1-1_amd64.deb) | `e926a3875cd7` |
-| Debian / Ubuntu (arm64) | [deb](https://github.com/erkamyaman/rust-anything/releases/download/v6.4.1/rust-anything_6.4.1-1_arm64.deb) | `1f91b562242d` |
+| macOS (Apple silicon) | [tar.gz](https://github.com/erkamyaman/rust-anything/releases/download/v6.5.0/rust-anything-v6.5.0-aarch64-apple-darwin.tar.gz) | `7c2fe9b7687d` |
+| macOS (Intel) | [tar.gz](https://github.com/erkamyaman/rust-anything/releases/download/v6.5.0/rust-anything-v6.5.0-x86_64-apple-darwin.tar.gz) | `b0593c5cb361` |
+| Linux (glibc, arm64) | [tar.gz](https://github.com/erkamyaman/rust-anything/releases/download/v6.5.0/rust-anything-v6.5.0-aarch64-unknown-linux-gnu.tar.gz) | `ac1b41281455` |
+| Linux (glibc, x64) | [tar.gz](https://github.com/erkamyaman/rust-anything/releases/download/v6.5.0/rust-anything-v6.5.0-x86_64-unknown-linux-gnu.tar.gz) | `03194b903bb9` |
+| Linux (musl, arm64) | [tar.gz](https://github.com/erkamyaman/rust-anything/releases/download/v6.5.0/rust-anything-v6.5.0-aarch64-unknown-linux-musl.tar.gz) | `dc65e1c9f064` |
+| Linux (musl, x64) | [tar.gz](https://github.com/erkamyaman/rust-anything/releases/download/v6.5.0/rust-anything-v6.5.0-x86_64-unknown-linux-musl.tar.gz) | `e330253b788d` |
+| Windows (x64) | [zip](https://github.com/erkamyaman/rust-anything/releases/download/v6.5.0/rust-anything-v6.5.0-x86_64-pc-windows-msvc.zip) | `733085e49cad` |
+| Debian / Ubuntu (amd64) | [deb](https://github.com/erkamyaman/rust-anything/releases/download/v6.5.0/rust-anything_6.5.0-1_amd64.deb) | `f295c2e4a95d` |
+| Debian / Ubuntu (arm64) | [deb](https://github.com/erkamyaman/rust-anything/releases/download/v6.5.0/rust-anything_6.5.0-1_arm64.deb) | `733a8e4e2e06` |
 
 Compare the **full** SHA-256 of your download with the linked checksum file. The prefixes above are for identification only.
 
-Checksum file SHA-256 · `191dbcf95820f34dd81b1e7481f51aff978beab4bd1c3d17a41862ecb81bf499`
+Checksum file SHA-256 · `1d759cc438fea05bdeca4b2963e1eeb05a0d008ec5b2e067cc5c5affedfaf3cd`
 
 From a checkout, run `python3 scripts/release-proof.py` with Python 3.11+ and the authenticated GitHub CLI to check the latest stable release against this table. After reviewing a new release, add `--update` to refresh the table.
 
@@ -126,10 +126,10 @@ installed.
 
 ### `rust-anything setup`
 
-`rust-anything setup` registers the MCP server with Claude Code, Codex, Cursor, Gemini CLI and
-OpenCode, and copies the skill to `~/.claude/skills/`, `~/.codex/skills/`, `~/.cursor/skills/`
-and `~/.config/opencode/skills/`. `setup` does not install the skill for Gemini. To try it
-without installing, `npx rust-anything@latest setup` sets
+`rust-anything setup` registers the MCP server with Claude Code, Codex, Cursor, Gemini CLI,
+OpenCode and AtomCode, and copies the skill to `~/.claude/skills/`, `~/.codex/skills/`,
+`~/.cursor/skills/`, `~/.config/opencode/skills/` and `~/.atomcode/skills/`. `setup` does not
+install the skill for Gemini. To try it without installing, `npx rust-anything@latest setup` sets
 each agent to start `npx -y rust-anything@<version> mcp`, because npm may clear the copy npx ran.
 
 ### Plugins
@@ -142,9 +142,14 @@ claude plugin marketplace add erkamyaman/rust-anything
 claude plugin install rust-anything@rust-anything
 ```
 
-The same MCP server and skill ship as a Codex plugin from `.agents/plugins/marketplace.json`
-(`codex plugin marketplace add erkamyaman/rust-anything`, then
-`codex plugin add rust-anything@rust-anything`).
+The same MCP server and skill ship as a Codex plugin from `.agents/plugins/marketplace.json`:
+
+```sh
+codex plugin marketplace add erkamyaman/rust-anything --sparse .agents --sparse plugin
+codex plugin add rust-anything@rust-anything
+```
+
+`--sparse` loads the plugin alone. Without it Codex clones the whole repository with its history.
 
 ### The skill alone
 
@@ -158,7 +163,7 @@ npx skills add erkamyaman/rust-anything -g -a claude-code   # into ~/.claude/ski
 
 Or copy [`skills/rust-anything/`](../skills/rust-anything) yourself, as a whole folder named
 `rust-anything`, into a folder the agent reads. One copy in `~/.agents/skills/` reaches Codex,
-Cursor, GitHub Copilot, Gemini CLI and OpenCode.
+Cursor, GitHub Copilot, Gemini CLI, OpenCode and AtomCode.
 
 | Agent | Your home folder | A project |
 | --- | --- | --- |
@@ -168,9 +173,11 @@ Cursor, GitHub Copilot, Gemini CLI and OpenCode.
 | GitHub Copilot | `~/.copilot/skills/`, `~/.agents/skills/` | `.github/skills/`, `.claude/skills/`, `.agents/skills/` |
 | Gemini CLI | `~/.gemini/skills/`, `~/.agents/skills/` | `.gemini/skills/`, `.agents/skills/` |
 | OpenCode | `~/.config/opencode/skills/`, `~/.claude/skills/`, `~/.agents/skills/` | `.opencode/skills/`, `.claude/skills/`, `.agents/skills/` |
+| AtomCode | `~/.atomcode/skills/`, `~/.claude/skills/`, `~/.agents/skills/` | `.atomcode/skills/`, `.claude/skills/`, `.agents/skills/` |
 
-The folders come from each agent's skills documentation (checked 2026-11-27); the skills CLI
-route from its documentation and source (version 1.3.7), not from a run.
+The folders come from each agent's skills documentation (checked 2026-11-27), AtomCode's from its
+source (5.3.1, checked 2026-12-28); the skills CLI route from its documentation and source
+(version 1.3.7), not from a run.
 
 ### The MCP server by hand
 
@@ -179,6 +186,9 @@ To add the MCP server to one project (`.mcp.json`):
 ```json
 { "mcpServers": { "rust-anything": { "command": "rust-anything", "args": ["mcp"] } } }
 ```
+
+AtomCode takes the same entry in `~/.atomcode/mcp.json`. If that file uses `servers`, the older
+name for `mcpServers`, add the entry there: AtomCode rejects a file with both.
 
 OpenCode takes a local server under `mcp.servers` and the whole argv in one `command` array, in
 `~/.config/opencode/opencode.json` (an older file that lists servers directly under `mcp` keeps
@@ -255,6 +265,9 @@ already on GitHub's images):
     base: ${{ github.event.pull_request.base.sha }}
     accept-trust-changes: ${{ vars.RUST_ANYTHING_ACCEPTED }}
 ```
+
+For a [whole app](whole-apps.md) ported by hand into a crate at `rust/`, give the repository:
+`crates: .`.
 
 `version` picks the npm version to install (default `latest`).
 

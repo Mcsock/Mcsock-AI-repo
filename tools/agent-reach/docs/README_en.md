@@ -19,6 +19,7 @@
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge" alt="MIT License"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3.10+-green.svg?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.10+"></a>
   <a href="https://github.com/Panniantong/agent-reach/stargazers"><img src="https://img.shields.io/github/stars/Panniantong/agent-reach?style=for-the-badge" alt="GitHub Stars"></a>
+  <a href="https://x.com/iamneopan"><img src="https://img.shields.io/badge/Follow-@iamneopan-000000?style=for-the-badge&amp;logo=x&amp;logoColor=white" alt="Follow @iamneopan on X"></a>
 </p>
 
 <p align="center">
@@ -43,7 +44,7 @@
 
 ## ❤️ Sponsors
 
-> [Want to appear here?](mailto:pnt01@foxmail.com)
+> [Want to appear here?](mailto:neo@agent-reach.ai)
 
 <details>
 <summary>Click to expand</summary>
@@ -239,21 +240,18 @@ Star it so you can find it next time you need it. ⭐
 
 [OpenCLI](https://github.com/jackwener/opencli) · [bili-cli](https://github.com/public-clis/bilibili-cli) · [boss-agent-cli](https://github.com/can4hou6joeng4/boss-agent-cli) · [yt-dlp](https://github.com/yt-dlp/yt-dlp) · [Jina Reader](https://github.com/jina-ai/reader) · [Exa](https://exa.ai)
 
-## Contact
+## Contact & Collaboration
 
-- 📧 **Email:** pnt01@foxmail.com
-
-## Collaboration / community group
-
-For collaboration, or to join the community group, add me on WeChat, or join our Discord community:
+- **Questions / Community**: Hit a bug or want a new channel? Open a [GitHub Issue](https://github.com/Panniantong/Agent-Reach/issues). For everyday chat, come hang out in our [Discord community](https://discord.gg/FN6hpGrYKg).
+- **Business / Say Hi**: Reach out on X at [**@iamneopan**](https://x.com/iamneopan), email **neo@agent-reach.ai**, or add me on WeChat (just drop a quick note on what you're working on — if WeChat rate-limits friend requests, email or DM me on X with your WeChat ID and I'll add you):
 
 <p align="center">
   <img src="wechat-group-qr.jpg" width="280" alt="WeChat QR">
   &nbsp;&nbsp;
   <a href="https://discord.gg/FN6hpGrYKg"><img src="https://img.shields.io/badge/Discord-Join%20us-5865F2?style=for-the-badge&amp;logo=discord&amp;logoColor=white" alt="Join the Agent Reach Discord community"></a>
+  &nbsp;&nbsp;
+  <a href="https://x.com/iamneopan"><img src="https://img.shields.io/badge/X-@iamneopan-000000?style=for-the-badge&amp;logo=x&amp;logoColor=white" alt="X @iamneopan"></a>
 </p>
-
-> For bug reports and feature requests, please use [GitHub Issues](https://github.com/Panniantong/Agent-Reach/issues) — easier to track.
 
 ## Official Website & Package Disambiguation
 

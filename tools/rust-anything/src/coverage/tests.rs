@@ -142,13 +142,14 @@ fn counts_keyword_arguments_missing_exports_and_constructor_failures() {
         json!({"fn":"score","args":[1],"kwargs":{"scale":0.5},"ok":1}),
         json!({"fn":"score","args":[1],"kwargs":{"scale":1.0},"ok":1}),
         json!({"class":"Box","ctor":[],"calls":[{"method":"write","args":[]}],"results":[{"error":"PRIVATE"}]}),
+        json!({"class":"Box","ctor":[],"calls":[],"results":[{"panic":"PRIVATE"}]}),
         json!({"class":"Box","ctor":[],"calls":[{"method":"read","args":[]}],"results":[{"ok":true},{"ok":0}]}),
     ];
     let r = report(&m, &rows, &["score:1:0:1"]);
     assert_eq!(r.functions[0].distinct_inputs, 2);
     assert_eq!(r.functions[0].parameters[1].distinct, 2);
     assert_eq!(r.functions[0].intervals[0].interior, 1);
-    assert_eq!(r.classes[0].constructor_errors, 1);
+    assert_eq!(r.classes[0].constructor_errors, 2);
     assert_eq!(r.classes[0].methods["read"], 1);
     assert_eq!(r.classes[0].methods["write"], 0);
     assert!(has(&r, "missing_export"));
@@ -557,4 +558,22 @@ fn interprets_int_markers_only_in_python_recordings() {
     let bad = report(&m, &malformed, &["score:0:0:36028797018963968"]);
     assert_eq!(bad.functions[0].intervals[0].non_numeric, malformed.len());
     assert_eq!(shape(&json!({"$num":"-0"}), Lang::Python), "negative_zero");
+}
+
+#[test]
+fn a_class_call_to_a_method_outside_the_manifest_is_reported() {
+    let mut m = manifest();
+    m.classes = serde_json::from_value(json!([{
+        "name":"Box","file":"example","line":1,"constructor":[],
+        "methods":[function("read", &[])],
+    }]))
+    .unwrap();
+    let rows = [
+        json!({"class":"Box","ctor":[],"calls":[{"method":"read","args":[]}],"results":[{"ok":true},{"ok":1}]}),
+        json!({"class":"Box","ctor":[],"calls":[{"method":"extra","args":[]}],"results":[{"ok":true},{"ok":2}]}),
+    ];
+    let r = report(&m, &rows, &[]);
+    assert_eq!(r.classes[0].unrecognized_calls, 1);
+    assert!(has(&r, "unrecognized_calls"), "{r:?}");
+    assert!(render(&r).contains("unrecognized_calls"), "{}", render(&r));
 }

@@ -977,7 +977,7 @@ Any exception in collection -> directive silently omitted.
 
 Tier 2 (`staleness-deep.mjs`, doctor only):
 - `check_design_dead_paths(design, designPath, projectRoot, repoRoot)` (also a boot finding, so it reaches CONTEXT_STALE): the files DESIGN.md names (backticked paths and link targets that contain `/`, not globs, `{…}` patterns or names starting with `@`, a link's `#…`/`?…` cut off), resolved beside DESIGN.md or under the repo root; a missing name counts only when its last segment has a file extension (starting with a letter) or its first segment exists, so package names, Tailwind utilities and formats are not taken for files; any missing -> `design-md-dead-path` (route), naming up to 5 and counting the rest. Existence checks only; it reads no file.
-- `check_design_colour_drift(design, designPath, projectRoot, repoRoot)` (doctor only): the named files that exist and are token files (`.css .scss .sass .less`, or `.json .js .ts .mjs .cjs .mts` whose name contains token/theme/tailwind/design) are read; each frontmatter `colors` value is looked for in them, compared lower-case, without whitespace, a leading `0.` as `.`, and short hex spelled out. Reported as `design-md-color-drift` (route) only when at least one declared colour is found and some are not.
+- `check_design_colour_drift(design, designPath, projectRoot, repoRoot)` (doctor only): the named files that exist and are token files (`.css .scss .sass .less`, or `.json .js .ts .mjs .cjs .mts` whose name contains token/theme/tailwind/design) are read; each frontmatter `colors` value is compared as a parsed colour (any notation, within 1 per channel and 0.01 alpha) with the colours the files declare, comments ignored: a stylesheet's custom properties and Sass or Less variables, a script or JSON file's strings. A value that parses as no colour is looked for in the comment-free text, lower-case, without whitespace, a leading `0.` as `.`, and short hex spelled out. Reported as `design-md-color-drift` (route) only when at least one declared colour is found and some are not.
 - `check_sprawl(design, designPath, cwd)` (doctor only): an uncompacted DESIGN.md longer than 1.6 KB -> `design-md-sprawl` (route), naming `impeccable design-compact`. A compact map (the standalone `<!-- impeccable:design-map -->` marker in its body) with a readable `.impeccable/design-full.md` beside DESIGN.md emits neither finding, even when the retained frontmatter exceeds 1.6 KB. An unreadable or missing archive -> `design-archive-missing` (mention), asking to restore the original rather than compact the map again.
 - `checkDesignCoverage({design, designPath, parseDesignMd})`: seed marker `<!-- SEED: established with the user before implementation; re-run /impeccable document once there's code to capture the actual tokens and components. -->` (or `$impeccable`) -> required `colors, typography`; else `colors, typography, components`; missing = section null AND frontmatter[section] has no non-empty string leaf (empty `[]`/`{}` strings don't count; booleans/numbers don't count) -> `design-md-coverage` (mention).
 - `checkDetectorIgnores({projectRoot, knownRuleIds})`: per config file: `detector.ignoreRules` lowercased/trimmed, not `*`, not in registry -> `detector-ignore-rules-unknown` (mention; skipped when registry null); `detector.ignoreFiles` entries without `*` and not existing -> `detector-ignore-files-missing` (mention).
@@ -3568,6 +3568,34 @@ missing the scope; `status` signed out, in text and `--json`; `taste` and `taste
 they print the sign-in line; `loop listen` when signed out, expired or refused
 (401); and journeys.
 
+`loop listen` is one per sign-in per machine: while one runs it holds
+`listen.lock` in the account's folder (its process id goes in `listen.pid`
+beside it), and a
+second one for the same sign-in, other than `--once`, prints ``Another `impeccable
+loop listen` (process <pid>) is already listening for this sign-in on this
+machine. One listener wakes every session; stop it before starting another.``
+and exits 1 before it asks the service for anything. Every events connect spends
+from the person's connect budget, which their Loop app shares. Between connects
+it waits 1 s, doubling to at most 300 s, each wait drawn from the upper half of
+its step; a connection that stayed up 15 s starts the steps over. A refused
+connect (429) waits at least its `Retry-After` in seconds (30 when it gives
+none, at most 3600) plus up to a fifth more, and prints `loop listen: the service
+asked this sign-in to slow down; connecting again in <n>s`.
+
+## Blocked by Codex's sandbox
+
+Codex runs commands in a sandbox with no network (`CODEX_SANDBOX` and
+`CODEX_SANDBOX_NETWORK_DISABLED` are set) or, with network on, no writes to the
+sign-in's folder, which renewing a sign-in needs. When `CODEX_SANDBOX` is set
+and one of those is what failed, commands that need the account print
+`Codex is blocking Impeccable from going online.` and the lines to add to
+`~/.codex/config.toml`, in place of the outage or sign-in line. An upload that
+didn't land says the first sentence alone after `Not saved to Impeccable:`. Only the words change: the exit
+codes and the `--json` shapes and codes are the ones each failure had, so
+`taste` and journeys still exit 4 for a folder they can't write. An outage with
+network on, and a sign-in that is missing, expired or refused, read as they do
+outside Codex.
+
 ## DESIGN.md sync
 
 There is no `impeccable health` verb and no `impeccable uploads` verb any more:
@@ -3580,7 +3608,27 @@ account Settings, synced via `/cli/v1/sharing`). Non-terminal (agent), `--quiet`
 `--json`, `--github`, hook, and CI runs never prompt and never choose consent on
 their own; before uploading (outside CI and telemetry opt-outs), the CLI pulls
 the person's own authenticated Settings from `GET /cli/v1/sharing` so turning a
-kind on or off in Settings takes effect on the next run.
+kind on or off in Settings takes effect on the next run. A reply older than the
+revision this machine holds is ignored; one at that same numeric `rev` (a reply
+carrying only an equal `updatedAt` is ignored too) applies only
+the kinds this machine has never recorded a choice for (a file written by a
+build that predates a kind), so a kind on in Settings is never stuck off. A
+kind kept off by a fail-closed rule (screenshots an older build turned on by
+itself, or design turned off in a legacy `health.json`) counts as recorded: only
+a newer revision or a fresh choice turns it on. The file keeps such kinds in
+`heldOff` until then, so the hold survives later writes; they stay undecided.
+A machine that holds only an `updatedAt` (no `rev` yet) takes a reply with a
+`rev` only when its `updatedAt` is not older (an equal time is taken, and from
+then on the file orders by `rev`), both compared as
+canonical UTC instants (`YYYY-MM-DDTHH:MM:SS[.fraction]Z`, as the service
+writes them); any other form never counts as newer or equal. Every `updatedAt` ordering
+(a reply carrying only `updatedAt`, and the one a confirmation records) uses the
+same comparison, so a reply with a non-canonical `updatedAt` and no `rev` is
+ignored. A choice made on this
+machine stays pending (`pendingPush`), and no Settings reply overwrites it,
+until `POST /cli/v1/sharing` answers with `version` 1 and a numeric `rev` no
+older than the one held; any other success reply (a proxy's `{}`, an error
+page) leaves it pending.
 
 After a full `detect` of a git work tree's top, this sync requires the `design`
 kind on (or undecided at an interactive non-quiet scan of a repo containing
@@ -3715,17 +3763,70 @@ Optional critique meta `url` names the http(s) page viewed and is never sent in
 the critique payload. A successful upload starts the silent, detached
 `critique-frames` worker, given the critique's id and the sign-in it uploaded
 under; it captures nothing for any other sign-in.
-Within a single 20-second budget it captures desktop 1440×900 and phone 390×844
-viewport WebPs (quality 80, one lower-quality retry if over 300 KB). Failed
-loads, documents answered with a non-2xx status, redirects to another origin
-or path (query/hash changes are allowed), and frames still over 300 KB are
-dropped. Every request below rechecks that sign-in, `critiques:write` and the
+Within a single 30-second budget it loads the page once at desktop 1440×900
+and once at phone 390×844, hides consent banners and overlays as the URL scan
+does, scrolls through it a window at a time (2.5 s at most) so what loads on
+scroll is there, and takes a full-page JPEG at quality 80, at most 20000 px
+tall. A capture over 1,000,000 bytes is re-encoded at 60, then 40, then cut
+from the bottom (to seven tenths at a time, never below the viewport height)
+until it fits; the height sent is the height kept. When the full-page capture
+fails or never fits, the first screen is taken instead, as a viewport JPEG
+from the top. Failed loads, documents answered with a non-2xx status,
+a page that ends up at another origin, path or query (only the hash may
+change; the stored `url` carries no query, so one added on load drops the
+frame), and
+frames that never fit are dropped. A capture that doesn't reach the bottom
+of the page (the fit or the height cap cut it, or only the first screen was
+taken of a taller page) carries `cut: true` on its attach; otherwise `cut` is
+left out. An image POST waits five seconds at most
+(other frame requests two), still under the six seconds `critiques off` and
+`forget` wait for the lock. No
+other page or state is opened.
+
+**Marks.** The critique meta may carry `marks`, a map from a finding id to a
+CSS selector (`{"F1": ".hero h1"}`). `critique-storage write` keeps the valid
+entries (id one capital letter then 1 to 99, selector 1 to 300 characters with
+no control characters, the first 24) in the frontmatter as one JSON string and
+drops the rest. The selectors never leave the machine and are not part of the
+upload payload. The worker receives the ids of this report's kind (`F` for a
+critique, which must also appear in the report text as a whole word; `A` for
+an audit, keyed by order) in a private file in the account directory, never
+on its command line, and removes it before anything else. In the same load as
+each capture it measures, in an isolated world the page's scripts can't reach,
+every selector that matches exactly one element (the walk stops at a second
+match, all the marks together test 200,000 elements and spend two seconds at
+most, and a selector containing `:has`, a backslash or `/*` is skipped); a
+sign-out removes any marks file left behind; a capture stitched from an inner
+scroller's tiles is not measured. Each rect becomes whole pixels in that
+capture (its document x less the capture's left edge), cut to the capture and
+kept when at least 1×1, each id once, at most 24, sent as
+`marks: [{id, box: [x, y, w, h]}]` on that capture. An attach the service
+refuses with 400 while it carries marks is sent once more without them.
+
+**Begun runs.** For a signed-in person whose `context` would print `PLAN: pro`
+or `PLAN: team`, with critique sync on, saved reports on for the project, a
+sign-in that can write critiques, critique uploads allowed for the project and
+the service taking critiques, `critique-storage slug <target>`
+(and `audit-storage slug`) also mints a random v4 UUID and keeps it in the
+account directory (`runs/`, keyed by sign-in, report kind, project root and
+slug, never in the project). Two overlapping calls for one report keep the
+first call's id; the second prints that id's address and opens nothing. Where the service has account pages it prints
+one more stdout line after the slug with `<home>/-/critiques?run=<id>`, and
+opens it in the browser unless `IMPECCABLE_NO_BROWSER`, `CI`,
+`IMPECCABLE_QUESTION_DISABLED`, `SSH_CONNECTION` or `SSH_TTY` is set (and,
+outside macOS and Windows, only with `DISPLAY` or `WAYLAND_DISPLAY`). The
+same call again within six hours keeps that id and prints the address
+without opening it again. The next upload of that report within six hours
+sends that id as `critiqueId`,
+and the kept id is removed once the service answers `recorded` or `repeat`.
+Otherwise nothing is kept, printed or opened, and no request is made before
+the sign-in and plan are read from files. Every request below rechecks that sign-in, `critiques:write` and the
 upload opt-outs under the critiques upload lock and sends while holding it,
 for two seconds at most like a report upload, so
 `critiques off` or `forget` stops the next one. Each frame reserves with
-`POST /cli/v1/critiques/captures` (`sha256`, `bytes`, `contentType`),
-optionally uploads with an authenticated WebP POST to the returned
-`uploadUrl` with exact Content-Length, then successful keys attach through
+`POST /cli/v1/critiques/captures` (`sha256`, `bytes`, `contentType`
+`image/jpeg`), optionally uploads with an authenticated `image/jpeg` POST to
+the returned `uploadUrl` with exact Content-Length, then successful keys attach through
 `POST /cli/v1/critiques/{critiqueId}/captures` with viewport, dimensions and
 optional cleaned title as `label`. No attach is sent without a successful
 frame. Errors are best effort; 429 stops the job, 404 on attach ends it,

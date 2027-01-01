@@ -87,15 +87,19 @@ pub enum Agent {
     /// OpenCode: `~/.config/opencode/opencode.json`, skill in `~/.config/opencode/skills`.
     #[value(name = "opencode")]
     OpenCode,
+    /// AtomCode: `~/.atomcode/mcp.json`, skill in `~/.atomcode/skills`.
+    #[value(name = "atomcode")]
+    AtomCode,
 }
 
 impl Agent {
-    pub const ALL: [Agent; 5] = [
+    pub const ALL: [Agent; 6] = [
         Agent::Claude,
         Agent::Codex,
         Agent::Cursor,
         Agent::Gemini,
         Agent::OpenCode,
+        Agent::AtomCode,
     ];
 
     pub fn name(self) -> &'static str {
@@ -105,6 +109,7 @@ impl Agent {
             Agent::Cursor => "Cursor",
             Agent::Gemini => "Gemini CLI",
             Agent::OpenCode => "OpenCode",
+            Agent::AtomCode => "AtomCode",
         }
     }
 
@@ -116,6 +121,7 @@ impl Agent {
             Agent::Cursor => (".cursor", "cursor"),
             Agent::Gemini => (".gemini", "gemini"),
             Agent::OpenCode => (".config/opencode", "opencode"),
+            Agent::AtomCode => (".atomcode", "atomcode"),
         }
     }
 
@@ -127,6 +133,7 @@ impl Agent {
             Agent::Cursor => ".cursor/mcp.json",
             Agent::Gemini => ".gemini/settings.json",
             Agent::OpenCode => ".config/opencode/opencode.json",
+            Agent::AtomCode => ".atomcode/mcp.json",
         })
     }
 
@@ -137,6 +144,7 @@ impl Agent {
             Agent::Codex => Some(home.join(".codex/skills").join(NAME)),
             Agent::Cursor => Some(home.join(".cursor/skills").join(NAME)),
             Agent::OpenCode => Some(home.join(".config/opencode/skills").join(NAME)),
+            Agent::AtomCode => Some(home.join(".atomcode/skills").join(NAME)),
             Agent::Gemini => None,
         }
     }
@@ -312,8 +320,8 @@ pub fn setup(opts: &Options) -> Result<Report> {
     });
     if agents.is_empty() {
         bail!(
-            "no coding agent found (looked for ~/.claude, ~/.codex, ~/.cursor, ~/.gemini, ~/.config/opencode and their commands); \
-             name one with --agent claude|codex|cursor|gemini|opencode"
+            "no coding agent found (looked for ~/.claude, ~/.codex, ~/.cursor, ~/.gemini, ~/.config/opencode, ~/.atomcode and their commands); \
+             name one with --agent claude|codex|cursor|gemini|opencode|atomcode"
         );
     }
     let run = launcher(&opts.command);
@@ -499,16 +507,19 @@ fn read_settings(path: &Path) -> Result<(Value, bool)> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((json!({}), false)),
         Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
     };
+    // As `doctor` reads the same file: a UTF-8 BOM is not settings, and a file holding only a
+    // BOM is an empty one, not a syntax error.
+    let text = crate::lang::without_bom(&text);
     if text.trim().is_empty() {
         return Ok((json!({}), false));
     }
-    let doc = parse_jsonc(&text).map_err(|e| {
+    let doc = parse_jsonc(text).map_err(|e| {
         anyhow::anyhow!(
             "can't read {}: {e}; fix it, or add the server by hand",
             path.display()
         )
     })?;
-    Ok((doc, has_comments(&text)))
+    Ok((doc, has_comments(text)))
 }
 
 /// The refusal for a settings file with comments that `setup` would have to rewrite: rewriting
@@ -534,7 +545,16 @@ fn by_hand(path: &Path, servers: &str, entry: Option<&Value>) -> anyhow::Error {
     }
 }
 
-/// The `mcpServers` entry of a JSON settings file (Claude Code, Cursor, Gemini CLI).
+pub(crate) fn servers_key(agent: Agent, doc: &Value) -> Option<&'static str> {
+    let older = agent == Agent::AtomCode && doc.get("servers").is_some();
+    match (older, doc.get("mcpServers").is_some()) {
+        (true, true) => None,
+        (true, false) => Some("servers"),
+        _ => Some("mcpServers"),
+    }
+}
+
+/// The `mcpServers` entry of a JSON settings file (Claude Code, Cursor, Gemini CLI, AtomCode).
 fn json_server(
     agent: Agent,
     path: &Path,
@@ -543,16 +563,23 @@ fn json_server(
     stdio_type: bool,
 ) -> Result<Change> {
     let (mut doc, commented) = read_settings(path)?;
+    let Some(key) = servers_key(agent, &doc) else {
+        bail!(
+            "{} has both `mcpServers` and `servers`, and AtomCode rejects a file with both; move \
+             every server into one of them, then try again",
+            path.display()
+        );
+    };
     let Some(root) = doc.as_object_mut() else {
         bail!(
             "{} is not a JSON object; add the server by hand",
             path.display()
         );
     };
-    let servers = root.entry("mcpServers").or_insert_with(|| json!({}));
+    let servers = root.entry(key).or_insert_with(|| json!({}));
     let Some(servers) = servers.as_object_mut() else {
         bail!(
-            "`mcpServers` in {} is not an object; add the server by hand",
+            "`{key}` in {} is not an object; add the server by hand",
             path.display()
         );
     };
@@ -577,6 +604,9 @@ fn json_server(
             entry.entry("env").or_insert_with(|| json!({}));
         }
         entry.shift_remove("url");
+        if agent == Agent::AtomCode {
+            entry.shift_remove("disabled");
+        }
         let entry = Value::Object(entry);
         if existing == Some(&entry) {
             "unchanged"
@@ -591,7 +621,7 @@ fn json_server(
         }
     };
     if commented && matches!(action, "added" | "updated" | "removed") {
-        return Err(by_hand(path, "mcpServers", doc["mcpServers"].get(NAME)));
+        return Err(by_hand(path, key, doc[key].get(NAME)));
     }
     let mut saved = None;
     if !opts.dry_run && matches!(action, "added" | "updated" | "removed") {
@@ -729,6 +759,7 @@ fn codex_server(agent: Agent, path: &Path, run: &Launcher, opts: &Options) -> Re
         .is_some_and(|t| {
             t.get("command").and_then(|c| c.as_str()) == Some(run.command.as_str())
                 && t.get("url").is_none()
+                && t.contains_key("tool_timeout_sec")
                 && t.get("args").and_then(|a| a.as_array()).is_some_and(|a| {
                     a.iter().map(|v| v.as_str()).collect::<Vec<_>>()
                         == run
@@ -762,6 +793,9 @@ fn codex_server(agent: Agent, path: &Path, run: &Launcher, opts: &Options) -> Re
             args.push(a.as_str());
         }
         entry["args"] = toml_edit::value(args);
+        entry
+            .entry("tool_timeout_sec")
+            .or_insert(toml_edit::value(3600));
         entry.remove("url");
         servers.insert(NAME, toml_edit::Item::Table(entry));
         if had { "updated" } else { "added" }
@@ -1259,6 +1293,33 @@ mod tests {
     }
 
     #[test]
+    fn codex_gets_an_hour_for_each_tool_call() {
+        let home = temp_home("codex-tool-time");
+        let codex = home.join(".codex/config.toml");
+        let seconds = || {
+            let doc: toml_edit::DocumentMut =
+                std::fs::read_to_string(&codex).unwrap().parse().unwrap();
+            doc["mcp_servers"][NAME]["tool_timeout_sec"].as_integer()
+        };
+        let options = opts(&home, vec![Agent::Codex]);
+
+        setup(&options).unwrap();
+        assert_eq!(seconds(), Some(3600));
+
+        std::fs::write(
+            &codex,
+            "[mcp_servers.rust-anything]\ncommand = \"/opt/bin/rust-anything\"\nargs = [\"mcp\"]\n",
+        )
+        .unwrap();
+        let upgrade = setup(&options).unwrap();
+        assert_eq!(seconds(), Some(3600));
+        assert!(upgrade.changes.iter().any(|c| c.action == "updated"));
+        let again = setup(&options).unwrap();
+        std::fs::remove_dir_all(home).unwrap();
+        assert!(again.changes.iter().all(|c| c.action == "unchanged"));
+    }
+
+    #[test]
     fn reinstall_keeps_an_inline_codex_entry() {
         let home = temp_home("codex-inline");
         let codex = home.join(".codex/config.toml");
@@ -1377,6 +1438,152 @@ mod tests {
             "{err}"
         );
         assert_eq!(std::fs::read_to_string(&config).unwrap(), "{ not json");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn atomcode_gets_the_server_and_the_skill() {
+        let home = temp_home("atomcode");
+        let config = home.join(".atomcode/mcp.json");
+        let skill = home.join(".atomcode/skills/rust-anything");
+        let read = || -> Value {
+            serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap()
+        };
+
+        let mut options = opts(&home, vec![Agent::AtomCode]);
+        let r = setup(&options).unwrap();
+        assert!(
+            r.changes.len() == 2 && r.changes.iter().all(|c| c.action == "added"),
+            "{r:?}"
+        );
+        assert_eq!(
+            read(),
+            json!({"mcpServers": {NAME: {"command": "/opt/bin/rust-anything", "args": ["mcp"]}}})
+        );
+        assert_eq!(
+            std::fs::read_to_string(skill.join("SKILL.md")).unwrap(),
+            SKILL
+        );
+
+        let again = setup(&options).unwrap();
+        assert!(
+            again.changes.iter().all(|c| c.action == "unchanged"),
+            "{again:?}"
+        );
+
+        options.remove = true;
+        let r = setup(&options).unwrap();
+        assert!(r.changes.iter().all(|c| c.action == "removed"), "{r:?}");
+        assert_eq!(read(), json!({"mcpServers": {}}));
+        assert!(!skill.exists());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn an_atomcode_file_keeps_the_key_it_uses() {
+        let home = temp_home("atomcode-keys");
+        let config = home.join(".atomcode/mcp.json");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        let read = || -> Value {
+            serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap()
+        };
+        for (key, other) in [("servers", "mcpServers"), ("mcpServers", "servers")] {
+            let before = json!({"zeta": 1, key: {"other": {"command": "x"}}, "alpha": true});
+            std::fs::write(&config, before.to_string()).unwrap();
+
+            let mut options = opts(&home, vec![Agent::AtomCode]);
+            setup(&options).unwrap();
+            let doc = read();
+            assert_eq!(
+                doc[key],
+                json!({
+                    "other": {"command": "x"},
+                    NAME: {"command": "/opt/bin/rust-anything", "args": ["mcp"]},
+                }),
+                "{doc}"
+            );
+            assert!(doc.get(other).is_none(), "{doc}");
+            let keys: Vec<&String> = doc.as_object().unwrap().keys().collect();
+            assert_eq!(keys, ["zeta", key, "alpha"], "key order kept");
+            assert_eq!(setup(&options).unwrap().changes[0].action, "unchanged");
+
+            options.remove = true;
+            assert_eq!(setup(&options).unwrap().changes[0].action, "removed");
+            assert_eq!(read(), before);
+        }
+
+        let commented = "{\n  // mine\n  \"servers\": {}\n}\n";
+        std::fs::write(&config, commented).unwrap();
+        let r = setup(&opts(&home, vec![Agent::AtomCode])).unwrap();
+        assert!(
+            r.failed[0]
+                .error
+                .contains("Add this to its `servers` object"),
+            "{r:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), commented);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn an_atomcode_file_with_both_keys_is_left_alone() {
+        let home = temp_home("atomcode-both");
+        let config = home.join(".atomcode/mcp.json");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        let both = r#"{"servers":{"other":{"command":"x"}},"mcpServers":{"rust-anything":{"command":"old","args":["mcp"]}}}"#;
+        std::fs::write(&config, both).unwrap();
+
+        let mut options = opts(&home, vec![Agent::AtomCode]);
+        for remove in [false, true] {
+            options.remove = remove;
+            let r = setup(&options).unwrap();
+            assert_eq!(r.failed.len(), 1, "{r:?}");
+            assert_eq!(
+                r.failed[0].error,
+                format!(
+                    "{} has both `mcpServers` and `servers`, and AtomCode rejects a file with \
+                     both; move every server into one of them, then try again",
+                    config.display()
+                )
+            );
+            assert_eq!(std::fs::read_to_string(&config).unwrap(), both);
+        }
+        assert!(!home.join(".atomcode/mcp.json.rust-anything.bak").exists());
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_disabled_atomcode_server_is_turned_back_on() {
+        let home = temp_home("atomcode-disabled");
+        let config = home.join(".atomcode/mcp.json");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(
+            &config,
+            r#"{"mcpServers":{"rust-anything":{"command":"/opt/bin/rust-anything","args":["mcp"],"disabled":true,"autoApprove":["analyze"]}}}"#,
+        )
+        .unwrap();
+
+        let r = setup(&opts(&home, vec![Agent::AtomCode])).unwrap();
+        assert_eq!(r.changes[0].action, "updated");
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        let entry = &doc["mcpServers"][NAME];
+        assert!(entry.get("disabled").is_none(), "{entry}");
+        assert_eq!(entry["autoApprove"], json!(["analyze"]));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn atomcode_is_found_by_its_folder_or_its_command() {
+        let home = temp_home("atomcode-detect");
+        std::fs::create_dir_all(home.join(".atomcode")).unwrap();
+        assert!(Agent::AtomCode.present(&home));
+
+        let bin = home.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let (_, command) = Agent::AtomCode.markers();
+        assert!(!on_path_in(command, Some(bin.as_os_str())));
+        std::fs::write(bin.join("atomcode"), "").unwrap();
+        assert!(on_path_in(command, Some(bin.as_os_str())));
         std::fs::remove_dir_all(&home).unwrap();
     }
 
@@ -1551,6 +1758,22 @@ mod tests {
         let text = std::fs::read_to_string(&target).unwrap();
         let doc: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(doc["mcpServers"][NAME]["command"], "/opt/bin/rust-anything");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_settings_file_holding_only_a_bom_is_read_as_empty() {
+        let home = temp_home("bom");
+        let gemini = home.join(".gemini/settings.json");
+        std::fs::create_dir_all(gemini.parent().unwrap()).unwrap();
+        // What an editor or `Set-Content -Encoding utf8BOM` leaves for an empty settings file.
+        std::fs::write(&gemini, "\u{feff}").unwrap();
+
+        let r = setup(&opts(&home, vec![Agent::Gemini])).unwrap();
+        assert!(r.failed.is_empty(), "{:?}", r.failed);
+        assert_eq!(r.changes[0].action, "added");
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&gemini).unwrap()).unwrap();
+        assert_eq!(doc["mcpServers"][NAME]["args"], json!(["mcp"]));
         std::fs::remove_dir_all(&home).unwrap();
     }
 

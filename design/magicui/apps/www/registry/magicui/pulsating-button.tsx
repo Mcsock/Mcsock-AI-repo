@@ -30,6 +30,7 @@ export const PulsatingButton = React.forwardRef<
       duration = "1.5s",
       distance = "8px",
       variant = "pulse",
+      style,
       ...props
     },
     ref
@@ -114,6 +115,7 @@ export const PulsatingButton = React.forwardRef<
             ...(pulseColor && { "--pulse-color": pulseColor }),
             "--duration": duration,
             "--distance": distance,
+            ...style,
           } as React.CSSProperties
         }
         {...props}
@@ -123,7 +125,9 @@ export const PulsatingButton = React.forwardRef<
           aria-hidden="true"
           className={cn(
             "pointer-events-none absolute inset-0 rounded-[inherit] bg-inherit",
-            variant === "pulse" ? "animate-pulse" : "animate-pulse-ripple"
+            variant === "pulse"
+              ? "motion-safe:animate-pulse"
+              : "motion-safe:animate-pulse-ripple"
           )}
         />
       </button>

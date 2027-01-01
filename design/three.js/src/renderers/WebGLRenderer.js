@@ -828,7 +828,7 @@ class WebGLRenderer {
 
 			}
 
-			state.viewport( _currentViewport.copy( _viewport ).multiplyScalar( getTargetPixelRatio() ).round() );
+			state.viewport( _currentViewport.copy( _viewport ).multiplyScalar( getTargetPixelRatio() ).floor() );
 
 		};
 
@@ -865,7 +865,7 @@ class WebGLRenderer {
 
 			}
 
-			state.scissor( _currentScissor.copy( _scissor ).multiplyScalar( getTargetPixelRatio() ).round() );
+			state.scissor( _currentScissor.copy( _scissor ).multiplyScalar( getTargetPixelRatio() ).floor() );
 
 		};
 
@@ -937,7 +937,7 @@ class WebGLRenderer {
 		 * @param {(number|Color|string)} color - The clear color.
 		 * @param {number} [alpha=1] - The clear alpha.
 		 */
-		this.setClearColor = function () {
+		this.setClearColor = function ( /*color, alpha*/ ) {
 
 			background.setClearColor( ...arguments );
 
@@ -959,7 +959,7 @@ class WebGLRenderer {
 		 *
 		 * @param {number} alpha - The clear alpha.
 		 */
-		this.setClearAlpha = function () {
+		this.setClearAlpha = function ( /*alpha*/ ) {
 
 			background.setClearAlpha( ...arguments );
 
@@ -1146,6 +1146,8 @@ class WebGLRenderer {
 			const shadowMapAutoUpdate = shadowMap.autoUpdate;
 			const shadowMapNeedsUpdate = shadowMap.needsUpdate;
 			const shadowMapType = shadowMap.type;
+			const clearColor = background.getClearColor();
+			const clearAlpha = background.getClearAlpha();
 
 			initGLContext();
 
@@ -1154,6 +1156,7 @@ class WebGLRenderer {
 			shadowMap.autoUpdate = shadowMapAutoUpdate;
 			shadowMap.needsUpdate = shadowMapNeedsUpdate;
 			shadowMap.type = shadowMapType;
+			background.setClearColor( clearColor, clearAlpha );
 
 		}
 
@@ -1515,6 +1518,22 @@ class WebGLRenderer {
 
 		// compileAsync
 
+		function isMaterialReady( material ) {
+
+			const programs = properties.get( material ).programs;
+
+			if ( programs === undefined ) return true; // material has been disposed
+
+			for ( const program of programs.values() ) {
+
+				if ( program.isReady() === false ) return false;
+
+			}
+
+			return true;
+
+		}
+
 		/**
 		 * Asynchronous version of {@link WebGLRenderer#compile}.
 		 *
@@ -1538,19 +1557,13 @@ class WebGLRenderer {
 
 				function checkMaterialsReady() {
 
-					materials.forEach( function ( material ) {
+					for ( const material of materials ) {
 
-						const materialProperties = properties.get( material );
-						const program = materialProperties.currentProgram;
+						// stop waiting for materials that are ready to use or have been disposed
 
-						if ( program === undefined || program.isReady() ) {
+						if ( isMaterialReady( material ) ) materials.delete( material );
 
-							// stop waiting for materials that are ready to use or have been disposed
-							materials.delete( material );
-
-						}
-
-					} );
+					}
 
 					// once the list of compiling materials is empty, call the callback
 
@@ -3081,8 +3094,8 @@ class WebGLRenderer {
 
 			} else {
 
-				_currentViewport.copy( _viewport ).multiplyScalar( _pixelRatio ).round();
-				_currentScissor.copy( _scissor ).multiplyScalar( _pixelRatio ).round();
+				_currentViewport.copy( _viewport ).multiplyScalar( _pixelRatio ).floor();
+				_currentScissor.copy( _scissor ).multiplyScalar( _pixelRatio ).floor();
 				_currentScissorTest = _scissorTest;
 
 			}

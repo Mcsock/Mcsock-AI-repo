@@ -79,6 +79,7 @@ import {inputDisabledFocusStyles} from '../Field/inputDisabledFocus';
 import type {SizeValue} from '../utils/types';
 import type {SearchableItem, SearchSource} from './types';
 import {themeProps} from '../utils/themeProps';
+import {withFieldBox} from '../Field/fieldBox';
 
 import {useMergedRefs} from '../hooks/useMergedRefs';
 import {useInputStatusIcon} from '../hooks/useInputStatusIcon';
@@ -235,7 +236,8 @@ export interface TypeaheadProps<T extends SearchableItem> extends Omit<
   defaultQuery?: string;
   /**
    * Query change callback. Reports each change to the typed text: typing, a
-   * pick that empties it, entering edit mode, and `handleRef.setQuery`.
+   * pick that empties it, entering edit mode, a clear that empties it, and
+   * `handleRef.setQuery`.
    */
   onChangeQuery?: (query: string) => void;
   /** Callback when dropdown opens/closes. */
@@ -759,7 +761,7 @@ export function Typeahead<T extends SearchableItem>({
         }}
         {...(inputGroup ? inputGroupItemProps : undefined)}
         {...mergeProps(
-          themeProps('typeahead', {size, status: status?.type}),
+          withFieldBox(themeProps('typeahead', {size, status: status?.type})),
           stylex.props(
             inputWrapperStyles.base,
             inputWrapperStyles.textField,

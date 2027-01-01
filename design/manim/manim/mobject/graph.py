@@ -35,7 +35,7 @@ from manim.mobject.geometry.line import Line
 from manim.mobject.mobject import Group, Mobject, override_animate
 from manim.mobject.text.tex_mobject import MathTex
 from manim.mobject.types.vectorized_mobject import VGroup
-from manim.utils.color import BLACK
+from manim.utils.color.manim_colors import BLACK
 
 
 class LayoutFunction(Protocol):
@@ -212,7 +212,7 @@ class LayoutFunction(Protocol):
                 )
                 self.add(graph)
 
-    - Sprial Layout: places vertices in a spiraling pattern
+    - Spiral Layout: places vertices in a spiraling pattern
 
     .. manim:: SpiralLayout
         :save_last_frame:

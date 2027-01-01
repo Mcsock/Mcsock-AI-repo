@@ -8,15 +8,28 @@
 
 <p align="center"><b>拿 Rust 移植版和它要取代的程式逐一比對。</b></p>
 
+<p align="center"><a href="https://rustanything.ai/zh-tw"><b>rustanything.ai</b></a> · <a href="https://rustanything.ai/zh-tw/docs/introduction/quick-start"><b>文件</b></a> · <a href="https://rustanything.ai/blog"><b>Blog</b></a> · <a href="https://rustanything.ai/pro"><b>Pro</b></a> · <a href="https://discord.gg/FXhUEA8eBR"><b>Discord</b></a></p>
+
 <p align="center">
 <a href="https://crates.io/crates/rust-anything"><img src="https://img.shields.io/crates/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=crates.io" alt="crates.io version"></a>
 <a href="https://www.npmjs.com/package/rust-anything"><img src="https://img.shields.io/npm/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=npm" alt="npm version"></a>
-<a href="https://github.com/erkamyaman/rust-anything/stargazers"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="GitHub stars"></a>
+<a href="https://github.com/erkamyaman/rust-anything"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="GitHub stars"></a>
 <a href="#授權條款"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat&colorA=111111&colorB=b34a1a" alt="MIT license"></a>
 <a href="../src"><img src="https://img.shields.io/badge/100%25-Rust-b34a1a?style=flat&colorA=111111&colorB=b34a1a" alt="100% Rust"></a>
 </p>
 
 Rust Anything 錄製一個程式的行為，把同樣的輸入在 Rust 上重播，並告訴你兩者哪裡不一樣。在本機執行，可搭配程式設計代理，也可以不用。不需要帳號，也沒有遙測。
+
+<p align="center">
+  <a href="https://rustanything.ai/docs/migrate/port-checker">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/port-checker/zh-tw-dark.svg">
+      <img src="assets/port-checker/zh-tw-light.svg" width="880" alt="你的程式碼在 Rust 裡會給出同樣的答案嗎？ 貼上一個函式. Python: round(2.5) = 2. Rust: 2.5_f64.round() = 3.">
+    </picture>
+  </a>
+</p>
+
+<p align="center">同樣免費：<a href="https://rustanything.ai/docs/migrate/speedup-calculator"><b>你的程式能快多少？</b></a> · <a href="https://rustanything.ai/docs/migrate/rewritten-in-rust"><b>244 個用 Rust 重寫的程式，以及結果如何</b></a></p>
 
 <table>
 <tr>
@@ -29,8 +42,8 @@ Rust Anything 錄製一個程式的行為，把同樣的輸入在 Rust 上重播
 <td width="33%" valign="top">
 <img src="assets/pro-mark.svg" width="44" height="44" alt=""><br>
 <b>Rust Anything Pro</b><br>
-值得改用 Rust 嗎？給出實際的加速範圍和每個計畫的 token 成本，另附 52 個遷移 skill。<br>
-<a href="https://rustanything.ai/pro">了解 Pro</a>
+你的程式碼值得改用 Rust 嗎？動手前先看實際的加速範圍和 token 成本，另附 52 個遷移 skill。每月 9 美元，或一次付 27 美元用 90 天。<br>
+<a href="https://rustanything.ai/pro">了解 Pro</a> · <a href="https://rustanything.ai/pro#speed-budget">免費試算工具</a>
 </td>
 <td width="33%" valign="top">
 <a href="https://github.com/erkamyaman/rustify"><img src="https://raw.githubusercontent.com/erkamyaman/rustify/main/assets/rustify.png" width="44" height="44" alt=""></a><br>
@@ -52,6 +65,10 @@ cargo install rust-anything
 rust-anything doctor
 rust-anything analyze .
 ```
+
+**Claude Code plugin:** `claude plugin install rust-anything --marketplace erkamyaman/rust-anything`
+
+**Codex plugin:** [rustanything.ai/docs/agents/codex](https://rustanything.ai/docs/agents/codex)
 
 `doctor` 會檢查你的工具。如果它只回報缺少代理設定，你仍然可以執行 `analyze`，並試試下面的範例。`analyze` [依執行時相依關係排列候選項目](how-it-works.md#reading-a-recommendation)並標出風險，不用模型，也不會改動你的程式碼。
 
@@ -133,6 +150,7 @@ Gate passed.
 | 你的問題 | 第一步 |
 | --- | --- |
 | 我的專案值得改用 Rust 嗎？ | 執行 `rust-anything worth-it . -- <your workload>`。它量測一次真實執行，並告訴你何時該保留原始程式。 |
+| 哪些行到了 Rust 會給出不同的答案？ | [貼上一個函式](https://rustanything.ai/docs/migrate/port-checker)就能看到，每一處都附上能看出差異的輸入。不需安裝，程式碼只留在你的瀏覽器裡。 |
 | 該先搬哪個模組？ | [閱讀遷移計畫](how-it-works.md#reading-a-recommendation)，來自 `rust-anything analyze .`。 |
 | 還沒寫 Rust 就能開始嗎？ | [擷取本機 HTTP 流量](#整個應用程式)。只有在使用合成資料時才儲存完整的請求與回應。 |
 | 兩個伺服器都回傳 200。回應有變嗎？ | [看一個被改過的標題如何讓重播失敗](https://rustanything.ai/verify#replay)，然後[執行同樣的檢查](../demo/real-world/json-server-rs/README.md#check-the-verifier)。 |
@@ -297,7 +315,7 @@ rust-anything 在你的電腦上執行。CLI、它的本機 MCP 伺服器和隨�
 <p align="center">
   由 <a href="https://github.com/erkamyaman">erKam Yaman</a> 在 Türkiye 🇹🇷 製作<br>
   X: <a href="https://x.com/RustAnything">@RustAnything</a> · <a href="https://x.com/erkamyaman_ng">@erkamyaman_ng</a><br>
-  我的另一個專案：<a href="https://github.com/erkamyaman/blood-native">Blood Native</a>，用 Blood 語言編寫的 iOS 和 Android 應用程式<br>
+  我的其他專案：<a href="https://github.com/erkamyaman/unslop-anything">Unslop</a>（修正一看就是 AI 做的介面）、<a href="https://github.com/erkamyaman/sleepytoken">sleepytoken</a>（在你睡覺時用掉剩餘的 AI token）、<a href="https://github.com/erkamyaman/safe-anything">safe-anything</a>（找出安全漏洞）和 <a href="https://github.com/erkamyaman/blood-native">Blood Native</a>（用 Blood 語言編寫的 iOS 和 Android 應用程式）<br>
   Rust Anything 免費且開源。如果它對你的工作有幫助，你的贊助能讓它持續發展。
 </p>
 
@@ -305,32 +323,15 @@ rust-anything 在你的電腦上執行。CLI、它的本機 MCP 伺服器和隨�
 
 <p align="center"><sub><b>Rust Anything 沒有任何幣或代幣。</b>任何推銷或販售這類東西的人都與本專案和我無關，請不要相信任何借用這些名稱的可疑東西。</sub></p>
 
-<p align="center">
-  <a href="https://coderabbit.link/er-kam">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/company-dark.svg">
-      <img src="assets/sponsors/company-light.svg" width="800" alt="企業贊助商：CodeRabbit">
-    </picture>
-  </a>
-</p>
+<!-- sponsors:start, made by scripts/sponsors.mjs -->
+
+<p align="center"><b>白金贊助商</b></p>
 
 <p align="center">
-  <a href="https://www.hydralabs.ai/pricing" rel="sponsored">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/hydralabs-dark.svg">
-      <img src="assets/sponsors/hydralabs-light.svg" width="800" alt="企業贊助商：HydraLabs">
-    </picture>
-  </a>
+  <a href="https://coderabbit.link/er-kam" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/coderabbit-dark.svg"><img src="assets/sponsors/wall/coderabbit-light.svg" width="360" alt="CodeRabbit"></picture></a>
 </p>
 
-<p align="center">
-  <a href="https://neon.com" rel="sponsored">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/neon-dark.svg">
-      <img src="assets/sponsors/neon-light.svg" width="800" alt="企業贊助商：Neon">
-    </picture>
-  </a>
-</p>
+<p align="center"><b>金牌贊助商</b></p>
 
 <div align="center">
 
@@ -341,31 +342,35 @@ Sponsored by **Exa**, the search engine for AI. [Try Exa Search →](<https://ex
 </div>
 
 <p align="center">
-  <a href="https://contextmode.ai">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/partner-dark.svg">
-      <img src="assets/sponsors/partner-light.svg" width="800" alt="Partner: Context Mode">
-    </picture>
-  </a>
+  <a href="https://www.hydralabs.ai/pricing" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/hydralabs-dark.svg"><img src="assets/sponsors/wall/hydralabs-light.svg" width="190" alt="HydraLabs"></picture></a>
+  <a href="https://neon.com" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/neon-dark.svg"><img src="assets/sponsors/wall/neon-light.svg" width="190" alt="Neon"></picture></a>
 </p>
 
-<p align="center">
-  <a href="https://www.atakdomain.com/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/domain-dark.svg">
-      <img src="assets/sponsors/domain-light.svg" width="800" alt="Domain sponsor: Atak Domain">
-    </picture>
-  </a>
-</p>
+<p align="center"><b>合作夥伴</b></p>
 
 <p align="center">
-  <a href="https://github.com/sponsors/erkamyaman">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sponsors-dark.svg">
-      <img src="assets/sponsors/sponsors-light.svg" width="800" alt="個人贊助商：Santosh Yadav、Hakan Soytürk、Ali Yilmaz、Ashley Hunter、Fatih Uzuntaş、bugrcvi、starwish.ing、omerrgoren, Azazel">
-    </picture>
-  </a>
+  <a href="https://contextmode.ai" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/context-mode-dark.svg"><img src="assets/sponsors/wall/context-mode-light.svg" width="190" alt="Context Mode"></picture></a>
 </p>
+
+<p align="center"><b>網域贊助商</b></p>
+
+<p align="center">
+  <a href="https://www.atakdomain.com/" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/atak-domain-dark.svg"><img src="assets/sponsors/wall/atak-domain-light.svg" width="190" alt="Atak Domain"></picture></a>
+</p>
+
+<p align="center"><b>個人贊助者</b></p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/people-dark.svg"><img src="assets/sponsors/wall/people-light.svg" width="800" alt="Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Fatih Uzuntaş, bugrcvi, Azazel, Poyraz Avsever, HyunJI"></picture></a>
+</p>
+
+<p align="center"><b>過往贊助者</b></p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/past-dark.svg"><img src="assets/sponsors/wall/past-light.svg" width="800" alt="Ashley Hunter, starwish.ing, omerrgoren"></picture></a>
+</p>
+
+<!-- sponsors:end -->
 
 <p align="center">
   <a href="https://github.com/sponsors/erkamyaman"><img src="https://img.shields.io/badge/%E6%88%90%E7%82%BA%E8%B4%8A%E5%8A%A9%E5%95%86-%E2%9D%A4-db61a2?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="成為贊助商"></a>

@@ -182,66 +182,16 @@
     // Remove a file when you fix it. Do not add files.
     {
       "files": [
-        "apps/www/registry/example/animated-circular-progress-bar-demo.tsx",
-        "apps/www/registry/example/magic-card-demo2.tsx",
-        "apps/www/registry/magicui/animated-grid-pattern.tsx",
         "apps/www/registry/magicui/dither.tsx",
-        "apps/www/registry/magicui/icon-cloud.tsx",
         "apps/www/registry/magicui/light-rays.tsx",
         "apps/www/registry/magicui/meteors.tsx",
-        "apps/www/registry/magicui/pixel-image.tsx",
         "apps/www/registry/magicui/terminal.tsx"
       ],
       "rules": { "react/set-state-in-effect": "off" }
     },
     {
-      "files": ["apps/www/registry/magicui/dia-text-reveal.tsx"],
-      "rules": { "react/exhaustive-deps": "off" }
-    },
-    {
-      "files": ["apps/www/registry/magicui/morphing-text.tsx"],
-      "rules": { "react/purity": "off" }
-    },
-    {
-      "files": ["apps/www/registry/magicui/lens.tsx"],
-      "rules": {
-        "jsx-a11y/no-noninteractive-element-interactions": "off",
-        "jsx-a11y/no-noninteractive-tabindex": "off"
-      }
-    },
-    {
-      "files": ["apps/www/registry/magicui/pixel-image.tsx"],
-      "rules": { "jsx-a11y/img-redundant-alt": "off" }
-    },
-    {
       "files": ["apps/www/registry/magicui/video-text.tsx"],
       "rules": { "jsx-a11y/media-has-caption": "off" }
-    },
-    {
-      "files": ["apps/www/registry/magicui/meteors.tsx"],
-      "rules": { "unicorn/no-useless-spread": "off" }
-    },
-    {
-      "files": ["apps/www/registry/magicui/code-comparison.tsx"],
-      "rules": { "typescript/no-floating-promises": "off" }
-    },
-    {
-      "files": [
-        "apps/www/registry/magicui/animated-theme-toggler.tsx",
-        "apps/www/registry/magicui/confetti.tsx"
-      ],
-      "rules": { "typescript/no-misused-promises": "off" }
-    },
-    {
-      "files": [
-        "apps/www/registry/example/shimmer-button-jackpot.tsx",
-        "apps/www/registry/magicui/text-animate.tsx"
-      ],
-      "rules": { "typescript/no-misused-spread": "off" }
-    },
-    {
-      "files": ["apps/www/registry/magicui/tweet-card.tsx"],
-      "rules": { "typescript/switch-exhaustiveness-check": "off" }
     }
   ]
 }

@@ -1438,6 +1438,7 @@ fn complete_scenario(case: &Value) -> bool {
 }
 
 pub fn recorded_summaries(graphs: &[Graph], recorded: &str) -> Vec<Summary> {
+    let recorded = crate::lang::without_bom(recorded);
     let mut by_language = HashMap::new();
     graphs
         .iter()
@@ -2461,6 +2462,28 @@ mod tests {
     }
 
     #[test]
+    fn a_recording_saved_with_a_utf8_bom_still_counts_its_scenarios() {
+        let graph = explore_lru(
+            &[1],
+            &["a"],
+            Bounds {
+                states: 1,
+                depth: 0,
+            },
+        );
+        let lines: Vec<String> = simulate(&graph.scenarios())
+            .into_iter()
+            .flatten()
+            .map(|line| line.to_string())
+            .collect();
+        let with_bom = format!("\u{feff}{}", lines.join("\n"));
+        assert_eq!(
+            recorded_summaries(std::slice::from_ref(&graph), &with_bom)[0].missing,
+            0
+        );
+    }
+
+    #[test]
     fn summary_uses_the_same_python_input_identity_as_read_back() {
         let mut graph = explore_lru(
             &[1],
@@ -2935,6 +2958,7 @@ mod tests {
                 },
             ],
             blocker: None,
+            made_by: None,
         };
         let d = domain(&class, &[], None, &[], &Values::default());
         assert_eq!(
@@ -3009,6 +3033,7 @@ mod tests {
             }],
             methods: Vec::new(),
             blocker: None,
+            made_by: None,
         };
         let fresh: Vec<Vec<Value>> = a.floats.iter().map(|f| vec![json!(f)]).collect();
         assert_eq!(domain(&class, &[], None, &[], &a).ctors, fresh);
@@ -3036,6 +3061,7 @@ mod tests {
                 ..Default::default()
             }],
             blocker: None,
+            made_by: None,
         }];
         std::fs::write(
             dir.join(SETTINGS),
@@ -3070,6 +3096,7 @@ mod tests {
             constructor: Vec::new(),
             methods: Vec::new(),
             blocker: None,
+            made_by: None,
         }];
         std::fs::write(
             dir.join(SETTINGS),

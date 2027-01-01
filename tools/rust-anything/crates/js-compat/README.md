@@ -8,7 +8,9 @@ with its tests and its oracles, so the next port starts from it.
 
 Strings are UTF-16 code units (`Vec<u16>`, `&[u16]`) everywhere, as JS indexes them: a lone
 surrogate survives every function. Numbers are `f64`, a `Date` is its time value (`f64`, NaN when
-invalid), and errors carry the JS constructor name and V8's message.
+invalid), and errors carry the JS constructor name and V8's message. For `BigInt(s)`, V8 shows
+the first 1000 UTF-16 code units of a longer invalid input followed by `…`. If that cuts a
+surrogate pair in two, the Rust error string shows the lone surrogate as U+FFFD.
 
 ## Modules
 
@@ -27,6 +29,10 @@ Known differences from V8 are written at the top of each module: the regex engin
 four V8 13.6 bugs with `(?i:...)` it does not copy, where its backtracking stack runs out)
 in `src/jsre/mod.rs`; the time zones' (V8's offset cache) in `src/tz.rs`.`json::sort` is a port of V8's TimSort: the oracle test covers comparators that return `NaN` and
 comparators that contradict themselves, below and above 64 elements.
+
+On Windows, `tz` reads a zone name or a fixed GMT offset from `TZ`, falling back to UTC when
+it is missing or unknown. As in Node on Windows, `GMT+05:30` is east of UTC and the named zone
+`Etc/GMT+5` is west of UTC.
 
 `tz` reads the C library's zone names on Unix (`tzset`, `localtime_r`) with `unsafe`; it is the
 only `unsafe` in the crate.

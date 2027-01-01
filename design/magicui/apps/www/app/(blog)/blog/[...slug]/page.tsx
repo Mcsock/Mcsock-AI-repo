@@ -12,6 +12,7 @@ import { absoluteUrl, calculateReadingTime, formatDate } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import { buttonVariants } from "@/components/ui/button"
 import { MobileTOC } from "@/components/blog/mobile-toc"
+import { RelatedComponents } from "@/components/blog/related-components"
 import { BlogTableOfContents } from "@/components/blog/table-of-contents"
 import { SidebarCTA } from "@/components/sidebar-cta"
 
@@ -53,6 +54,7 @@ export async function generateMetadata({
   return {
     title: `${doc.title} | ${siteConfig.name}`,
     description: doc.description,
+    alternates: { canonical: page.url },
     openGraph: {
       title: doc.title,
       description: doc.description,
@@ -114,7 +116,6 @@ export default async function BlogPage({ params }: PageProps) {
     description: doc.description,
     url: absoluteUrl(page.url),
     datePublished: doc.publishedOn,
-    dateModified: doc.publishedOn,
     author: {
       "@type": "Person",
       name: doc.author ?? "Magic UI Team",
@@ -244,6 +245,7 @@ export default async function BlogPage({ params }: PageProps) {
           <div className="grid grid-cols-1 gap-x-1 lg:grid-cols-7">
             <div className="article-content col-span-5 p-5 lg:p-10">
               <MDX components={mdxComponents} />
+              <RelatedComponents slug={page.slugs.join("/")} />
             </div>
             <div className="text-primary sticky top-16 col-span-2 hidden h-fit w-full flex-col items-start justify-start p-5 lg:flex">
               <BlogTableOfContents />

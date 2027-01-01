@@ -11,6 +11,85 @@ const NOT_FOUND: [&str; 5] = [
     "failed to open stream",
 ];
 
+/// The path named by a JVM/.NET/PowerShell missing-file diagnostic, if the diagnostic has the
+/// structure those runtimes use. JVM names the file after a dotted `NoSuchFileException:` (an
+/// optional reason follows a colon); .NET and PowerShell put it in quotes after their phrase.
+/// Anything else (a filename that merely contains such words) is left to the generic scan.
+fn named_after_phrase(line: &str) -> Option<String> {
+    // The phrases are ASCII; a full Unicode lowercase can change byte lengths and make the
+    // offset below land inside a character.
+    let lower = line.to_ascii_lowercase();
+    const JVM: &str = "nosuchfileexception";
+    let mut from = 0;
+    while let Some(found) = lower[from..].find(JVM) {
+        let at = from + found;
+        from = at + JVM.len();
+        if at == 0 || !lower[..at].ends_with('.') {
+            continue;
+        }
+        let rest = &line[at + JVM.len()..];
+        let Some((_, after)) = rest.split_once(':') else {
+            continue;
+        };
+        let mut name = after.trim();
+        // `config: No such file or directory`: a reason follows the filename's own colon.
+        let after_lower = name.to_ascii_lowercase();
+        if let Some(cut) = NOT_FOUND
+            .iter()
+            .filter_map(|phrase| after_lower.find(phrase))
+            .min()
+            && name[..cut].ends_with(": ")
+        {
+            name = name[..cut - 2].trim();
+        }
+        if !name.is_empty()
+            && let Some(path) = as_path(name)
+        {
+            return Some(path);
+        }
+        break;
+    }
+    for phrase in [
+        "could not find file",
+        "could not find a part",
+        "cannot find path",
+    ] {
+        let Some(at) = lower.find(phrase) else {
+            continue;
+        };
+        let rest = &line[at + phrase.len()..];
+        if let Some((inner, _)) = quoted_token(rest)
+            && let Some(path) = as_path(inner.trim())
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// The first `'...'`, `"..."` or `` `...` `` token in `text`, whatever its content.
+fn quoted_token(text: &str) -> Option<(&str, &str)> {
+    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let mut at = 0;
+    while let Some(found) = text[at..].find(['\'', '"', '`']) {
+        let open = at + found;
+        at = open + 1;
+        if word(text[..open].chars().next_back()) {
+            continue;
+        }
+        let quote = &text[open..at];
+        let close = text[at..]
+            .match_indices(quote)
+            .map(|(i, _)| at + i)
+            .find(|close| !word(text[close + 1..].chars().next()));
+        let Some(close) = close else {
+            continue;
+        };
+        return Some((&text[at..close], &text[close + 1..]));
+    }
+    None
+}
+
 const SHOWN: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -81,11 +160,30 @@ fn named_paths(error: &str, run: &[String]) -> BTreeSet<String> {
     );
     let mut found = BTreeSet::new();
     for line in lines {
-        let lower = line.to_lowercase();
+        let lower = line.to_ascii_lowercase();
+        if let Some(path) = named_after_phrase(line)
+            && !own.contains(path.as_str())
+        {
+            found.insert(path);
+        }
         let not_found = NOT_FOUND.iter().any(|phrase| lower.contains(phrase));
+        // The .NET/PowerShell phrases hold ordinary words (`could not find file`); on a line
+        // that uses one, those words are not filenames. A line without such a phrase keeps
+        // the generic scan, where a file may legitimately be named `file` or `path`.
+        let phrase_words: Vec<&str> = [
+            "could not find file",
+            "could not find a part",
+            "cannot find path",
+        ]
+        .iter()
+        .filter(|phrase| lower.contains(*phrase))
+        .flat_map(|phrase| phrase.split(' '))
+        .collect();
         for word in quoted(line).into_iter().chain(words(line)) {
             if let Some(path) = as_path(word)
-                && (not_found || path.contains('/') || path.contains('.'))
+                && ((not_found && !phrase_words.contains(&path.as_str()))
+                    || path.contains('/')
+                    || path.contains('.'))
                 && !own.contains(path.as_str())
             {
                 found.insert(path);
@@ -322,6 +420,39 @@ mod tests {
     }
 
     #[test]
+    fn a_bare_file_missing_is_named_by_jvm_dotnet_and_powershell_errors() {
+        let run = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        for (words, error, path) in [
+            (
+                run(&["java", "-cp", "app", "App"]),
+                "Exception in thread \"main\" java.nio.file.NoSuchFileException: config",
+                "config",
+            ),
+            (
+                run(&["dotnet", "run"]),
+                "Unhandled exception. System.IO.FileNotFoundException: Could not find file 'config'.",
+                "config",
+            ),
+            (
+                run(&["dotnet", "run"]),
+                "Unhandled exception. System.IO.DirectoryNotFoundException: Could not find a part of the path 'config'.",
+                "config",
+            ),
+            (
+                run(&["pwsh", "-File", "script.ps1"]),
+                "Get-Content : Cannot find path 'config' because it does not exist.",
+                "config",
+            ),
+        ] {
+            let found = named_paths(error, &words);
+            assert!(
+                found.contains(path),
+                "{error}: path {path} not named in {found:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_file_the_case_had_is_not_missing() {
         let repo = std::env::temp_dir().join(format!("ra-fresh-missing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&repo);
@@ -347,5 +478,86 @@ mod tests {
         assert_eq!(with, None);
         assert_eq!(folder, None);
         assert!(whole.iter().all(Option::is_some), "{whole:?}");
+    }
+
+    #[test]
+    fn only_the_named_path_is_taken_from_jvm_dotnet_and_powershell_errors() {
+        for error in [
+            "\u{130}\u{130}: Could not find file 'config'.",
+            "Exception in thread \"main\" java.nio.file.NoSuchFileException: config",
+            "System.IO.FileNotFoundException: Could not find file 'config'.",
+            "System.IO.DirectoryNotFoundException: Could not find a part of the path 'config'.",
+            "Get-Content : Cannot find path 'config' because it does not exist.",
+        ] {
+            let got = named_paths(error, &["app".to_string()]);
+            assert!(got.contains("config"), "{error}: {got:?}");
+            assert!(
+                !got.contains("file") && !got.contains("path"),
+                "{error}: {got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_dotted_path_after_a_named_phrase_is_still_read() {
+        let got = named_paths("Could not find file data/items.dat", &["app".to_string()]);
+        assert!(got.contains("data/items.dat"), "{got:?}");
+    }
+
+    #[test]
+    fn a_jvm_missing_file_with_spaces_is_named_in_full() {
+        let got = named_paths(
+            "Exception in thread \"main\" java.nio.file.NoSuchFileException: my config",
+            &["app".to_string()],
+        );
+        assert!(got.contains("my config"), "{got:?}");
+        assert!(!got.contains("my"), "{got:?}");
+    }
+
+    #[test]
+    fn a_file_named_nosuchfileexception_keeps_the_generic_handling() {
+        let got = named_paths(
+            "cat: nosuchfileexception: No such file or directory",
+            &["x".to_string()],
+        );
+        assert!(got.contains("nosuchfileexception"), "{got:?}");
+    }
+    #[test]
+    fn a_jvm_reason_after_the_filename_is_not_part_of_the_name() {
+        let got = named_paths(
+            "Exception in thread \"main\" java.nio.file.NoSuchFileException: config: No such file or directory",
+            &["app".to_string()],
+        );
+        assert!(got.contains("config"), "{got:?}");
+        assert!(!got.iter().any(|p| p.contains("No such file")), "{got:?}");
+    }
+
+    #[test]
+    fn a_filename_holding_a_phrase_keeps_the_generic_handling() {
+        let got = named_paths(
+            "tool: could not find file data: No such file or directory",
+            &["x".to_string()],
+        );
+        assert!(got.contains("data"), "{got:?}");
+        assert!(!got.contains("file") && !got.contains("path"), "{got:?}");
+    }
+
+    #[test]
+    fn a_jvm_filename_with_a_colon_is_not_cut_without_a_reason_separator() {
+        let got = named_paths(
+            "Exception in thread \"main\" java.nio.file.NoSuchFileException: config:enoent",
+            &["app".to_string()],
+        );
+        assert!(got.contains("config:enoent"), "{got:?}");
+        assert!(!got.contains("config"), "{got:?}");
+    }
+
+    #[test]
+    fn a_generic_file_named_file_or_path_is_still_reported() {
+        for name in ["file", "path"] {
+            let error = format!("cat: {name}: No such file or directory");
+            let got = named_paths(&error, &["x".to_string()]);
+            assert!(got.contains(name), "{error}: {got:?}");
+        }
     }
 }

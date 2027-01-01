@@ -687,6 +687,37 @@ fn manifest_changes(before: &Snapshot, now: &Snapshot, out: &mut Vec<Change>) {
             &json!([tolerance, new.float_tolerance]),
         ));
     }
+    for proof in &new.proved_dependencies {
+        match old.and_then(|m| {
+            m.proved_dependencies
+                .iter()
+                .find(|before| before.name == proof.name)
+        }) {
+            None => out.push(change(
+                format!("{MANIFEST}: proved dependency `{}` is new", proof.name),
+                &json!(proof),
+            )),
+            Some(before) if before.evidence != proof.evidence => {
+                let pin = (before.source_id != proof.source_id).then_some(" and source_id");
+                out.push(change(
+                    format!(
+                        "{MANIFEST}: proved dependency `{}` changed evidence{}",
+                        proof.name,
+                        pin.unwrap_or_default()
+                    ),
+                    &json!([before, proof]),
+                ));
+            }
+            Some(before) if before.source_id != proof.source_id => out.push(change(
+                format!(
+                    "{MANIFEST}: proved dependency `{}` changed source_id",
+                    proof.name
+                ),
+                &json!([before, proof]),
+            )),
+            Some(_) => {}
+        }
+    }
     for (on, what) in [
         (
             new.ignore_key_order && !old.is_some_and(|m| m.ignore_key_order),
@@ -1007,15 +1038,20 @@ fn changes(before: &Snapshot, now: &Snapshot) -> Vec<Change> {
     out
 }
 
-fn surroundings(before: &Snapshot, now: &Snapshot) -> Vec<Change> {
+fn surroundings(
+    before: &Snapshot,
+    now: &Snapshot,
+    unchanged: impl Fn(&str) -> bool,
+) -> Vec<Change> {
     let mut out = Vec::new();
-    if let (Some(was), Some(is)) = (&before.original, &now.original)
-        && was != is
-    {
+    if let (Some(was), Some(is)) = (&before.original, &now.original) {
         let names: BTreeSet<_> = was.keys().chain(is.keys()).collect();
         let differ: Vec<_> = names
             .into_iter()
-            .filter(|f| was.get(*f) != is.get(*f))
+            .filter(|f| match (was.get(*f), is.get(*f)) {
+                (None, Some(_)) => !unchanged(f),
+                (was, is) => was != is,
+            })
             .map(String::as_str)
             .collect();
         const SHOWN: usize = 5;
@@ -1023,10 +1059,12 @@ fn surroundings(before: &Snapshot, now: &Snapshot) -> Vec<Change> {
         if differ.len() > SHOWN {
             shown.push_str(&format!(" and {} more", differ.len() - SHOWN));
         }
-        out.push(change(
-            format!("the original changed: {shown}"),
-            &json!([was, is]),
-        ));
+        if !differ.is_empty() {
+            out.push(change(
+                format!("the original changed: {shown}"),
+                &json!([was, is]),
+            ));
+        }
     }
     let keys: BTreeSet<_> = before.cargo.keys().chain(now.cargo.keys()).collect();
     for key in keys {
@@ -1403,7 +1441,15 @@ fn compare(crate_dir: &Path, base: &str) -> Result<Comparison> {
         .with_context(|| format!("the crate as it was in {base}"))?;
     let mut changes = changes(&before, &now);
     if there.is_some() {
-        changes.extend(surroundings(&before, &now));
+        let unchanged = |file: &str| {
+            let path = gate::lexical(&root.join(file));
+            path.strip_prefix(&repo).is_ok_and(|path| {
+                let path = slashed(path);
+                git(&repo, &["cat-file", "-e", &format!("{commit}:{path}")]).is_ok()
+                    && diff_since(&repo, &commit, &path).is_ok_and(|diff| diff.is_empty())
+            })
+        };
+        changes.extend(surroundings(&before, &now, unchanged));
         if before.original.is_none() || now.original.is_none() {
             changes.extend(original_differs(&repo, &commit, &root, manifest.as_ref())?);
         }
@@ -1429,8 +1475,18 @@ fn original_differs(
     }) else {
         return Ok(None);
     };
-    let spec = format!(":(top,literal){unit}");
-    let diff = git(
+    let diff = diff_since(repo, commit, &unit)?;
+    Ok((!diff.is_empty()).then(|| {
+        change(
+            format!("the original changed: {unit}"),
+            &json!(sha256_hex(&diff)),
+        )
+    }))
+}
+
+fn diff_since(repo: &Path, commit: &str, path: &str) -> Result<Vec<u8>> {
+    let spec = format!(":(top,literal){path}");
+    git(
         repo,
         &[
             "diff",
@@ -1441,13 +1497,7 @@ fn original_differs(
             "--",
             &spec,
         ],
-    )?;
-    Ok((!diff.is_empty()).then(|| {
-        change(
-            format!("the original changed: {unit}"),
-            &json!(sha256_hex(&diff)),
-        )
-    }))
+    )
 }
 
 pub(crate) fn check(
@@ -1718,6 +1768,14 @@ mod tests {
                 "known-failures.txt: 1 new entry for `f`",
             ),
             ((MANIFEST, edited(|m| m["float_tolerance"] = json!(0.1))), "float tolerance is larger, none -> 0.1"),
+            (
+                (MANIFEST, edited(|m| m["proved_dependencies"] = json!([{
+                    "name": "core-lib",
+                    "evidence": "tests/core.rs::matches",
+                    "source_id": "a".repeat(64),
+                }]))),
+                "proved dependency `core-lib` is new",
+            ),
             ((MANIFEST, edited(|m| m["ignore_key_order"] = json!(true))), "key order is now ignored"),
             ((MANIFEST, edited(|m| m["messages"] = json!(false))), "error messages are no longer compared"),
             ((MANIFEST, edited(|m| m["no_messages"] = json!(true))), "error text is now ignored"),
@@ -1886,6 +1944,83 @@ mod tests {
             assert!(!found.detail.contains("secret"), "{}", found.detail);
             assert!(opts.trust.reviewed.is_none());
         }
+    }
+
+    #[test]
+    fn proof_edits_need_the_same_owner_acceptance_as_other_weaker_checks() {
+        let proof = |name: &str, evidence: &str, source: char| {
+            json!({
+                "name": name,
+                "evidence": evidence,
+                "source_id": source.to_string().repeat(64),
+            })
+        };
+        for (label, changed, expected) in [
+            (
+                "name",
+                proof("renamed-core", "tests/core.rs::matches", 'a'),
+                "proved dependency `renamed-core` is new",
+            ),
+            (
+                "evidence",
+                proof("core-lib", "tests/core.rs::covers_more", 'a'),
+                "proved dependency `core-lib` changed evidence",
+            ),
+            (
+                "source pin",
+                proof("core-lib", "tests/core.rs::matches", 'b'),
+                "proved dependency `core-lib` changed source_id",
+            ),
+        ] {
+            let repo = Repo::new();
+            repo.put(
+                MANIFEST,
+                &edited(|m| {
+                    m["proved_dependencies"] =
+                        json!([proof("core-lib", "tests/core.rs::matches", 'a')]);
+                }),
+            );
+            repo.commit();
+            repo.put(
+                MANIFEST,
+                &edited(|m| m["proved_dependencies"] = json!([changed])),
+            );
+
+            let (found, opts, _) = repo.check("main", &[]);
+            assert!(!found.passed, "{label}: {}", found.detail);
+            assert!(found.detail.contains(expected), "{label}: {}", found.detail);
+            assert!(opts.trust.reviewed.is_none());
+            let digest = digest_in(&found.detail);
+            let (accepted, opts, notes) = repo.check("main", std::slice::from_ref(&digest));
+            assert!(accepted.passed, "{label}: {}", accepted.detail);
+            assert!(opts.trust.reviewed.is_some());
+            assert!(
+                notes[0].contains(&digest) && notes[0].contains(expected),
+                "{label}: {notes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn removing_a_proved_dependency_is_not_a_weaker_check() {
+        let repo = Repo::new();
+        repo.put(
+            MANIFEST,
+            &edited(|m| {
+                m["proved_dependencies"] = json!([{
+                    "name": "core-lib",
+                    "evidence": "tests/core.rs::matches",
+                    "source_id": "a".repeat(64),
+                }]);
+            }),
+        );
+        repo.commit();
+        repo.put(MANIFEST, &edited(|m| m["proved_dependencies"] = json!([])));
+
+        let (found, opts, notes) = repo.check("main", &[]);
+        assert!(found.passed, "{}", found.detail);
+        assert!(opts.trust.reviewed.is_some());
+        assert!(notes.is_empty(), "{notes:?}");
     }
 
     #[test]
@@ -2226,6 +2361,38 @@ mod tests {
             !found.passed && found.detail.contains("the original changed: src/a.ts"),
             "{}",
             found.detail
+        );
+    }
+
+    #[test]
+    fn a_file_the_recording_names_only_now_is_compared_with_the_commit() {
+        let repo = Repo::new();
+        repo.write("src/b.ts", "export const limit = 3\n");
+        repo.commit();
+        let named = |file: &str| {
+            repo.put(
+                RECORDED_FROM,
+                &recorded_from(|r| r["file_sha256"][file] = json!("bb")),
+            );
+            repo.check("main", &[]).0
+        };
+        let known = named("src/b.ts");
+        assert!(known.passed, "{}", known.detail);
+
+        repo.write("src/b.ts", "export const limit = 4\n");
+        let edited = named("src/b.ts");
+        assert!(
+            !edited.passed && edited.detail.contains("the original changed: src/b.ts"),
+            "{}",
+            edited.detail
+        );
+
+        repo.write("src/c.ts", "export const more = 1\n");
+        let new = named("src/c.ts");
+        assert!(
+            !new.passed && new.detail.contains("the original changed: src/c.ts"),
+            "{}",
+            new.detail
         );
     }
 

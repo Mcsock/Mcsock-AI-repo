@@ -1,6 +1,7 @@
 import os
 import warnings
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import onnxruntime as ort
@@ -8,17 +9,22 @@ from PIL import Image
 from PIL.Image import Image as PILImage
 
 # A provider name, or a (name, options) pair, as onnxruntime takes them.
-Provider = Union[str, Tuple[str, Dict[str, Any]]]
+Provider = str | tuple[str, dict[str, Any]]
+
+# Below this peak probability, the model found no subject in the image.
+MIN_SUBJECT_PROBABILITY = 0.1
 
 
 class BaseSession:
     """This is a base class for managing a session with a machine learning model."""
 
-    def __init__(self, model_name: str, sess_opts: ort.SessionOptions, *args, **kwargs):
+    def __init__(
+        self, model_name: str, sess_opts: ort.SessionOptions, *args: Any, **kwargs: Any
+    ) -> None:
         """Initialize an instance of the BaseSession class."""
         self.model_name = model_name
 
-        providers = self._select_providers(kwargs)
+        providers = self._select_providers(kwargs, sess_opts)
 
         self.inner_session = ort.InferenceSession(
             str(self.__class__.download_models(*args, **kwargs)),
@@ -29,11 +35,17 @@ class BaseSession:
         self._warn_on_provider_fallback(providers)
 
     @staticmethod
-    def _select_providers(kwargs: Dict) -> List[Provider]:
+    def _select_providers(
+        kwargs: dict[str, Any], sess_opts: ort.SessionOptions | None = None
+    ) -> list[Provider]:
         """Pop the caller's `providers` list, or pick the best one available.
 
         onnxruntime runs on CPU alone when no providers are passed, even when a
         GPU provider is installed, so every InferenceSession needs this list.
+
+        The exception is when `sess_opts` already chooses the providers, for
+        example with `set_provider_selection_policy()`. A list passed here
+        would override that choice, so the result is empty.
         """
         if "providers" in kwargs and isinstance(kwargs["providers"], list):
             # onnxruntime only takes (name, options) as a tuple, but JSON from
@@ -41,6 +53,11 @@ class BaseSession:
             return [
                 tuple(p) if isinstance(p, list) else p for p in kwargs.pop("providers")
             ]
+
+        # onnxruntime 1.22 has no `has_providers`.
+        has_providers = getattr(sess_opts, "has_providers", None)
+        if has_providers is not None and has_providers():
+            return []
 
         device_type = ort.get_device()
         if (
@@ -58,12 +75,12 @@ class BaseSession:
         return ["CPUExecutionProvider"]
 
     @staticmethod
-    def _accelerated_providers(providers: Sequence[Provider]) -> List[str]:
+    def _accelerated_providers(providers: Sequence[Provider]) -> list[str]:
         names = [p if isinstance(p, str) else p[0] for p in providers]
         return [name for name in names if name != "CPUExecutionProvider"]
 
     def _warn_on_provider_fallback(
-        self, requested: Sequence[Provider], sessions: Optional[Sequence[Any]] = None
+        self, requested: Sequence[Provider], sessions: Sequence[Any] | None = None
     ) -> None:
         """Warn when an accelerator was asked for but a session runs on CPU.
 
@@ -105,12 +122,12 @@ class BaseSession:
     def normalize(
         self,
         img: PILImage,
-        mean: Tuple[float, float, float],
-        std: Tuple[float, float, float],
-        size: Tuple[int, int],
-        *args,
-        **kwargs,
-    ) -> Dict[str, np.ndarray]:
+        mean: tuple[float, float, float],
+        std: tuple[float, float, float],
+        size: tuple[int, int],
+        *args: Any,
+        **kwargs: Any,
+    ) -> dict[str, np.ndarray]:
         im = img.convert("RGB").resize(size, Image.Resampling.LANCZOS)
 
         pixels = np.asarray(im)
@@ -122,11 +139,34 @@ class BaseSession:
             tensor[0, c] = lookup[pixels[:, :, c]]
         return {self.inner_session.get_inputs()[0].name: tensor}
 
-    def predict(self, img: PILImage, *args, **kwargs) -> List[PILImage]:
+    @staticmethod
+    def stretch_probabilities(pred: np.ndarray) -> np.ndarray:
+        """Stretch a map of 0 to 1 probabilities to the full range.
+
+        A map that is close to 0 everywhere means that the model found no
+        subject. It is returned as it is: stretching it would turn noise into
+        an opaque mask. Negative values are not probabilities (a custom model
+        may return logits), so stretch them whenever the range is nonzero.
+        """
+        ma = np.max(pred)
+        mi = np.min(pred)
+
+        if mi >= 0 and ma < MIN_SUBJECT_PROBABILITY:
+            return pred
+
+        # A constant map has no range to stretch. Keep its probability and
+        # bound custom model outputs before converting to an 8-bit mask.
+        if ma == mi:
+            return pred.clip(0, 1)
+
+        stretched: np.ndarray = (pred - mi) / (ma - mi)
+        return stretched
+
+    def predict(self, img: PILImage, *args: Any, **kwargs: Any) -> list[PILImage]:
         raise NotImplementedError
 
     @classmethod
-    def is_local(cls, *args, **kwargs) -> bool:
+    def is_local(cls, *args: Any, **kwargs: Any) -> bool:
         """Whether inference runs on this machine.
 
         Return False for sessions that send the image to a remote service, so
@@ -135,7 +175,7 @@ class BaseSession:
         return True
 
     @classmethod
-    def requires_credentials(cls, *args, **kwargs) -> bool:
+    def requires_credentials(cls, *args: Any, **kwargs: Any) -> bool:
         """Whether constructing this session needs a credential.
 
         Sessions that return True cannot be instantiated from a bare model name,
@@ -145,7 +185,7 @@ class BaseSession:
         return False
 
     @classmethod
-    def has_usage_cost(cls, *args, **kwargs) -> bool:
+    def has_usage_cost(cls, *args: Any, **kwargs: Any) -> bool:
         """Whether each prediction bills the user.
 
         Batch entry points should warn before spending on a large run.
@@ -153,11 +193,11 @@ class BaseSession:
         return False
 
     @classmethod
-    def checksum_disabled(cls, *args, **kwargs):
+    def checksum_disabled(cls, *args: Any, **kwargs: Any) -> bool:
         return os.getenv("MODEL_CHECKSUM_DISABLED", None) is not None
 
     @classmethod
-    def legacy_home(cls, *args, **kwargs):
+    def legacy_home(cls, *args: Any, **kwargs: Any) -> str:
         """The pre-0.0.0 flat model directory, kept for reading only.
 
         Models used to live directly in `~/.u2net`, whatever their architecture.
@@ -171,7 +211,7 @@ class BaseSession:
         )
 
     @classmethod
-    def rembg_home(cls, *args, **kwargs):
+    def rembg_home(cls, *args: Any, **kwargs: Any) -> str:
         """Root directory for rembg data.
 
         `U2NET_HOME` still wins when set, so anyone who already points it at a
@@ -186,7 +226,7 @@ class BaseSession:
         return os.path.expanduser(os.getenv("REMBG_HOME", default))
 
     @classmethod
-    def u2net_home(cls, *args, **kwargs):
+    def u2net_home(cls, *args: Any, **kwargs: Any) -> str:
         """Deprecated alias for `rembg_home`.
 
         Kept because third-party code calls it. New code should use
@@ -195,14 +235,14 @@ class BaseSession:
         return cls.rembg_home(*args, **kwargs)
 
     @classmethod
-    def model_dir(cls, *args, **kwargs):
+    def model_dir(cls, *args: Any, **kwargs: Any) -> str:
         """Directory holding this model's files: `<home>/models/<name>`."""
         return os.path.join(
             cls.rembg_home(*args, **kwargs), "models", cls.name(*args, **kwargs)
         )
 
     @classmethod
-    def resolve_existing(cls, fname, *args, **kwargs):
+    def resolve_existing(cls, fname: str, *args: Any, **kwargs: Any) -> str | None:
         """Return an already-downloaded copy of `fname`, or None.
 
         Looks in the per-model directory first, then in the old flat layout, so
@@ -221,7 +261,7 @@ class BaseSession:
         return None
 
     @classmethod
-    def validate_model_path(cls, *args, **kwargs):
+    def validate_model_path(cls, *args: Any, **kwargs: Any) -> str:
         """Resolve the caller's `model_path`, refusing anything outside the
         model directories.
 
@@ -234,7 +274,7 @@ class BaseSession:
 
         # realpath, not abspath: a symlink inside the models directory must not
         # be able to point the check at a file outside it.
-        abs_path = os.path.realpath(os.path.expanduser(model_path))
+        abs_path: str = os.path.realpath(os.path.expanduser(model_path))
 
         allowed = [
             os.path.realpath(cls.rembg_home(*args, **kwargs)),
@@ -250,9 +290,9 @@ class BaseSession:
         )
 
     @classmethod
-    def download_models(cls, *args, **kwargs):
+    def download_models(cls, *args: Any, **kwargs: Any) -> str | tuple[str, str]:
         raise NotImplementedError
 
     @classmethod
-    def name(cls, *args, **kwargs):
+    def name(cls, *args: Any, **kwargs: Any) -> str:
         raise NotImplementedError

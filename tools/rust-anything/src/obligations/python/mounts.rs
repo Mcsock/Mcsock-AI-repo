@@ -105,6 +105,7 @@ pub(super) struct State {
     used: BTreeSet<String>,
     /// The sites reported no matter what.
     sites: Vec<(u32, String)>,
+    foreign: BTreeSet<String>,
 }
 
 impl State {
@@ -547,11 +548,14 @@ impl<'t> Ctx<'t> {
         }
         let mut calls = Vec::new();
         let mut assignments = Vec::new();
+        let mut aliases = Vec::new();
         syntax::walk(self.root, |node| match node.kind() {
             "call" => calls.push(node),
             "assignment" | "augmented_assignment" => assignments.push(node),
+            "as_pattern" => aliases.push(node),
             _ => {}
         });
+        self.mounts.foreign = self.foreign_names(&assignments, &aliases);
         // The containers: each constructor call, under the name that receives it or its identity.
         let mut counts: HashMap<String, usize> = HashMap::new();
         let mut assigned: HashMap<usize, String> = HashMap::new();
@@ -809,6 +813,45 @@ impl<'t> Ctx<'t> {
         }
     }
 
+    fn foreign_names(&self, assignments: &[Node<'t>], aliases: &[Node<'t>]) -> BTreeSet<String> {
+        let assigned = assignments.iter().map(|a| {
+            (
+                a.child_by_field_name("left"),
+                a.child_by_field_name("right"),
+            )
+        });
+        let aliased = aliases.iter().map(|a| {
+            let target = a.child_by_field_name("alias");
+            (
+                target.and_then(|t| named_children(t).into_iter().next()),
+                named_children(*a).into_iter().next(),
+            )
+        });
+        let mut names: BTreeMap<String, bool> = BTreeMap::new();
+        for (name, value) in assigned.chain(aliased) {
+            if let Some(k) = name.and_then(|n| self.var_key(n)) {
+                *names.entry(k).or_insert(true) &= value.is_some_and(|v| self.proven_other(v));
+            }
+        }
+        names
+            .into_iter()
+            .filter_map(|(k, foreign)| foreign.then_some(k))
+            .collect()
+    }
+
+    fn may_mount(&self, receiver: Node<'t>, path: Option<Node<'t>>) -> bool {
+        let rooted = match self.piece(path) {
+            Some(Piece::Literal(p)) => p.is_empty() || p.starts_with('/'),
+            _ => true,
+        };
+        rooted
+            && ["starlette", "fastapi"].iter().any(|m| self.imports.has(m))
+            && !self.proven_other(receiver)
+            && !self
+                .var_key(receiver)
+                .is_some_and(|k| self.mounts.foreign.contains(&k))
+    }
+
     /// `register_blueprint`, `include_router`, `mount`, `add_subapp`, `add_routes`.
     fn read_mount_method(&mut self, call: Node<'t>, receiver: Node<'t>, method: &str) {
         let parent = self.mount_key(receiver);
@@ -836,7 +879,12 @@ impl<'t> Ctx<'t> {
                 "prefix",
                 Join::Include,
             ),
-            "mount" if matches!(library, Some("starlette" | "fastapi")) => {
+            "mount"
+                if match library {
+                    Some(found) => matches!(found, "starlette" | "fastapi"),
+                    None => self.may_mount(receiver, args.get(0, "path")),
+                } =>
+            {
                 (args.get(1, "app"), args.get(0, "path"), "path", Join::Mount)
             }
             "add_subapp" if fits("aiohttp", &["aiohttp"]) => (
@@ -912,6 +960,102 @@ impl<'t> Ctx<'t> {
                 let name = key(receiver, self.source).unwrap_or_else(|| clip(self.text(receiver)));
                 self.mounts.pseudo(&name, at)
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::surface;
+    use crate::obligations::Family;
+
+    #[test]
+    fn a_mount_on_an_imported_fastapi_app_is_not_dropped() {
+        let source = "\
+from fastapi import FastAPI
+from elsewhere import app
+sub = FastAPI()
+app.mount('/api', sub)
+
+@sub.get('/ping')
+def ping(): ...
+";
+        let surface = surface("app.py", source);
+        let routes: Vec<String> = surface
+            .found
+            .into_iter()
+            .filter(|f| f.family == Family::Route)
+            .map(|f| match f.scope {
+                Some(scope) => format!("{scope}/{}", f.name),
+                None => f.name,
+            })
+            .collect();
+        assert_eq!(routes, ["GET /api/ping"]);
+        let reasons: Vec<String> = surface
+            .unresolved
+            .into_iter()
+            .filter(|u| u.family == Family::Route)
+            .map(|u| u.reason)
+            .collect();
+        assert!(
+            reasons
+                .iter()
+                .any(|r| r.contains("app is not built in this file")),
+            "{reasons:?}"
+        );
+    }
+    #[test]
+    fn a_requests_session_mount_is_not_a_web_mount() {
+        for source in [
+            "import requests\nfrom fastapi import FastAPI\nrequests.Session().mount(\"https://\", requests.adapters.HTTPAdapter())\n",
+            "import requests\nfrom fastapi import FastAPI\nsession = requests.Session()\nsession.mount(\"https://\", requests.adapters.HTTPAdapter())\n",
+        ] {
+            let surface = surface("app.py", source);
+            let route_sites: Vec<_> = surface
+                .unresolved
+                .iter()
+                .filter(|u| u.family == Family::Route)
+                .collect();
+            assert!(route_sites.is_empty(), "{source}: {route_sites:?}");
+        }
+    }
+
+    #[test]
+    fn a_session_mount_in_a_function_or_a_class_is_not_a_web_mount() {
+        for body in [
+            "def fetch(adapter):\n    session = requests.Session()\n    session.mount(\"https://\", adapter)\n",
+            "def fetch(adapter):\n    session = requests.Session()\n    for scheme in (\"http://\", \"https://\"):\n        session.mount(scheme, adapter)\n",
+            "def fetch(adapter):\n    with requests.Session() as session:\n        for scheme in (\"http://\", \"https://\"):\n            session.mount(scheme, adapter)\n",
+            "class Client:\n    def __init__(self, adapter):\n        self.session = requests.Session()\n        self.session.mount(\"https://\", adapter)\n",
+            "def prepare(session, adapter):\n    session.mount(\"https://\", adapter)\n",
+        ] {
+            let source = format!("import requests\nfrom fastapi import FastAPI\n{body}");
+            let sites: Vec<_> = surface("app.py", &source)
+                .unresolved
+                .into_iter()
+                .filter(|u| u.family == Family::Route)
+                .map(|u| u.reason)
+                .collect();
+            assert!(sites.is_empty(), "{source}: {sites:?}");
+        }
+    }
+
+    #[test]
+    fn an_app_that_is_none_first_keeps_its_mounts() {
+        for body in [
+            "app = None\napp = FastAPI()\napp.mount('/api', api)\n",
+            "app = None\ndef create():\n    global app\n    app = FastAPI()\n    app.mount('/api', api)\n",
+        ] {
+            let source = format!(
+                "from fastapi import FastAPI\napi = FastAPI()\n@api.get('/ping')\ndef ping(): ...\n{body}"
+            );
+            let routes: Vec<String> = surface("app.py", &source)
+                .found
+                .into_iter()
+                .filter(|f| f.family == Family::Route)
+                .map(|f| f.name)
+                .collect();
+            assert_eq!(routes, ["GET /api/ping"], "{source}");
         }
     }
 }

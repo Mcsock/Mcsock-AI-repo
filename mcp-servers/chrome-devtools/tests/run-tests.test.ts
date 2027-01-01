@@ -26,13 +26,14 @@ import {
 import {createTempDir} from './utils.js';
 
 const SAMPLE_TESTS = [
-  'McpContext.test.js',
-  'cli.test.js',
-  'e2e/telemetry.test.js',
-  'tools/pages.test.js',
-  'tools/slim/tools.test.js',
-  'utils/bytes.test.js',
-  'utils/id.test.js',
+  'src/formatters/WebAuthnFormatter.test.js',
+  'tests/McpContext.test.js',
+  'tests/cli.test.js',
+  'tests/e2e/telemetry.test.js',
+  'tests/tools/pages.test.js',
+  'tests/tools/slim/tools.test.js',
+  'tests/utils/bytes.test.js',
+  'tests/utils/id.test.js',
 ];
 
 const PROJECT_ROOT = path.resolve('/repo');
@@ -184,37 +185,72 @@ describe('run-tests', () => {
 
     it('matches exact paths, directories, and CLI globs', () => {
       assert.strictEqual(
-        matchesTestPattern('utils/bytes.test.js', 'tests/utils/bytes.test.js'),
+        matchesTestPattern(
+          'tests/utils/bytes.test.js',
+          'tests/utils/bytes.test.js',
+        ),
         true,
       );
       assert.strictEqual(
-        matchesTestPattern('utils/bytes.test.js', 'utils/bytes.test.js'),
+        matchesTestPattern('tests/utils/bytes.test.js', 'utils/bytes.test.js'),
         true,
       );
       assert.strictEqual(
-        matchesTestPattern('utils/bytes.test.js', 'tests/utils/'),
+        matchesTestPattern('tests/utils/bytes.test.js', 'tests/utils/'),
         true,
       );
       assert.strictEqual(
-        matchesTestPattern('utils/bytes.test.js', 'tests/utils'),
+        matchesTestPattern('tests/utils/bytes.test.js', 'tests/utils'),
         true,
       );
       assert.strictEqual(
-        matchesTestPattern('tools/pages.test.js', 'tests/tools/*.test.js'),
+        matchesTestPattern(
+          'tests/tools/pages.test.js',
+          'tests/tools/*.test.js',
+        ),
         true,
       );
       assert.strictEqual(
-        matchesTestPattern('tools/slim/tools.test.js', 'tests/tools/*.test.js'),
+        matchesTestPattern(
+          'tests/tools/slim/tools.test.js',
+          'tests/tools/*.test.js',
+        ),
         false,
       );
       assert.strictEqual(
         matchesTestPattern(
-          'tools/slim/tools.test.js',
+          'tests/tools/slim/tools.test.js',
           'tests/tools/**/*.test.js',
         ),
         true,
       );
-      assert.strictEqual(matchesTestPattern('cli.test.js', 'tests'), true);
+      assert.strictEqual(
+        matchesTestPattern('tests/cli.test.js', 'tests'),
+        true,
+      );
+      assert.strictEqual(
+        matchesTestPattern('src/formatters/WebAuthnFormatter.test.js', 'tests'),
+        false,
+      );
+      assert.strictEqual(
+        matchesTestPattern('src/formatters/WebAuthnFormatter.test.js', 'src'),
+        true,
+      );
+      assert.strictEqual(
+        matchesTestPattern('src/formatters/WebAuthnFormatter.test.js', 'src/'),
+        true,
+      );
+      assert.strictEqual(
+        matchesTestPattern(
+          'src/formatters/WebAuthnFormatter.test.js',
+          'src/formatters/WebAuthnFormatter.test.js',
+        ),
+        true,
+      );
+      assert.strictEqual(
+        matchesTestPattern('src/formatters/WebAuthnFormatter.test.js', '*'),
+        true,
+      );
     });
   });
 
@@ -550,7 +586,7 @@ describe('run-tests', () => {
 
       const {exitCode, stdout, stderr} = await runRunner([
         `--isolated-script-test-output=${outputPath}`,
-        '--isolated-script-test-filter=tests/utils/bytes.test.ts:parseByteSize:should parse bytes units',
+        '--isolated-script-test-filter=src/utils/bytes.test.ts:parseByteSize:should parse bytes units',
       ]);
 
       assert.strictEqual(exitCode, 0, stderr);
@@ -573,13 +609,13 @@ describe('run-tests', () => {
       using dir = createTempDir('run-tests-e2e-empty-shard-');
       const outputPath = path.join(dir.path, 'output.json');
 
-      // Find a shard out of 2 that does not contain utils/bytes.test.js.
+      // Find a shard out of 2 that does not contain src/utils/bytes.test.js.
       const sourcePathPrefix =
         path.basename(path.resolve(import.meta.dirname, '..')) === 'for_agents'
           ? 'for_agents/'
           : '';
       const shard0 = resolveTestSelection({
-        allTests: ['utils/bytes.test.js'],
+        allTests: ['src/utils/bytes.test.js'],
         userArgs: [],
         filterTokens: [],
         shardConfig: {shardIndex: 0, totalShards: 2},
@@ -593,7 +629,7 @@ describe('run-tests', () => {
       const {exitCode, stdout, stderr} = await runRunner(
         [
           `--isolated-script-test-output=${outputPath}`,
-          'tests/utils/bytes.test.ts',
+          'src/utils/bytes.test.ts',
         ],
         {
           GTEST_SHARD_INDEX: emptyShardIndex,
@@ -616,7 +652,7 @@ describe('run-tests', () => {
       const {exitCode, stdout, stderr} = await runRunner([
         '--repeat=2',
         `--isolated-script-test-output=${outputPath}`,
-        '--isolated-script-test-filter=tests/utils/bytes.test.ts:parseByteSize:should parse bytes units',
+        '--isolated-script-test-filter=src/utils/bytes.test.ts:parseByteSize:should parse bytes units',
       ]);
 
       assert.strictEqual(exitCode, 0, stderr);
@@ -640,7 +676,7 @@ describe('run-tests', () => {
     it('runs multiple iterations with --isolated-script-test-repeat', async () => {
       const {exitCode, stdout, stderr} = await runRunner([
         '--isolated-script-test-repeat=2',
-        '--isolated-script-test-filter=tests/utils/bytes.test.ts:parseByteSize:should parse bytes units',
+        '--isolated-script-test-filter=src/utils/bytes.test.ts:parseByteSize:should parse bytes units',
       ]);
 
       assert.strictEqual(exitCode, 0, stderr);
@@ -721,13 +757,13 @@ describe('run-tests', () => {
           : '';
       fs.writeFileSync(
         expectationsPath,
-        `crbug.com/1 ${sourcePathPrefix}tests/utils/bytes.test.ts:parsebytesize:should_parse_bytes_units [ Skip ]\n`,
+        `crbug.com/1 ${sourcePathPrefix}src/utils/bytes.test.ts:parsebytesize:should_parse_bytes_units [ Skip ]\n`,
       );
 
       const {exitCode, stdout, stderr} = await runRunner([
         `--expectations-file=${expectationsPath}`,
         `--isolated-script-test-output=${outputPath}`,
-        'tests/utils/bytes.test.ts',
+        'src/utils/bytes.test.ts',
       ]);
 
       assert.strictEqual(exitCode, 0, stderr);
@@ -752,13 +788,13 @@ describe('run-tests', () => {
           : '';
       fs.writeFileSync(
         expectationsPath,
-        `crbug.com/1 ${sourcePathPrefix}tests/utils/bytes.test.ts [ Skip ]\n`,
+        `crbug.com/1 ${sourcePathPrefix}src/utils/bytes.test.ts [ Skip ]\n`,
       );
 
       const {exitCode, stdout, stderr} = await runRunner([
         `--expectations-file=${expectationsPath}`,
         `--isolated-script-test-output=${outputPath}`,
-        'tests/utils/bytes.test.ts',
+        'src/utils/bytes.test.ts',
       ]);
 
       assert.strictEqual(exitCode, 0, stderr);
@@ -861,12 +897,12 @@ describe('run-tests', () => {
           : '';
       fs.writeFileSync(
         expectationsPath,
-        `crbug.com/1 ${sourcePathPrefix}tests/utils/bytes.test.ts:parsebytesize:should_parse_bytes_units [ Failure ]\n`,
+        `crbug.com/1 ${sourcePathPrefix}src/utils/bytes.test.ts:parsebytesize:should_parse_bytes_units [ Failure ]\n`,
       );
 
       const localRun = await runRunner([
         `--expectations-file=${expectationsPath}`,
-        '--isolated-script-test-filter=tests/utils/bytes.test.ts:parseByteSize:should parse bytes units',
+        '--isolated-script-test-filter=src/utils/bytes.test.ts:parseByteSize:should parse bytes units',
       ]);
 
       assert.strictEqual(
@@ -888,7 +924,7 @@ describe('run-tests', () => {
       const isolatedRun = await runRunner([
         `--expectations-file=${expectationsPath}`,
         `--isolated-script-test-output=${outputPath}`,
-        '--isolated-script-test-filter=tests/utils/bytes.test.ts:parseByteSize:should parse bytes units',
+        '--isolated-script-test-filter=src/utils/bytes.test.ts:parseByteSize:should parse bytes units',
       ]);
 
       assert.strictEqual(
@@ -947,6 +983,22 @@ describe('run-tests', () => {
               line: 'crbug.com/1 [ linux ] for_agents/tests/utils/bytes.test.ts [ Failure Pass ]',
               testName: 'for_agents/tests/utils/bytes.test.ts',
               results: ['Failure', 'Pass'],
+              platforms: ['linux'],
+            },
+          ],
+          'linux',
+          'for_agents/',
+        ),
+        true,
+      );
+
+      assert.strictEqual(
+        hasActiveExpectations(
+          [
+            {
+              line: 'crbug.com/1 [ linux ] for_agents/src/formatters/WebAuthnFormatter.test.ts [ Failure ]',
+              testName: 'for_agents/src/formatters/WebAuthnFormatter.test.ts',
+              results: ['Failure'],
               platforms: ['linux'],
             },
           ],

@@ -141,6 +141,7 @@ class NodeData {
 		this.readUsageCount = undefined;
 		this.writeUsageCount = undefined;
 		this.stack = undefined;
+		this.readOutside = undefined;
 		this.stages = undefined;
 		this.snippet = undefined;
 		this.propertyName = undefined;
@@ -654,6 +655,21 @@ class NodeBuilder {
 		 * @type {Array<StackNode>}
 		 */
 		this.activeStacks = [];
+
+		/**
+		 * The stacks of the called function whose statements are checked, see {@link StackNode#hasDeadStatements}.
+		 *
+		 * @type {Set<StackNode>}
+		 */
+		this.calledStacks = new Set();
+
+		/**
+		 * The active stack that calls the function which is being built, see {@link NodeBuilder#flowStagesNode}.
+		 *
+		 * @type {?StackNode}
+		 * @default null
+		 */
+		this.callerStack = null;
 
 		/**
 		 * The current sub-build TSL function(Fn).
@@ -1461,6 +1477,10 @@ class NodeBuilder {
 
 			nodeData.readUsageCount = nodeData.readUsageCount === undefined ? 1 : nodeData.readUsageCount + 1;
 
+			// a variable which is only read while its stack is built is local to it, see hasVariableRead()
+
+			if ( nodeData.stack !== undefined && this.activeStacks.includes( nodeData.stack ) === false ) nodeData.readOutside = true;
+
 		}
 
 		return nodeData.usageCount;
@@ -1476,6 +1496,26 @@ class NodeBuilder {
 	hasReadUsage( node ) {
 
 		return this._hasUsage( node, 'readUsageCount' );
+
+	}
+
+	/**
+	 * Returns whether the value of the given variable has been read or can still be read. If the variable is declared by the called function
+	 * whose statements are checked, see {@link StackNode#hasDeadStatements}, the reads of the function itself do not
+	 * count: they are only relevant where its return value is used, which generates the function.
+	 *
+	 * @param {VarNode} node - The variable to check.
+	 * @return {boolean} Whether the variable is read.
+	 */
+	hasVariableRead( node ) {
+
+		const { stack, readOutside } = this.getDataFromNode( node.getShared( this ) );
+
+		if ( this.calledStacks.has( stack ) ) return readOutside === true;
+
+		// a global variable can be read after the function that is being built
+
+		return this.isGlobalVariable( node ) || this.hasReadUsage( node );
 
 	}
 
@@ -1576,7 +1616,7 @@ class NodeBuilder {
 	 * Generates the array declaration string.
 	 *
 	 * @param {string} type - The type.
-	 * @param {?number} [count] - The count.
+	 * @param {number} count - The count.
 	 * @return {string} The generated value as a shader string.
 	 */
 	generateArrayDeclaration( type, count ) {
@@ -1589,7 +1629,7 @@ class NodeBuilder {
 	 * Generates the array shader string for the given type and value.
 	 *
 	 * @param {string} type - The type.
-	 * @param {?number} [count] - The count.
+	 * @param {number} count - The count.
 	 * @param {?Array<Node>} [values=null] - The default values.
 	 * @return {string} The generated value as a shader string.
 	 */
@@ -1625,7 +1665,7 @@ class NodeBuilder {
 	 * Generates the struct shader string.
 	 *
 	 * @param {string} type - The type.
-	 * @param {Array<Object>} [membersLayout] - The count.
+	 * @param {Array<Object>} membersLayout - The layout of the struct members.
 	 * @param {?Array<Node>} [values=null] - The default values.
 	 * @return {string} The generated value as a shader string.
 	 */
@@ -2203,6 +2243,28 @@ class NodeBuilder {
 	getBaseStack() {
 
 		return this.activeStacks[ 0 ];
+
+	}
+
+	/**
+	 * Records the call of a function that is not pure for the node of the active stack that is being built, or for
+	 * the stack itself if it is building its output, so the call is not dead code if the function has side effects, see {@link StackNode#hasDeadStatements}.
+	 *
+	 * @param {StackNode|FunctionCallNode} call - The code of the called function, or the call if its code is unknown.
+	 */
+	addFunctionCall( call ) {
+
+		const stack = this.getActiveStack();
+
+		// the code of a function with layout is built apart from the stack that calls it, which records the call itself
+
+		if ( stack === undefined || stack === this.callerStack ) return;
+
+		const properties = this.getNodeProperties( stack._currentNode || stack );
+
+		if ( properties.functionCalls === undefined ) properties.functionCalls = new Set();
+
+		properties.functionCalls.add( call );
 
 	}
 
@@ -3034,7 +3096,10 @@ class NodeBuilder {
 
 			this.currentFunctionNode = fn;
 
-			fn.code = this.buildFunctionCode( shaderNode );
+			const { code, pure } = this.flowFunctionNode( shaderNode );
+
+			fn.code = code;
+			fn._pure = pure;
 
 			this.currentFunctionNode = previous;
 
@@ -3128,8 +3193,6 @@ class NodeBuilder {
 		const flowData = this.flowStagesNode( callNode, layout.type );
 
 		shaderNode.layout = layout;
-
-		if ( this.currentFunctionNode !== null ) this.getDataFromNode( this.currentFunctionNode ).pure = flowData.pure;
 
 		flowData.parameters = parameters;
 
@@ -3458,6 +3521,7 @@ class NodeBuilder {
 		const previousBuildStage = this.buildStage;
 		const previousStack = this.stack;
 		const previousFlowBlock = this.flowBlock;
+		const previousCallerStack = this.callerStack;
 
 		const flow = {
 			code: ''
@@ -3469,6 +3533,7 @@ class NodeBuilder {
 		this.cache = new NodeCache();
 		this.stack = stack();
 		this.flowBlock = null;
+		this.callerStack = this.getActiveStack() || null;
 
 		for ( const buildStage of defaultBuildStages ) {
 
@@ -3482,7 +3547,7 @@ class NodeBuilder {
 
 		// whether a function call only computes its value, the data of its nodes is in the cache of this flow
 
-		flow.pure = node.isShaderCallNodeInternal === true && node.isPure( this );
+		flow.pure = node.isShaderCallNodeInternal === true && ( node.isPure( this ) || node.getOutputNode( this ).hasDeadStatements( this ) );
 
 		this.flow = previousFlow;
 		this.vars = previousVars;
@@ -3490,6 +3555,7 @@ class NodeBuilder {
 		this.cache = previousCache;
 		this.stack = previousStack;
 		this.flowBlock = previousFlowBlock;
+		this.callerStack = previousCallerStack;
 
 		this.setBuildStage( previousBuildStage );
 
@@ -3512,13 +3578,13 @@ class NodeBuilder {
 	}
 
 	/**
-	 * Builds the given shader node.
+	 * Generates the function of the given shader node.
 	 *
 	 * @abstract
 	 * @param {ShaderNodeInternal} shaderNode - The shader node.
-	 * @return {string} The function code.
+	 * @return {{code: string, pure: boolean}} The function code and whether the function is pure.
 	 */
-	buildFunctionCode( /* shaderNode */ ) {
+	flowFunctionNode( /* shaderNode */ ) {
 
 		warn( 'Abstract function.' );
 

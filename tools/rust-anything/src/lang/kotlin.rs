@@ -7,7 +7,7 @@
 //! existing Java JNI codegen, batch codegen, reflection driver and shadow generation can
 //! be reused without changes. A Java wrapper can call a Kotlin static method directly.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Result;
@@ -169,6 +169,11 @@ pub fn discover(root: &Path) -> Result<Workspace> {
         same
     });
     files.sort_by(|a, b| a.0.cmp(&b.0));
+    for package in &mut packages {
+        package.namespaces = omitted_package(root, &package.src_root, &files)
+            .into_iter()
+            .collect();
+    }
     let files = files
         .into_iter()
         .map(|(path, kind)| {
@@ -186,6 +191,42 @@ pub fn discover(root: &Path) -> Result<Workspace> {
         })
         .collect();
     Ok(Workspace { packages, files })
+}
+
+/// Kotlin projects may leave the package they all share out of the folders: `core/Money.kt` holds
+/// `package com.acme.shop.core`. This is that shared package, `com.acme.shop`.
+fn omitted_package(root: &Path, src_root: &str, files: &[(String, FileKind)]) -> Option<String> {
+    let mut own: Vec<(&str, &str)> = files
+        .iter()
+        .filter(|(_, kind)| *kind == FileKind::Source)
+        .filter_map(|(path, _)| {
+            let inside = match src_root {
+                "" => path,
+                _ => path.strip_prefix(src_root)?.strip_prefix('/')?,
+            };
+            Some((
+                &path[..],
+                inside.rsplit_once('/').map_or("", |(dir, _)| dir),
+            ))
+        })
+        .collect();
+    own.sort_by_key(|(_, dir)| dir.split('/').count());
+    let (package, dir) = own.iter().take(200).find_map(|(path, dir)| {
+        let (text, _) = crate::analyze::read_source(&root.join(path))?;
+        let source = super::without_bom(&text);
+        let tree = syntax::parse(&language(), source)?;
+
+        Some((
+            package_name_in(tree.root_node(), source)?,
+            dir.replace('/', "."),
+        ))
+    })?;
+    let shared = match dir.as_str() {
+        "" => &package[..],
+        _ => package.strip_suffix(&dir)?.strip_suffix('.')?,
+    };
+
+    Some(shared.to_string())
 }
 
 fn join(dir: &str, rest: &str) -> String {
@@ -235,9 +276,22 @@ pub fn scan(source: &str) -> FileFacts {
             .or_default()
             .push(syntax::line(node))
     };
+    let mut concurrency_aliases = HashSet::new();
     syntax::walk(root, |node| match node.kind() {
         "import" if node.is_named() => {
             let spec = import_spec(node, source).to_string();
+            let mut words = spec.split_whitespace();
+            if let (Some(target), Some("as"), Some(alias), None) =
+                (words.next(), words.next(), words.next(), words.next())
+                && matches!(
+                    target,
+                    "kotlin.jvm.Volatile"
+                        | "kotlin.concurrent.Volatile"
+                        | "kotlin.jvm.Synchronized"
+                )
+            {
+                concurrency_aliases.insert(alias.trim_matches('`').to_string());
+            }
             match spec.as_str() {
                 s if s.starts_with("kotlinx.coroutines") => {
                     add(&mut facts, Risk::Concurrency, node)
@@ -267,11 +321,8 @@ pub fn scan(source: &str) -> FileFacts {
             add(&mut facts, Risk::Callbacks, node)
         }
         "delegation_specifiers" => add(&mut facts, Risk::ClassInheritance, node),
-        "annotation" => {
-            let a = text(node, source);
-            if a.contains("Synchronized") || a.contains("Volatile") {
-                add(&mut facts, Risk::Concurrency, node);
-            }
+        "annotation" if is_concurrency_annotation(node, source, &concurrency_aliases) => {
+            add(&mut facts, Risk::Concurrency, node)
         }
         "binary_expression" => {
             let op = node
@@ -284,27 +335,48 @@ pub fn scan(source: &str) -> FileFacts {
             }
         }
         "for_statement" | "while_statement" | "do_while_statement" => facts.loops += 1,
+        "callable_reference"
+            if node.children(&mut node.walk()).any(|c| c.kind() == "class")
+                && !in_annotation(node) =>
+        {
+            add(&mut facts, Risk::Reflection, node)
+        }
+        "identifier"
+            if matches!(text(node, source), "class" | "javaClass" | "`javaClass`")
+                && !in_annotation(node) =>
+        {
+            add(&mut facts, Risk::Reflection, node)
+        }
         "call_expression" => {
-            let callee = text(node, source);
-            for (needle, risk) in [
-                ("substring", Risk::StringOffsets),
-                ("charAt", Risk::StringOffsets),
-                ("indexOf", Risk::StringOffsets),
-                ("toInt(", Risk::IntegerSemantics),
-                ("toLong(", Risk::IntegerSemantics),
-                ("getClass", Risk::Reflection),
-                ("javaClass", Risk::Reflection),
-                ("forName", Risk::Reflection),
-                ("getDeclaredMethod", Risk::Reflection),
-                ("newInstance", Risk::Reflection),
-                ("::class", Risk::Reflection),
-                ("synchronized(", Risk::Concurrency),
-            ] {
-                if callee.contains(needle) {
-                    add(&mut facts, risk, node);
+            if let Some(head) = named_children(node).into_iter().find(|c| !c.is_extra()) {
+                let callee = match head.kind() {
+                    "identifier" => Some(text(head, source).trim_matches('`')),
+                    "navigation_expression" => named_children(head)
+                        .into_iter()
+                        .rfind(|n| !n.is_extra())
+                        .filter(|n| n.kind() == "identifier")
+                        .map(|n| text(n, source).trim_matches('`')),
+                    _ => None,
+                };
+                match callee {
+                    Some(
+                        "substring" | "charAt" | "indexOf" | "indexOfAny" | "indexOfFirst"
+                        | "indexOfLast",
+                    ) => add(&mut facts, Risk::StringOffsets, node),
+                    Some("toInt" | "toLong") => add(&mut facts, Risk::IntegerSemantics, node),
+                    Some(
+                        "getClass" | "forName" | "getDeclaredMethod" | "getDeclaredMethods"
+                        | "newInstance",
+                    ) => add(&mut facts, Risk::Reflection, node),
+                    Some("synchronized") => add(&mut facts, Risk::Concurrency, node),
+                    Some("Regex")
+                        if kotlin_regex_pattern(node, source)
+                            .is_some_and(|pattern| regex_needs_fancy(&pattern, "")) =>
+                    {
+                        add(&mut facts, Risk::RegexSyntax, node);
+                    }
+                    _ => {}
                 }
-            }
-            if let Some(head) = named_children(node).into_iter().next() {
                 let call: String = text(head, source).split_whitespace().collect();
                 if super::is_singleton_call(&call) {
                     add(&mut facts, Risk::AppState, node);
@@ -312,29 +384,118 @@ pub fn scan(source: &str) -> FileFacts {
                 // `hashSetOf<String>()`, `HashMap()`, `java.util.HashSet(xs)`: Kotlin has them
                 // without an import, so the call is what to look for. A callee with a call in it
                 // (`hashSetOf<Int>().toList`) is another call on the result, counted once already.
-                let name = if call.contains('(') {
-                    ""
-                } else {
-                    call.split('<').next().unwrap_or("")
-                };
-                let short = name
-                    .strip_prefix("java.util.")
-                    .or_else(|| name.strip_prefix("kotlin.collections."))
-                    .unwrap_or(name);
-                if HASH_BUILDERS.contains(&short) {
+                if hash_builder_callee(head, source) {
                     add(&mut facts, Risk::UnorderedIteration, node);
-                }
-            }
-            if callee.contains("Regex(") {
-                let pattern = callee.split("Regex(").nth(1).unwrap_or("");
-                if regex_needs_fancy(pattern, "") {
-                    add(&mut facts, Risk::RegexSyntax, node);
                 }
             }
         }
         _ => {}
     });
     facts
+}
+
+fn hash_builder_callee(head: Node<'_>, source: &str) -> bool {
+    let mut parts = Vec::new();
+    let mut current = head;
+    loop {
+        match current.kind() {
+            "identifier" => {
+                parts.push(text(current, source).trim_matches('`'));
+                break;
+            }
+            "navigation_expression" => {
+                let children: Vec<_> = current
+                    .children(&mut current.walk())
+                    .filter(|c| !c.is_extra())
+                    .collect();
+                let [left, op, right] = children.as_slice() else {
+                    return false;
+                };
+                if op.kind() != "." || right.kind() != "identifier" {
+                    return false;
+                }
+                parts.push(text(*right, source).trim_matches('`'));
+                current = *left;
+            }
+            _ => return false,
+        }
+    }
+    parts.reverse();
+    matches!(
+        parts.as_slice(),
+        ["java", "util", name] | ["kotlin", "collections", name] | [name]
+            if HASH_BUILDERS.contains(name)
+    )
+}
+
+fn kotlin_regex_pattern(call: Node<'_>, source: &str) -> Option<String> {
+    let args = named_children(call)
+        .into_iter()
+        .find(|c| c.kind() == "value_arguments")?;
+    let mut positional_first = None;
+    for arg in named_children(args)
+        .into_iter()
+        .filter(|c| c.kind() == "value_argument")
+    {
+        let mut children = named_children(arg).into_iter().filter(|c| !c.is_extra());
+        let first = children.next()?;
+        if let Some(val) = children.next() {
+            if first.kind() == "identifier" && text(first, source).trim_matches('`') == "pattern" {
+                return Some(kotlin_string_parts(val, source));
+            }
+        } else if positional_first.is_none() {
+            positional_first = Some(first);
+        }
+    }
+    positional_first.map(|expr| kotlin_string_parts(expr, source))
+}
+
+fn kotlin_string_parts(node: Node<'_>, source: &str) -> String {
+    let mut parts = String::new();
+    syntax::walk(node, |n| {
+        if matches!(n.kind(), "string_literal" | "multiline_string_literal") {
+            parts.push_str(text(n, source).trim_matches('"'));
+        }
+    });
+    parts
+}
+
+fn in_annotation(node: Node<'_>) -> bool {
+    std::iter::successors(node.parent(), |n| n.parent()).any(|n| match n.kind() {
+        "annotation" | "file_annotation" => true,
+        "parenthesized_expression" => n
+            .parent()
+            .is_some_and(|p| p.kind() == "annotated_expression"),
+        _ => false,
+    })
+}
+
+fn is_concurrency_annotation(node: Node<'_>, source: &str, aliases: &HashSet<String>) -> bool {
+    named_children(node).into_iter().any(|child| {
+        let user_type = match child.kind() {
+            "user_type" => Some(child),
+            "constructor_invocation" => named_children(child)
+                .into_iter()
+                .find(|c| c.kind() == "user_type"),
+            _ => None,
+        };
+        let Some(user_type) = user_type else {
+            return false;
+        };
+        let parts: Vec<&str> = named_children(user_type)
+            .into_iter()
+            .filter(|c| c.kind() == "identifier")
+            .map(|c| text(c, source).trim_matches('`'))
+            .collect();
+        matches!(
+            parts.as_slice(),
+            ["Synchronized"]
+                | ["kotlin", "jvm", "Synchronized"]
+                | ["Volatile"]
+                | ["kotlin", "jvm", "Volatile"]
+                | ["kotlin", "concurrent", "Volatile"]
+        ) || matches!(parts.as_slice(), [name] if aliases.contains(*name))
+    })
 }
 
 pub fn resolve(
@@ -363,10 +524,26 @@ pub fn resolve(
                 return Some(i);
             }
         }
-        None
+        // `com.acme.shop.core` is the folder `core` when the folders leave `com.acme.shop` out.
+        packages.iter().enumerate().find_map(|(owner, pkg)| {
+            let shared = pkg.namespaces.first()?.replace('.', "/");
+            let rest = p.strip_prefix(&shared)?;
+            let dir = match rest {
+                "" => pkg.src_root.clone(),
+                _ => join(&pkg.src_root, rest.strip_prefix('/')?),
+            };
+            let file = index.get(format!("{dir}.kt").as_str()).copied();
+
+            // a nested module has a package of its own
+            file.or_else(|| dirs.0.get(dir.as_str()).map(|&(_, i)| i))
+                .filter(|&i| ws.files[i].package == owner)
+        })
     };
     if let Some(i) = find(&path, &ws.packages) {
         return super::Resolution::File(i);
+    }
+    if super::java::is_android_class(spec, index, ws, dirs) {
+        return super::Resolution::Stdlib;
     }
     // A class import can also resolve to a file in its parent package, and `a.b.Sizes.Large` to
     // the file or the package of `Sizes`.
@@ -397,6 +574,11 @@ pub fn resolve(
 }
 
 pub fn lookup(name: &str) -> Option<CrateMatch> {
+    // `org.jetbrains.kotlinx:kotlinx-coroutines-core` has the package `kotlinx.coroutines`
+    if let Some(library) = name.strip_prefix("org.jetbrains.kotlinx:kotlinx-") {
+        return crate::crates::find("kotlin", &format!("kotlinx.{}", library.replace('-', ".")));
+    }
+
     let key = name.split(':').next().unwrap_or(name);
     crate::crates::find("kotlin", key)
 }
@@ -2572,6 +2754,27 @@ mod tests {
     }
 
     #[test]
+    fn kotlinx_coordinates_are_the_library_that_is_imported() {
+        for (coordinates, package) in [
+            (
+                "org.jetbrains.kotlinx:kotlinx-coroutines-core",
+                "kotlinx.coroutines",
+            ),
+            (
+                "org.jetbrains.kotlinx:kotlinx-serialization-json",
+                "kotlinx.serialization",
+            ),
+            ("org.jetbrains.kotlinx:kotlinx-datetime", "kotlinx.datetime"),
+        ] {
+            let row = |name| lookup(name).map(|found| found.row);
+            assert!(row(package).is_some(), "{package}");
+            assert_eq!(row(coordinates), row(package), "{coordinates}");
+        }
+        assert!(lookup("org.jetbrains.kotlinx:kotlinx-unknown").is_none());
+        assert!(lookup("org.jetbrains.kotlinx:atomicfu").is_none());
+    }
+
+    #[test]
     fn use_site_shadowing_does_not_change_an_alias_target() {
         let source = "typealias String = List<Int>\n\
                       typealias Rows = List<String>\n\n\
@@ -3357,6 +3560,53 @@ fun target(n: UInt, x: Widget): Int = 0
             kotlin_to_ts("kotlin . collections . Map< kotlin . String , kotlin . Int >").unwrap(),
             "Record<string, int>"
         );
+    }
+
+    #[test]
+    fn classes_made_by_the_android_build_are_no_files_and_no_packages() {
+        let ws = Workspace {
+            packages: vec![Package {
+                name: "app".into(),
+                dir: "app".into(),
+                src_root: "app/src".into(),
+                deps: Vec::new(),
+                dev_deps: Vec::new(),
+                namespaces: Vec::new(),
+            }],
+            files: Vec::new(),
+        };
+        let index = HashMap::from([
+            ("app/src/com/acme/Main.kt", 0usize),
+            ("app/src/com/acme/own/R.kt", 1),
+        ]);
+        let dirs = crate::lang::java::DirIndex::new(&index);
+        for spec in [
+            "com.acme.R",
+            "com.acme.R.string.title",
+            "com.acme.BuildConfig",
+            "com.acme.databinding.ActivityMainBinding",
+        ] {
+            for found in [
+                resolve(spec, &index, &ws, &dirs),
+                crate::lang::java::resolve(spec, &index, &ws, &dirs),
+            ] {
+                assert!(matches!(found, crate::lang::Resolution::Stdlib), "{spec}");
+            }
+        }
+        for spec in ["com.vendor.material.R", "org.vendor.BuildConfig"] {
+            let found = resolve(spec, &index, &ws, &dirs);
+            assert!(
+                matches!(found, crate::lang::Resolution::External(_)),
+                "{spec}"
+            );
+        }
+        for (spec, file) in [("com.acme.own.R", 1), ("com.acme.Main", 0)] {
+            let found = resolve(spec, &index, &ws, &dirs);
+            assert!(
+                matches!(found, crate::lang::Resolution::File(i) if i == file),
+                "{spec}"
+            );
+        }
     }
 
     #[test]
@@ -4190,6 +4440,67 @@ fun global(key: String): String = Env.getenv(key)
     }
 
     #[test]
+    fn folders_may_leave_out_the_package_the_project_shares() {
+        let root = std::env::temp_dir().join(format!("ra-kt-omitted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (path, text) in [
+            ("build.gradle.kts", ""),
+            ("src/main/kotlin/Main.kt", "fun main() {}\n"),
+            (
+                "src/main/kotlin/core/Money.kt",
+                "/*\npackage docs.example\n*/\npackage\tcom.acme.shop.core\t// all of them\n",
+            ),
+            (
+                "src/main/kotlin/cart/Cart.kt",
+                "package com.acme.shop.cart\n",
+            ),
+            ("lib/build.gradle.kts", ""),
+            (
+                "lib/src/main/kotlin/com/acme/lib/Text.kt",
+                "package com.acme.lib\n",
+            ),
+        ] {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let ws = discover(&root).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
+        let shared: Vec<_> = ws.packages.iter().map(|p| p.namespaces.join(",")).collect();
+        assert_eq!(shared, ["com.acme.shop", ""]);
+
+        let index: HashMap<&str, usize> = ws
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.path.as_str(), i))
+            .collect();
+        let dirs = crate::lang::java::DirIndex::new(&index);
+        let file = |spec: &str| match resolve(spec, &index, &ws, &dirs) {
+            crate::lang::Resolution::File(i) => ws.files[i].path.as_str(),
+            _ => "",
+        };
+        for spec in [
+            "com.acme.shop.core.Money",
+            "com.acme.shop.core.add",
+            "com.acme.shop.core.*",
+        ] {
+            assert_eq!(file(spec), "src/main/kotlin/core/Money.kt", "{spec}");
+        }
+        assert_eq!(
+            file("com.acme.lib.Text"),
+            "lib/src/main/kotlin/com/acme/lib/Text.kt"
+        );
+        for spec in [
+            "com.acme.shopping.core.Money",
+            "com.acme.other.Money",
+            "com.acme.shop.R",
+        ] {
+            assert_eq!(file(spec), "", "{spec}");
+        }
+    }
+
+    #[test]
     fn semicolon_terminated_imports_scan_and_resolve() {
         let src = "\
 import Root;
@@ -4420,5 +4731,159 @@ fun readEscaped(): Int = `var`
         assert!(blocker("readMode").flatten().is_some());
         assert_eq!(blocker("readConstant"), Some(None));
         assert_eq!(blocker("readEscaped"), Some(None));
+    }
+    #[test]
+    fn concurrency_annotations_match_ast_type_only() {
+        for src in [
+            r#"@Deprecated("Use Synchronized wrapper") fun work() = 1"#,
+            r#"@Suppress("Volatile") var count = 0"#,
+            "@MyVolatileCache class Cache",
+            "@com.example.Synchronized fun custom() = 1",
+            "import com.example.Volatile as IsVolatile\n@IsVolatile var flag = false",
+        ] {
+            let facts = scan(src);
+            assert!(!facts.risks.contains_key(&Risk::Concurrency), "{src}");
+        }
+
+        for src in [
+            "@Volatile var flag = false",
+            "@field:Volatile var flag = false",
+            "@kotlin.jvm.Volatile var flag = false",
+            "@kotlin.concurrent.Volatile var flag = false",
+            "@Synchronized fun tick() {}",
+            "@kotlin.jvm.Synchronized fun tick() {}",
+            "@kotlin.jvm.Synchronized() fun tick() {}",
+            "@[Volatile] var grouped = false",
+            "import kotlin.jvm.Volatile as IsVolatile\n@IsVolatile var flag = false",
+            "import kotlin.jvm.Synchronized as SynchronizedJvm\n@SynchronizedJvm fun tick() {}",
+        ] {
+            let facts = scan(src);
+            assert!(facts.risks.contains_key(&Risk::Concurrency), "{src}");
+        }
+    }
+
+    #[test]
+    fn call_and_reflection_risks_match_ast_nodes() {
+        let benign = r#"fun f(x: String) { println("substring toInt() ::class javaClass synchronized() Regex((?=a))"); x.substringBefore(":"); x.toIntOrNull(); myRegex("(?=a)") }"#;
+        let facts = scan(benign);
+        assert_eq!(facts.parse_errors, 0);
+        assert!(facts.risks.is_empty(), "{:?}", facts.risks);
+        for (src, risk) in [
+            ("val k = String::class", Risk::Reflection),
+            ("fun f(x: Any) = x.javaClass", Risk::Reflection),
+            ("val r = Regex(\"(?=a)\")", Risk::RegexSyntax),
+            (
+                "val r = Regex(options = RegexOption.IGNORE_CASE, pattern = \"(?=a)\")",
+                Risk::RegexSyntax,
+            ),
+            ("val r = Regex((\"(?=a)\"))", Risk::RegexSyntax),
+            ("val r = Regex(\"a\" + \"(?=b)\")", Risk::RegexSyntax),
+            ("fun f(s: String) = s.substring(1)", Risk::StringOffsets),
+            ("fun f(s: String) = s.`substring`(1)", Risk::StringOffsets),
+            ("fun f(x: Any) = x.`javaClass`", Risk::Reflection),
+            ("fun f(s: String) = s.toInt()", Risk::IntegerSemantics),
+            ("fun f(o: Any) = synchronized(o) {}", Risk::Concurrency),
+            (
+                "fun f(json: String): User = mapper.readValue(json, User::class.java)",
+                Risk::Reflection,
+            ),
+            (
+                "class Shop {\n private val log = getLogger(javaClass)\n}",
+                Risk::Reflection,
+            ),
+            (
+                "fun f() { javaClass.getDeclaredField(\"name\")\n run() }",
+                Risk::Reflection,
+            ),
+            (
+                "val r = Regex(\"\"\"(?<=\\s)\\w+\"\"\")\nval n = 1",
+                Risk::RegexSyntax,
+            ),
+            (
+                "fun f(x: String) = Regex(\"^\" + x + \"(?=b)\")",
+                Risk::RegexSyntax,
+            ),
+            (
+                "val r = Regex(pattern = /* before a */ \"(?=a)\")",
+                Risk::RegexSyntax,
+            ),
+            (
+                "fun f(s: String) = s.indexOfAny(charArrayOf('a', 'b'))",
+                Risk::StringOffsets,
+            ),
+            (
+                "fun f(s: String) = s.indexOfFirst { it.isDigit() }",
+                Risk::StringOffsets,
+            ),
+        ] {
+            let f = scan(src);
+            assert_eq!(f.parse_errors, 0, "{src}");
+            assert!(f.risks.contains_key(&risk), "{src}: {:?}", f.risks);
+        }
+    }
+
+    #[test]
+    fn a_class_literal_in_an_annotation_is_no_reflection() {
+        for src in [
+            "@Throws(IOException::class)\nfun f() = 1",
+            "import java.io.IOException\n\n@Throws(IOException::class)\nfun read(a: Int): Int {\n    return a + 2\n}\n\nfun twice(a: Int): Int {\n    return a + a\n}",
+            "@SpringBootTest(classes = [App::class, Db::class])\nclass T",
+            "@Shape(Array<String>::class)\nclass T",
+            "class Row(val `class`: String)",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::Reflection), "{src}");
+        }
+    }
+
+    #[test]
+    fn hash_builder_callees_match_ast_with_backticks_and_comments() {
+        for src in [
+            "val s = `hashSetOf`<Int>()",
+            "val m = java.util.`HashMap`<String, Int>()",
+            "val m = java.util./* map */HashMap<String, Int>()",
+            "val s = kotlin.collections./* set */hashSetOf(1)",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert_eq!(
+                facts
+                    .risks
+                    .get(&Risk::UnorderedIteration)
+                    .map(Vec::len)
+                    .unwrap_or(0),
+                1,
+                "{src}: {:?}",
+                facts.risks
+            );
+        }
+
+        for src in [
+            "val m = other.HashMap()",
+            "val m = java?.util?.HashMap()",
+            "val m = java.util?.HashMap()",
+            "val s = kotlin?.collections?.hashSetOf(1)",
+        ] {
+            let other = scan(src);
+            assert_eq!(other.parse_errors, 0, "{src}");
+            assert!(
+                !other.risks.contains_key(&Risk::UnorderedIteration),
+                "{src}"
+            );
+        }
+
+        let chained = scan("val xs = hashSetOf<Int>().toList()");
+        assert_eq!(chained.parse_errors, 0);
+        assert_eq!(
+            chained
+                .risks
+                .get(&Risk::UnorderedIteration)
+                .map(Vec::len)
+                .unwrap_or(0),
+            1,
+            "{:?}",
+            chained.risks
+        );
     }
 }

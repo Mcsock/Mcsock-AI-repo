@@ -253,6 +253,12 @@
       "default": "\"#9c40ff\""
     },
     {
+      "name": "style",
+      "type": "CSSProperties",
+      "required": false,
+      "description": "Inline styles for the component."
+    },
+    {
       "name": "className",
       "type": "string",
       "required": false,
@@ -372,6 +378,12 @@
       "required": false,
       "description": "The width of the shimmer in pixels.",
       "default": "100"
+    },
+    {
+      "name": "style",
+      "type": "CSSProperties",
+      "required": false,
+      "description": "Inline styles for the component."
     },
     {
       "name": "className",
@@ -501,6 +513,12 @@
       "required": false,
       "description": "The blur intensity of the backlight glow effect.",
       "default": "20"
+    },
+    {
+      "name": "poster",
+      "type": "string",
+      "required": false,
+      "description": "Image URL for a static glow behind an embedded player."
     }
   ],
   "bento-grid.BentoCard": [
@@ -1360,6 +1378,12 @@
       "type": "{ children?: React.ReactNode | undefined; }",
       "required": false,
       "description": "Additional props."
+    },
+    {
+      "name": "style",
+      "type": "(MotionStyle & React.CSSProperties)",
+      "required": false,
+      "description": "Inline styles for the component."
     }
   ],
   "dot-pattern.DotPattern": [
@@ -2195,7 +2219,7 @@
     },
     {
       "name": "action",
-      "type": "\"circle\" | \"highlight\" | \"underline\" | \"box\" | \"strike-through\" | \"crossed-off\" | \"bracket\"",
+      "type": "\"circle\" | \"underline\" | \"highlight\" | \"box\" | \"strike-through\" | \"crossed-off\" | \"bracket\"",
       "required": false,
       "description": "The type of annotation effect to apply.",
       "default": "\"highlight\""
@@ -2593,6 +2617,12 @@
       "type": "string",
       "required": false,
       "description": "Additional CSS classes for the component."
+    },
+    {
+      "name": "style",
+      "type": "MotionStyle",
+      "required": false,
+      "description": "Inline styles for the component."
     }
   ],
   "magic-card.MagicCard": [
@@ -2868,6 +2898,12 @@
       "required": false,
       "description": "Start and end colors of the gradient.",
       "default": "{ firstColor: \"#ff00aa\", secondColor: \"#00FFF1\", }"
+    },
+    {
+      "name": "style",
+      "type": "CSSProperties",
+      "required": false,
+      "description": "Inline styles for the component."
     }
   ],
   "noise-texture.NoiseTexture": [
@@ -3013,6 +3049,12 @@
       "required": false,
       "description": "The speed of the animation.",
       "default": "1"
+    },
+    {
+      "name": "style",
+      "type": "React.CSSProperties",
+      "required": false,
+      "description": "Inline styles for the component."
     }
   ],
   "particles.Particles": [
@@ -3224,6 +3266,12 @@
       "type": "string",
       "required": false,
       "description": "Additional CSS classes for the component."
+    },
+    {
+      "name": "style",
+      "type": "React.CSSProperties",
+      "required": false,
+      "description": "Inline styles for the component."
     },
     {
       "name": "children",
@@ -3586,6 +3634,12 @@
       "type": "React.ReactNode",
       "required": false,
       "description": "The children of the button."
+    },
+    {
+      "name": "style",
+      "type": "React.CSSProperties",
+      "required": false,
+      "description": "Inline styles for the component."
     },
     {
       "name": "ref",
@@ -4203,7 +4257,7 @@
       "name": "autoPlay",
       "type": "boolean",
       "required": false,
-      "description": "Whether to autoplay the video",
+      "description": "Play the video in view unless the viewer prefers reduced motion.",
       "default": "true"
     },
     {
@@ -4345,6 +4399,13 @@
       "type": "string[]",
       "required": true,
       "description": "An array of words to rotate through."
+    },
+    {
+      "name": "as",
+      "type": "\"h1\" | \"h2\" | \"h3\" | \"h4\" | \"h5\" | \"h6\" | \"p\"",
+      "required": false,
+      "description": "The heading or paragraph element for each word.",
+      "default": "\"h1\""
     },
     {
       "name": "duration",

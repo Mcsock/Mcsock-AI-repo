@@ -4,6 +4,31 @@ Motion adheres to [Semantic Versioning](http://semver.org/).
 
 Undocumented APIs should be considered internal and may change without warning.
 
+## [15.1.0] 2026-12-30
+
+### Added
+
+-   `mapValue`/`useTransform`: `inputRange` is now optional. Defaults to evenly-spaced `0`-`1` keyframes if omitted.
+
+### Fixed
+
+-   `animate`: Guard for `KeyframeEffect`.
+-   `animateLayout`: Fix stale transform on nested layout children when an ancestor animates longer.
+-   `animateLayout`: Ensure shared layout animations move accelerated transforms to the main thread.
+-   `AnimatePresence`: Ensure exiting children are unmounted correctly.
+-   `frame`: Ensure `cancelFrame` unschedules a callback from the current as well as the following frame.
+-   `mapValue`/`useTransform`: Ensure `ease` is reversed if input/output ranges are reversed.
+
+## [15.0.4] 2026-12-30
+
+### Fixed
+
+-   `mixColor`: Handles `alpha` defined in `%`.
+-   `scroll`: No longer freeze the page when the target is a shape inside an SVG `<g>`.
+-   `scroll`: Stopping the same scroll listener twice no longer double counts.
+-   Performance improvements.
+-   Bundle size reductions.
+
 ## [15.0.3] 2026-12-11
 
 ### Changed

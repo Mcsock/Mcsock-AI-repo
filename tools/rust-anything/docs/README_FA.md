@@ -8,10 +8,12 @@
 
 <p align="center"><b>پورت Rust را با برنامه‌ای که جایگزینش می‌شود مقایسه کنید.</b></p>
 
+<p align="center"><a href="https://rustanything.ai/fa"><b>rustanything.ai</b></a> · <a href="https://rustanything.ai/docs/introduction/quick-start"><b>مستندات</b></a> · <a href="https://rustanything.ai/blog"><b>Blog</b></a> · <a href="https://rustanything.ai/pro"><b>Pro</b></a> · <a href="https://discord.gg/FXhUEA8eBR"><b>Discord</b></a></p>
+
 <p align="center">
 <a href="https://crates.io/crates/rust-anything"><img src="https://img.shields.io/crates/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=crates.io" alt="نسخه در crates.io"></a>
 <a href="https://www.npmjs.com/package/rust-anything"><img src="https://img.shields.io/npm/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=npm" alt="نسخه در npm"></a>
-<a href="https://github.com/erkamyaman/rust-anything/stargazers"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="ستاره‌های GitHub"></a>
+<a href="https://github.com/erkamyaman/rust-anything"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="ستاره‌های GitHub"></a>
 <a href="#مجوز"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat&colorA=111111&colorB=b34a1a" alt="مجوز MIT"></a>
 <a href="../src"><img src="https://img.shields.io/badge/100%25-Rust-b34a1a?style=flat&colorA=111111&colorB=b34a1a" alt="100% Rust"></a>
 </p>
@@ -19,6 +21,17 @@
 <div dir="rtl">
 
 Rust Anything کاری را که یک برنامه انجام می‌دهد ضبط می‌کند، همان ورودی‌ها را روی Rust دوباره اجرا می‌کند و نشان می‌دهد کجا با هم فرق دارند. آن را به‌صورت محلی اجرا کنید، با ایجنت کدنویسی یا بدون آن. بدون حساب کاربری و بدون تله‌متری.
+
+<p align="center">
+  <a href="https://rustanything.ai/docs/migrate/port-checker">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/port-checker/fa-dark.svg">
+      <img src="assets/port-checker/fa-light.svg" width="880" alt="آیا کد شما در Rust همان پاسخ را می‌دهد؟ یک تابع بچسبانید. Python: round(2.5) = 2. Rust: 2.5_f64.round() = 3.">
+    </picture>
+  </a>
+</p>
+
+<p align="center">این‌ها هم رایگان‌اند: <a href="https://rustanything.ai/docs/migrate/speedup-calculator"><b>برنامه‌تان چقدر سریع‌تر می‌شود؟</b></a> · <a href="https://rustanything.ai/docs/migrate/rewritten-in-rust"><b>244 برنامه که با Rust بازنویسی شدند و نتیجهٔ کار</b></a></p>
 
 <table>
 <tr>
@@ -31,8 +44,8 @@ CLI رایگان و متن‌باز. نسخهٔ اصلی را ضبط کنید، 
 <td width="33%" valign="top">
 <img src="assets/pro-mark.svg" width="44" height="44" alt=""><br>
 <b>Rust Anything Pro</b><br>
-آیا Rust ارزشش را دارد؟ بازهٔ واقع‌بینانهٔ افزایش سرعت و هزینهٔ توکنی هر طرح، به‌علاوهٔ 52 skill مهاجرت.<br>
-<a href="https://rustanything.ai/pro">دیدن Pro</a>
+آیا Rust برای کد شما ارزشش را دارد؟ بازهٔ واقع‌بینانهٔ افزایش سرعت و هزینهٔ توکنی را پیش از شروع ببینید، به‌علاوهٔ 52 skill مهاجرت. ماهی 9 دلار، یا یک‌بار 27 دلار برای 90 روز.<br>
+<a href="https://rustanything.ai/pro">دیدن Pro</a> · <a href="https://rustanything.ai/pro#speed-budget">ماشین‌حساب رایگان</a>
 </td>
 <td width="33%" valign="top">
 <a href="https://github.com/erkamyaman/rustify"><img src="https://raw.githubusercontent.com/erkamyaman/rustify/main/assets/rustify.png" width="44" height="44" alt=""></a><br>
@@ -54,6 +67,10 @@ cargo install rust-anything
 rust-anything doctor
 rust-anything analyze .
 ```
+
+**Claude Code plugin:** `claude plugin install rust-anything --marketplace erkamyaman/rust-anything`
+
+**Codex plugin:** [rustanything.ai/docs/agents/codex](https://rustanything.ai/docs/agents/codex)
 
 `doctor` ابزارهای شما را بررسی می‌کند. اگر فقط کمبود تنظیم ایجنت را گزارش کند، باز هم می‌توانید `analyze` را اجرا کنید و مثال پایین را امتحان کنید. `analyze` [نامزدها را بر اساس وابستگی در زمان اجرا مرتب می‌کند](how-it-works.md#reading-a-recommendation) و بدون استفاده از مدل یا تغییر کد شما، ریسک‌ها را علامت می‌زند.
 
@@ -135,6 +152,7 @@ Gate passed.
 | پرسش شما | قدم اول |
 | --- | --- |
 | آیا Rust برای پروژهٔ من ارزشش را دارد؟ | `rust-anything worth-it . -- <your workload>` را اجرا کنید. یک اجرای واقعی را اندازه می‌گیرد و می‌گوید کی نسخهٔ اصلی را نگه دارید. |
+| کدام خط‌ها در Rust جواب دیگری می‌دهند؟ | [یک تابع را جای‌گذاری کنید](https://rustanything.ai/docs/migrate/port-checker) و آن‌ها را ببینید، هر کدام با یک ورودی که تفاوت را نشان می‌دهد. چیزی نصب نمی‌کنید و کدتان در مرورگرتان می‌ماند. |
 | اول کدام ماژول را منتقل کنم؟ | [برنامهٔ مهاجرت را بخوانید](how-it-works.md#reading-a-recommendation) که `rust-anything analyze .` می‌دهد. |
 | آیا می‌توانم پیش از نوشتن Rust شروع کنم؟ | [ترافیک HTTP محلی را ضبط کنید](#اپلیکیشن-کامل). درخواست‌ها و پاسخ‌های کامل را فقط با داده‌های مصنوعی ذخیره کنید. |
 | هر دو سرور 200 برگرداندند. آیا پاسخ تغییر کرد؟ | [ببینید یک عنوان تغییرکرده چطور در replay رد می‌شود](https://rustanything.ai/verify#replay)، سپس [همان بررسی را اجرا کنید](../demo/real-world/json-server-rs/README.md#check-the-verifier). |
@@ -302,7 +320,7 @@ rust-anything روی دستگاه شما اجرا می‌شود. CLI، سرور 
 <p align="center">
   ساخت Türkiye 🇹🇷، توسط <a href="https://github.com/erkamyaman">erKam Yaman</a><br>
   X: <a href="https://x.com/RustAnything">@RustAnything</a> · <a href="https://x.com/erkamyaman_ng">@erkamyaman_ng</a><br>
-  پروژهٔ دیگر من: <a href="https://github.com/erkamyaman/blood-native">Blood Native</a>، اپ‌های iOS و Android با زبان Blood<br>
+  پروژه‌های دیگر من: <a href="https://github.com/erkamyaman/unslop-anything">Unslop</a> (رابط‌هایی را که انگار هوش مصنوعی ساخته درست می‌کند)، <a href="https://github.com/erkamyaman/sleepytoken">sleepytoken</a> (توکن‌های باقی‌ماندهٔ هوش مصنوعی را وقتی خوابید مصرف می‌کند)، <a href="https://github.com/erkamyaman/safe-anything">safe-anything</a> (حفره‌های امنیتی را پیدا می‌کند) و <a href="https://github.com/erkamyaman/blood-native">Blood Native</a> (اپ‌های iOS و Android با زبان Blood)<br>
   Rust Anything رایگان و متن‌باز است. اگر به کارتان می‌آید، حمایت مالی شما آن را پیش می‌برد.
 </p>
 
@@ -310,34 +328,17 @@ rust-anything روی دستگاه شما اجرا می‌شود. CLI، سرور 
 
 <p align="center"><sub><b>هیچ کوین یا توکنی برای Rust Anything وجود ندارد.</b> هر کسی که چنین چیزی پیشنهاد کند یا بفروشد به این پروژه یا به من ربطی ندارد، پس به هیچ چیز مشکوکی که از این نام‌ها استفاده می‌کند اعتماد نکنید.</sub></p>
 
-<p align="center">
-  <a href="https://coderabbit.link/er-kam">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/company-dark.svg">
-      <img src="assets/sponsors/company-light.svg" width="800" alt="حامی شرکتی: CodeRabbit">
-    </picture>
-  </a>
-</p>
+<!-- sponsors:start, made by scripts/sponsors.mjs -->
+
+<p align="center"><b>حامی پلاتینی</b></p>
 
 <p align="center">
-  <a href="https://www.hydralabs.ai/pricing" rel="sponsored">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/hydralabs-dark.svg">
-      <img src="assets/sponsors/hydralabs-light.svg" width="800" alt="حامی شرکتی: HydraLabs">
-    </picture>
-  </a>
+  <a href="https://coderabbit.link/er-kam" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/coderabbit-dark.svg"><img src="assets/sponsors/wall/coderabbit-light.svg" width="360" alt="CodeRabbit"></picture></a>
 </p>
 
-<p align="center">
-  <a href="https://neon.com" rel="sponsored">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/neon-dark.svg">
-      <img src="assets/sponsors/neon-light.svg" width="800" alt="حامی شرکتی: Neon">
-    </picture>
-  </a>
-</p>
+<p align="center"><b>حامیان طلایی</b></p>
 
-<div align="center" dir="ltr">
+<div align="center">
 
 ![Exa logo](https://exa.imgix.net/site/brand/exa-mark-email.png)
 
@@ -346,31 +347,35 @@ Sponsored by **Exa**, the search engine for AI. [Try Exa Search →](<https://ex
 </div>
 
 <p align="center">
-  <a href="https://contextmode.ai">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/partner-dark.svg">
-      <img src="assets/sponsors/partner-light.svg" width="800" alt="Partner: Context Mode">
-    </picture>
-  </a>
+  <a href="https://www.hydralabs.ai/pricing" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/hydralabs-dark.svg"><img src="assets/sponsors/wall/hydralabs-light.svg" width="190" alt="HydraLabs"></picture></a>
+  <a href="https://neon.com" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/neon-dark.svg"><img src="assets/sponsors/wall/neon-light.svg" width="190" alt="Neon"></picture></a>
 </p>
 
-<p align="center">
-  <a href="https://www.atakdomain.com/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/domain-dark.svg">
-      <img src="assets/sponsors/domain-light.svg" width="800" alt="Domain sponsor: Atak Domain">
-    </picture>
-  </a>
-</p>
+<p align="center"><b>همکار</b></p>
 
 <p align="center">
-  <a href="https://github.com/sponsors/erkamyaman">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sponsors-dark.svg">
-      <img src="assets/sponsors/sponsors-light.svg" width="800" alt="حامیان: Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Ashley Hunter, Fatih Uzuntaş, bugrcvi, starwish.ing, omerrgoren, Azazel">
-    </picture>
-  </a>
+  <a href="https://contextmode.ai" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/context-mode-dark.svg"><img src="assets/sponsors/wall/context-mode-light.svg" width="190" alt="Context Mode"></picture></a>
 </p>
+
+<p align="center"><b>حامی دامنه</b></p>
+
+<p align="center">
+  <a href="https://www.atakdomain.com/" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/atak-domain-dark.svg"><img src="assets/sponsors/wall/atak-domain-light.svg" width="190" alt="Atak Domain"></picture></a>
+</p>
+
+<p align="center"><b>حامیان</b></p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/people-dark.svg"><img src="assets/sponsors/wall/people-light.svg" width="800" alt="Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Fatih Uzuntaş, bugrcvi, Azazel, Poyraz Avsever, HyunJI"></picture></a>
+</p>
+
+<p align="center"><b>حامیان پیشین</b></p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/past-dark.svg"><img src="assets/sponsors/wall/past-light.svg" width="800" alt="Ashley Hunter, starwish.ing, omerrgoren"></picture></a>
+</p>
+
+<!-- sponsors:end -->
 
 <p align="center">
   <a href="https://github.com/sponsors/erkamyaman"><img src="https://img.shields.io/badge/Become_a_sponsor-%E2%9D%A4-db61a2?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="حامی شوید"></a>

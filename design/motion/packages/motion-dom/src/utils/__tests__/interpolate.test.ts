@@ -17,6 +17,24 @@ test("interpolate - ease", () => {
     expect(f(50)).toBe(-50)
 })
 
+test("interpolate - ease array leaves missing segments linear", () => {
+    const square = (p: number) => p * p
+    const f = interpolate([0, 100, 200, 300], [0, 100, 200, 300], {
+        ease: [square],
+    })
+    expect(f(50)).toBe(25)
+    expect(f(150)).toBe(150)
+    expect(f(250)).toBe(250)
+})
+
+test("interpolate - unclamped ease", () => {
+    const f = interpolate([0, 100], [0, 100], {
+        clamp: false,
+        ease: (p) => p * p,
+    })
+    expect(f(200)).toBe(400)
+})
+
 test("interpolate - 0-width input", () => {
     const f = interpolate([2, 2], [0, 1], { clamp: false })
     expect(f(0)).toBe(0)
@@ -71,6 +89,33 @@ test("interpolate - reverse complex", () => {
     expect(a(100)).toBe(500)
     expect(a(0)).toBe(1000)
     expect(a(200)).toBe(1000)
+})
+
+test("interpolate - reverse with easing matches the forward range", () => {
+    const square = (p: number) => p * p
+    const reversed = interpolate([100, 0], [0, 100], { ease: square })
+    expect(reversed(75)).toBe(6.25)
+
+    const forward = interpolate([0, 100], [100, 0], { ease: square })
+    expect(reversed(75)).toBeCloseTo(100 - forward(25))
+})
+
+test("interpolate - reverse with an easing array", () => {
+    const square = (p: number) => p * p
+    const linear = (p: number) => p
+    const reversed = interpolate([200, 100, 0], [0, 100, 200], {
+        ease: [square, linear],
+    })
+    // 200 -> 100 uses square, 100 -> 0 uses linear
+    expect(reversed(150)).toBe(25)
+    expect(reversed(50)).toBe(150)
+
+    // A short array leaves the missing segments linear
+    const short = interpolate([200, 100, 0], [0, 100, 200], {
+        ease: [square],
+    })
+    expect(short(150)).toBe(25)
+    expect(short(50)).toBe(150)
 })
 
 test("interpolate complex strings", () => {

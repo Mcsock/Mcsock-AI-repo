@@ -40,14 +40,33 @@ The unit tools (`bridge`, `record`, `diff`, `gate`) and `lift` are Rust-specific
 `rust/app-cases`, with no `rust-anything.json` from `bridge`), `gate` on `rust/` or on the
 repository is its definition of done: fmt, clippy, cargo test, unsafe, lockfile, no stub in
 `src/` and no test removed since the last passing gate, then `app replay` of every recorded case
-against the port's build, then `obligations --check` when the repository keeps obligations under
-`rust/`. Give the build with `--build`, or let gate reuse the one the last full
-`app replay --build` that passed saved in `rust/.rust-anything/app-replay-build.json`:
+against the port's program, then `obligations --check` when the repository keeps obligations under
+`rust/`:
 
 ```sh
-rust-anything app replay . --build "rust/target/release/app"   # passes, and saves the build
-rust-anything gate .                                           # replays with the saved build
+rust-anything gate .
 ```
+
+Gate builds that program itself, with `cargo build --release` inside `rust/`, so a pass is about the
+code as it is, and the same line works in a fresh checkout and [in CI](install.md#in-ci). It goes by
+the content of the files, so a source put back with an old date is built too. The program gets the
+arguments of the last full `app replay --build` that passed, which
+`rust/.rust-anything/app-replay-build.json` keeps on your machine. In a fresh checkout it gets the
+ones the original was recorded with.
+
+So put what the port needs into its own files, and the plain build makes it: features into `default`
+and settings into `[profile.release]` in `rust/Cargo.toml`, variables into `[env]` in
+`rust/.cargo/config.toml`, and `default-run` when the crate has several programs.
+
+Gate can't build a script, a container, a packaged copy of the program, or one from another profile
+or crate. When the last full replay ran one, gate runs it as it was given, but only while the code is
+the code it passed with. After an edit, build the port again and name the command once more:
+`rust-anything gate . --build "<command>"`. Gate has to trust you there, since it can't see what a
+script starts.
+
+`app replay`, `app drift` and `gate` refuse a `--build` program that is older than the sources cargo
+built it from: it would show the port from before the last edit. Dates are all they have there, so
+they miss a new version in `Cargo.toml` and a source moved in with an old date.
 
 ### Side effects: email, webhooks and databases
 
@@ -138,11 +157,35 @@ rust-anything app replay . --build "target/release/mytool"
   between the two runs becomes a
   `[..]` wildcard (a line of another length, a `...` line), and `app record` fails when the original
   prints `[..]` or a `...` line itself in a field where its two runs also differ. `--normalize timestamps|uuids|key-order` (`json` is another name for `key-order`) or `--normalize name=regex` adds
-  normalizers, saved with the cases. A normalizer applies to the names of written files
+  normalizers, saved with the cases. With `key-order`, the recorder sorts the keys before
+  marking changing values in two JSON documents with the same structure. This also works
+  for JSON Lines when each line contains one object or array and the two runs have the
+  same number of rows with matching structures. The recording labels the JSON Lines
+  template and expands each row so that a changing number cannot hide a nearby field.
+  Replay still expects one object or array per line and checks the final newline.
+  If a changing number first matches a regex on replay, the saved wildcard can
+  match the number directly. Replay still applies the regex to object keys before
+  sorting them, both for a single JSON document and for JSON Lines.
+  If the same rows come out in a different order, replay checks them in any order,
+  including how many times each row occurs. If a key appears
+  or disappears, an array changes length or a value becomes an object or array, the recorder
+  uses the usual text comparison. Record again if an older case with a changing number fails
+  against the original app. When the sorted template no longer matches the original text,
+  `app lift` skips that case in the generated trycmd test. Keep `app replay` in CI to check
+  those cases. Re-recording updates the skip list.
+  A normalizer applies to the names of written files
   too: a file the app names by a time or an id (`run-20261128T101500Z.log`) is the same
   file in every run when a normalizer matches that part of its name. The `cargo test` that
   `app lift` writes compares written files by their exact names (trycmd), so it skips such
   a case: keep `app replay` in CI for it.
+- In a documented example such as `echo -e 'a\nb' | mytool`, `app record` supplies the input
+  bash's `echo` writes. It reads `-n`, `-e` and `-E` and, after `-e`, the escapes.
+- In a documented example such as `printf '%s\r\n' one two | mytool`, `app record` supplies
+  two lines ending in CRLF on standard input. It reads the format without running `printf`.
+  It supports `%s`, `%%`, `\\`, `\n`, `\r`, `\t` and `\0` (NUL). The format repeats for extra
+  arguments. A `%s` argument keeps its backslashes and percent signs. Use literal arguments,
+  since the scanner does not expand shell variables or globs. For other formats or
+  more than 1 MiB of input, the scanner skips the example. Supply it with `--inputs` instead.
 - Cases are [trycmd](https://docs.rs/trycmd) files in `rust/app-cases/`: `<case>.toml` (argv, env,
   exit code), `.stdin`, `.stdout`, `.stderr`, `.in/` (files in), `.out/` (files written), `.removed`
   (paths the case deleted, one per line) and `.effects` (what reached the `--effects` sinks). Read
@@ -161,8 +204,13 @@ rust-anything app replay . --build "target/release/mytool"
   without the digest file still read `[..]` and `...` as wildcards and warn on standard error.
 - The repository's own path, wherever the original prints it (a Python traceback, a Node stack),
   is recorded as `[REPO]`, as the case's working folder is recorded as `[CWD]`, so a recording
-  still replays after the repository moves. An older recording that holds the path itself still
-  replays in the folder it was recorded in.
+  still replays after the repository moves. On Windows this includes paths printed with
+  forward slashes or with backslashes doubled in JSON. For a checkout at `/work/app`,
+  a Node stack frame containing `file:///work/app/cli.mjs` records as `file:///[REPO]/cli.mjs`.
+  Sibling paths such as `/work/app.log`, `/work/app.backup` and `/work/app@2` stay literal.
+  Record again if an older recording contains the temporary case folder or saved a sibling
+  path as `[REPO].backup` or `[REPO]@2`. An older recording that holds the repository path
+  itself still replays in the folder it was recorded in.
 - Error text is compared byte for byte too, by default: a port that rejects bad input with the
   same exit code but other words fails that case. A failure says why in plain words. When only
   standard error differs and the exit code (non-zero) and standard output match, the case reads
@@ -283,8 +331,10 @@ rust-anything app lift .
   project's settings. It does not change the normal build. An incomplete scan, a rustc
   response file (`@file`) in the probe, or a `cfg(clippy)` condition that can change the
   code blocks lift.
-  A process that runs the original's interpreter or
-  program, or whose program is not a literal, blocks the lift, and any other program is listed. Then
+  A process that runs the original's interpreter or program blocks the lift, and so does one whose
+  program the scan cannot tell. It can tell a string literal, the app itself
+  (`std::env::current_exe()`) and a path that ends in the name of a binary the lifted crates build,
+  also through a `let` without `mut`, and lists the process. Then
   the final replay runs with the files the recorded command names (their top-level folder) moved
   out of the way and put back afterwards, so a front door that still shells out to the original
   fails its cases. The checklist prints how many cases passed and which files were hidden; when the
@@ -293,7 +343,10 @@ rust-anything app lift .
   a plain library of `rust/app` (no `cdylib`, bindings or generated wrappers), and adds
   `rust/app/tests/app_cases.rs`, which runs `rust/app-cases` with trycmd on `cargo test`, so CI
   needs nothing but cargo. It skips the cases trycmd cannot check, which `app replay` still does;
-  recording again after the lift (`app record`) rewrites those skips for the new cases.
+  recording again after the lift (`app record`) rewrites those skips for the new cases. The copy
+  also gets the workspace root `rust/Cargo.toml` when one of the crates inherits from it, and the
+  data files outside `rust/` that the crates embed or their build scripts name, but no source file
+  of the original.
 - Then it runs the lift checklist: fmt, clippy `-D warnings` and tests on every unit and on
   `rust/app`, every target named in `rust/DECISIONS.md` built or checked where it is installed,
   files read at run time and asset folders not embedded, and replay on the pure binary. Only when
@@ -326,6 +379,37 @@ rust-anything app lift .
   unknown route. Each run starts the server fresh and sends the requests in name order, so state
   between requests is kept, and an input that repeats an earlier request (a read after a write) is
   a case of its own.
+  In curl examples, the recorder resolves `.` and `..` segments in the URL path,
+  including dots written as `%2e`. For example, `/api/../version?next=/a/../b` becomes
+  `/version?next=/a/../b`. Use `--path-as-is` to keep those segments unless
+  `-G` appends data, in which case curl rebuilds the URL first. With either
+  setting, curl percent-encodes non-ASCII path bytes and uppercases the hex digits
+  in existing path escapes. For example, `/café/%2f?next=%2f` becomes
+  `/caf%C3%A9/%2F?next=%2f`. The original query keeps its spelling, while `-G`
+  uppercases escapes in the data it appends. Paths supplied through `--inputs`
+  and captured request targets keep their original spelling.
+  In a curl example, an explicit `-H` or `--header` for `User-Agent` or `Referer` takes
+  precedence over `-A` or `-e` in either order. For example, `-H 'User-Agent:' -A demo`
+  omits the header, while `-H 'User-Agent;' -A demo` sends an empty value.
+  For supported long curl options, you can separate the option and its value with
+  a space or an equals sign. For example, `--header='X-Tag: a=b' --data='item=a=b'`
+  sends the header `X-Tag: a=b` and the body `item=a=b`. An empty `--data=` sends
+  an empty value. With a short option like `-d=a=b`, the first `=` belongs to the data.
+  Both `--data-urlencode name@file` and `--data-urlencode @file` encode the file byte by byte,
+  so it need not be UTF-8. With `-G`, the encoded data goes in the query, even when short flags
+  are grouped. For example, `curl -sG --data-urlencode 'q=a b' http://localhost:8080/search`
+  records a GET for `/search?q=a+b`. A flag that takes a value ends the group, so
+  `-sGAclient` means `-s -G -A client` and `-sAGclient` means `-s -A Gclient`.
+  An empty file adds no data, while `--data-urlencode name=` sends `name=`. With an existing
+  query, curl appends even an empty field. For example, `-G --data-urlencode q@empty.bin`
+  turns `/x?a=1` into `/x?a=1&` and leaves `/x?a=1&` unchanged.
+  With `-F` or `--form`, an unquoted semicolon ends the field value or file path. Option
+  names ignore case, so `-F 'file=@photo.jpg;FileName=Cover.jpg;TYPE=image/jpeg'` uploads
+  `photo.jpg` as `Cover.jpg`. Curl trims spaces and tabs around an unquoted value.
+  Use `--form-string 'note= a;b '` to keep both the spaces and the semicolon.
+  To upload a file with a comma in its path, quote the path as in `-F 'file=@"a,b.txt"'`.
+  The recorder skips multi-file lists such as `-F 'files=@a.txt,b.txt'` and examples
+  that set per-part `headers=` or `encoder=`.
 - A server that keeps state in files gets a fresh copy for every start: `--fresh db.json` (a file
   or folder, repeatable) is snapshotted into `http/files/` and copied into a new working
   directory each time the original, the front door or a build starts. **Files a server writes are
@@ -386,7 +470,8 @@ in that same run.
 For file-backed state, use `--fresh db.json --arg db.json`. Put the database argument in
 `--arg`, not in the server command, whose file arguments resolve against the repository.
 If JSON key order and formatting are not part of the API contract, use the existing
-`--normalize key-order` option. This also accepts `--normalize json`. Objects with
+`--normalize key-order` option. This also accepts `--normalize json`. Sorting keys keeps
+integer IDs exact, including those outside the 64-bit range, in JSON and JSON Lines. Objects with
 duplicate keys are ambiguous, even when one name uses a Unicode escape. The normalizer
 keeps such records as text. HTTP flows that capture or check response fields reject
 ambiguous JSON before resolving pointers.
@@ -455,11 +540,11 @@ an absolute command path and make sure it listens on `PORT`.
 rust-anything app replay sample-01 --build "node /absolute/path/to/server.js"
 ```
 
-- `--save-cases` writes plaintext. Common credential markers in paths, headers and bodies,
-  encoded or non-UTF-8 payloads, protocol upgrades, unsupported methods and ambiguous header
-  wildcards cause the whole case to be omitted. These filters can miss personal data and
-  custom secrets. Use synthetic fixtures and review every file before sharing. The default
-  metadata trace is independent of these filters.
+- `--save-cases` writes plaintext. Common credential markers, private keys (PEM) and access keys
+  in paths, headers and bodies, encoded or non-UTF-8 payloads, protocol upgrades, unsupported
+  methods and ambiguous header wildcards cause the whole case to be omitted. These filters can
+  miss personal data and custom secrets. Use synthetic fixtures and review every file before
+  sharing. The default metadata trace is independent of these filters.
 - At a bounded stop, skipped cases or upstream failures give a nonzero exit. The client still
   gets the original HTTP response for a skipped case. A recorded 404 or 500 is a valid exchange.
   The replay denominator covers saved cases only. Compare it with the capture summary.
@@ -493,7 +578,7 @@ Keep plaintext out of shared logs and use only directories you trust.
 
 #### Shadow live traffic
 
-When a dependency can return different answers, [record its reply once](shadow-replay.md) and use `app shadow-replay` from source. The live HTTP proxy below does not replace downstream calls.
+When a dependency can return different answers, [record its reply once](shadow-replay.md) and use `app shadow-replay`. The live HTTP proxy below does not replace downstream calls.
 
 Recorded cases cover what the docs, `--inputs` and traps thought of. `app shadow` checks a build
 against real requests too: a proxy sends each request to the original, relays its answer to the

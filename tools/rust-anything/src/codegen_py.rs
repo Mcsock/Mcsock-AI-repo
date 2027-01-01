@@ -11,9 +11,14 @@ use crate::codegen::{Modules, PortApi, PortClass, PortFn, Wire, wire};
 use crate::ts::exports::Param;
 
 /// A Python signature for `#[pyo3(signature = ...)]`: optional parameters default to `None`,
-/// keyword-only ones follow `*`, the rest parameter is `*name`.
+/// positional-only ones come before `/`, keyword-only ones follow `*`, the rest parameter is
+/// `*name`.
 fn signature(f: &PortFn, source: &[Param]) -> String {
     let mut parts = Vec::new();
+    // `/` makes everything before it positional-only. A port that orders its parameters
+    // differently may have another kind there, so only the leading ones count.
+    let mut leading = true;
+    let mut slash = None;
     let mut keyword_only = false;
     for (name, ty) in &f.params {
         let param = source
@@ -45,6 +50,13 @@ fn signature(f: &PortFn, source: &[Param]) -> String {
             },
             _ => parts.push(py_name.to_string()),
         }
+        leading &= param.is_some_and(|p| p.positional_only == Some(true));
+        if leading {
+            slash = Some(parts.len());
+        }
+    }
+    if let Some(at) = slash {
+        parts.insert(at, "/".to_string());
     }
     parts.join(", ")
 }
@@ -2595,6 +2607,37 @@ mod tests {
     }
 
     #[test]
+    fn signature_keeps_the_positional_only_separator() {
+        let (exports, _) = crate::lang::python::exports(
+            "pricing.py",
+            "def subtotal(price: int, discount: int = 0, /, *, quantity: int = 1) -> int: return price\n",
+        );
+        let source = &exports[0].params;
+        let mut f = PortFn {
+            js_name: "subtotal".into(),
+            rust_name: "subtotal".into(),
+            params: source
+                .iter()
+                .map(|p| (p.name.clone(), "i64".into()))
+                .collect(),
+            ret: "i64".into(),
+            fallible: true,
+            is_async: false,
+        };
+        assert_eq!(signature(&f, source), "price, discount=0, /, *, quantity=1");
+        // `(*, quantity=1, ..., /)` would not compile.
+        f.params.rotate_right(1);
+        assert_eq!(signature(&f, source), "*, quantity=1, price, discount=0");
+        f.params.rotate_left(1);
+        f.params.pop();
+        assert_eq!(signature(&f, source), "price, discount=0, /");
+        f.params.pop();
+        assert_eq!(signature(&f, source), "price, /");
+        f.params.clear();
+        assert_eq!(signature(&f, source), "");
+    }
+
+    #[test]
     fn a_parameter_named_like_a_rust_keyword_keeps_its_raw_identifier() {
         // `def tag(type, ref=None)`: the port's parameters are `r#type` and `r#ref`, and the
         // signature has to name them the same way, or `signature = (type, ref=None)` is not
@@ -2725,6 +2768,7 @@ mod tests {
                 ..Default::default()
             }],
             blocker: None,
+            made_by: None,
         }];
         let lib = lib_rs(
             &m,
@@ -2857,6 +2901,7 @@ mod tests {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         }
     }
 
@@ -2954,6 +2999,7 @@ mod tests {
                 ..Default::default()
             }],
             blocker: None,
+            made_by: None,
         }];
         let api = PortApi {
             classes: vec![PortClass {

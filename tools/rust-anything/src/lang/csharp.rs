@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Result;
-use tree_sitter::Node;
+use tree_sitter::{Node, Tree};
 
 use super::syntax::{self, named_children, text};
 use crate::risks::{Risk, regex_needs_fancy};
@@ -17,6 +17,37 @@ use crate::ts::scan::{FileFacts, Import};
 
 fn language() -> tree_sitter::Language {
     tree_sitter_c_sharp::LANGUAGE.into()
+}
+
+fn parse(source: &str) -> Option<Tree> {
+    if let Some(open) = every_branch(source)
+        && let Some(tree) = syntax::parse(&language(), &open)
+        && !tree.root_node().has_error()
+    {
+        return Some(tree);
+    }
+    syntax::parse(&language(), source)
+}
+
+fn every_branch(source: &str) -> Option<String> {
+    let mut has_else = false;
+    let mut open = String::with_capacity(source.len());
+    for line in source.split_inclusive(['\r', '\n']) {
+        let word = line.trim_start().strip_prefix('#').and_then(|rest| {
+            rest.trim_start()
+                .split(|c: char| !c.is_ascii_alphabetic())
+                .next()
+        });
+        if matches!(word, Some("if" | "elif" | "else" | "endif")) {
+            has_else |= matches!(word, Some("elif" | "else"));
+            let directive = line.trim_end_matches(['\r', '\n']);
+            open.push_str(&" ".repeat(directive.len()));
+            open.push_str(&line[directive.len()..]);
+        } else {
+            open.push_str(line);
+        }
+    }
+    has_else.then_some(open)
 }
 
 pub(crate) const SKIP_DIRS: &[&str] = &[
@@ -578,16 +609,39 @@ fn initializer_target_type<'t>(
     }
 }
 
+fn is_regex_type(ty: &str) -> bool {
+    let plain = ty.strip_suffix('?').unwrap_or(ty);
+    let plain = plain.strip_prefix("global::").unwrap_or(plain);
+    plain
+        .strip_prefix("System.Text.RegularExpressions.")
+        .unwrap_or(plain)
+        == "Regex"
+}
+
 fn target_typed_creation_type_node<'t>(node: Node<'t>, source: &str) -> Option<Node<'t>> {
     let mut child = node;
     let mut parent = node.parent();
     while let Some(ancestor) = parent {
         match ancestor.kind() {
-            "argument" | "argument_list" => return None,
+            "argument"
+            | "argument_list"
+            | "block"
+            | "accessor_list"
+            | "accessor_declaration"
+            | "lambda_expression"
+            | "anonymous_method_expression"
+            | "local_function_statement" => return None,
+            "cast_expression" => {
+                return (ancestor.child_by_field_name("value") == Some(child))
+                    .then(|| ancestor.child_by_field_name("type"))
+                    .flatten();
+            }
             "initializer_expression" => {
                 return initializer_target_type(node, child, ancestor, source);
             }
-            "variable_declaration" => return ancestor.child_by_field_name("type"),
+            "variable_declaration" | "property_declaration" => {
+                return ancestor.child_by_field_name("type");
+            }
             _ => {}
         }
         child = ancestor;
@@ -601,7 +655,7 @@ pub fn scan(source: &str) -> FileFacts {
         loc: syntax::loc(source, crate::lang::Lang::Csharp),
         ..FileFacts::default()
     };
-    let Some(tree) = syntax::parse(&language(), source) else {
+    let Some(tree) = parse(source) else {
         return facts;
     };
     let root = tree.root_node();
@@ -621,7 +675,11 @@ pub fn scan(source: &str) -> FileFacts {
             else {
                 return;
             };
-            let spec = text(name, source).to_string();
+            // `using global::Shop.Core;` only says where the lookup starts
+            let spec = text(name, source)
+                .trim_start_matches("global::")
+                .trim_start()
+                .to_string();
             let is_static = node
                 .children(&mut node.walk())
                 .any(|child| child.kind() == "static");
@@ -639,8 +697,10 @@ pub fn scan(source: &str) -> FileFacts {
                 false => Some(spec.as_str()),
             };
             if let Some(namespace) = namespace {
+                // `using Slug = Shop.Text.Slug;` is kept as `Shop.Text.Slug as Slug`
+                let alias = using_alias(node, source).map(|alias| format!(" as {}", alias.name));
                 facts.imports.push(Import {
-                    specifier: namespace.to_string(),
+                    specifier: namespace.to_string() + &alias.unwrap_or_default(),
                     type_only: false,
                     dynamic: false,
                 });
@@ -660,7 +720,7 @@ pub fn scan(source: &str) -> FileFacts {
         "is_pattern_expression" | "is_expression" | "as_expression" | "cast_expression" => {
             add(&mut facts, Risk::DynamicTyping, node)
         }
-        "identifier" if text(node, source) == "dynamic" => {
+        "identifier" if text(node, source) == "dynamic" && is_dynamic_type(node) => {
             add(&mut facts, Risk::DynamicTyping, node)
         }
         "predefined_type" if text(node, source) == "decimal" => {
@@ -683,21 +743,18 @@ pub fn scan(source: &str) -> FileFacts {
                 _ => {}
             }
         }
-        "object_creation_expression" => {
-            let ty = node
-                .child_by_field_name("type")
-                .map(|t| compact_text(t, source))
-                .unwrap_or_default();
-            let plain = ty.strip_prefix("global::").unwrap_or(&ty);
-            if plain
-                .strip_prefix("System.Text.RegularExpressions.")
-                .unwrap_or(plain)
-                == "Regex"
-            {
-                let pattern = node
-                    .child_by_field_name("arguments")
-                    .and_then(|a| named_children(a).into_iter().next())
-                    .and_then(|a| named_children(a).into_iter().next());
+        "object_creation_expression" | "implicit_object_creation_expression" => {
+            let Some(ty_node) = creation_type_node(node, source) else {
+                return;
+            };
+            let ty = compact_text(ty_node, source);
+            if is_regex_type(&ty) {
+                let args = node.child_by_field_name("arguments").or_else(|| {
+                    named_children(node)
+                        .into_iter()
+                        .find(|c| c.kind() == "argument_list")
+                });
+                let pattern = args.and_then(|a| regex_pattern_arg(a, 0, source));
                 if let Some(risk) = pattern_risk(pattern, source) {
                     add(&mut facts, risk, node);
                 }
@@ -705,19 +762,11 @@ pub fn scan(source: &str) -> FileFacts {
                 add(&mut facts, Risk::UnorderedIteration, node);
             }
         }
-        "implicit_object_creation_expression" => {
-            if target_typed_creation_type_node(node, source)
-                .is_some_and(|ty| unordered_collection_type(&compact_text(ty, source)))
-            {
-                add(&mut facts, Risk::UnorderedIteration, node);
-            }
-        }
         "invocation_expression" => {
             if regex_call(node, source) {
                 let pattern = node
                     .child_by_field_name("arguments")
-                    .and_then(|a| named_children(a).into_iter().nth(1))
-                    .and_then(|a| named_children(a).into_iter().next());
+                    .and_then(|a| regex_pattern_arg(a, 1, source));
                 if let Some(risk) = pattern_risk(pattern, source) {
                     add(&mut facts, risk, node);
                 }
@@ -745,9 +794,50 @@ pub fn scan(source: &str) -> FileFacts {
     facts
 }
 
+fn regex_pattern_arg<'t>(
+    args_node: Node<'t>,
+    positional_index: usize,
+    source: &str,
+) -> Option<Node<'t>> {
+    let args: Vec<_> = named_children(args_node)
+        .into_iter()
+        .filter(|c| c.kind() == "argument")
+        .collect();
+    let arg = args
+        .iter()
+        .copied()
+        .find(|a| {
+            a.child_by_field_name("name").is_some_and(|n| {
+                let name = text(n, source);
+                name.strip_prefix('@').unwrap_or(name) == "pattern"
+            })
+        })
+        .or_else(|| args.get(positional_index).copied())?;
+    let name_node = arg.child_by_field_name("name");
+    named_children(arg)
+        .into_iter()
+        .find(|c| Some(*c) != name_node && !syntax::is_comment(*c))
+}
+
+fn is_dynamic_type(node: Node<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    if parent.child_by_field_name("type") == Some(node)
+        || parent.child_by_field_name("returns") == Some(node)
+    {
+        return true;
+    }
+    match parent.kind() {
+        "type_argument_list" | "typeof_expression" | "nullable_type" => true,
+        "as_expression" | "is_expression" => parent.child_by_field_name("right") == Some(node),
+        _ => false,
+    }
+}
+
 /// The file's `using` directives as written (`using static`, aliases and `global using` too).
 pub fn using_directives(source: &str) -> Vec<String> {
-    let Some(tree) = syntax::parse(&language(), source) else {
+    let Some(tree) = parse(source) else {
         return Vec::new();
     };
     using_directives_in(tree.root_node(), source)
@@ -1016,7 +1106,7 @@ pub(crate) fn unit_alias_collisions(
             continue;
         };
         // One parse serves the aliases, the directives and the exports of this file.
-        let Some(tree) = syntax::parse(&language(), &source) else {
+        let Some(tree) = parse(&source) else {
             continue;
         };
         let root = tree.root_node();
@@ -1219,7 +1309,25 @@ impl<'a> FolderIndex<'a> {
     }
 }
 
+/// First segments of the namespaces that .NET for Android, iOS and Mac adds.
+const MOBILE_SDK: &[&str] = &[
+    "AVFoundation",
+    "Android",
+    "AppKit",
+    "CoreAnimation",
+    "CoreFoundation",
+    "CoreGraphics",
+    "CoreLocation",
+    "Foundation",
+    "Java",
+    "ObjCRuntime",
+    "UIKit",
+    "UserNotifications",
+    "WebKit",
+];
+
 pub fn resolve(spec: &str, ws: &Workspace, folders: &FolderIndex) -> super::Resolution {
+    let (spec, alias) = spec.split_once(" as ").unwrap_or((spec, ""));
     let mut parts = spec.split('.');
     let first = parts.next().unwrap_or("");
     // Of `Microsoft`, .NET itself holds these; the rest (`Microsoft.Data.SqlClient`,
@@ -1244,7 +1352,7 @@ pub fn resolve(spec: &str, ws: &Workspace, folders: &FolderIndex) -> super::Reso
         .collect();
     // `Acme.Shop` says more than `Acme`
     packages.sort_by_key(|(_, roots)| std::cmp::Reverse(roots.first().map_or(0, |r| r.len())));
-    for (p, roots) in packages {
+    for (p, roots) in &packages {
         let dirs = roots.iter().map(|root| namespace_dir(spec, root));
         for dir in dirs.chain([spec.replace('.', "/")]) {
             if dir.is_empty() {
@@ -1255,6 +1363,23 @@ pub fn resolve(spec: &str, ws: &Workspace, folders: &FolderIndex) -> super::Reso
             }
         }
     }
+    // the Android and Apple SDKs come with the .NET workload of a mobile app
+    let from_nuget = [
+        "Android.Arch.",
+        "Android.BillingClient.",
+        "Android.Gms.",
+        "Android.Support.",
+    ]
+    .iter()
+    .any(|start| spec.starts_with(start));
+    let own = ws.packages.iter().any(|p| {
+        std::iter::once(&p.name)
+            .chain(&p.namespaces)
+            .any(|root| root.split('.').next() == Some(first))
+    });
+    if MOBILE_SDK.contains(&first) && !from_nuget && !own && declared_package(spec, ws).is_none() {
+        return super::Resolution::Stdlib;
+    }
     let known = crate::crates::longest_prefix("csharp", spec)
         .filter(|prefix| spec == *prefix || spec[prefix.len()..].starts_with('.'));
     let is_library =
@@ -1264,10 +1389,51 @@ pub fn resolve(spec: &str, ws: &Workspace, folders: &FolderIndex) -> super::Reso
     if ws.packages.iter().any(is_root) {
         return super::Resolution::Stdlib;
     }
+    // `using Slug = Acme.Shop.Text.Slug;` names a class, which is in the folder of `Acme.Shop.Text`.
+    let of_class = spec
+        .rsplit_once('.')
+        .filter(|_| !alias.is_empty() && !is_library);
+    if let Some((namespace, _)) = of_class {
+        for (p, roots) in &packages {
+            let in_folder = roots.iter().find_map(|root| {
+                let dir = namespace_dir(namespace, root);
+                let folder = crate::ts::discover::join(&p.dir, &dir);
+                folders
+                    .dirs
+                    .0
+                    .get(folder.as_str())
+                    .filter(|_| !dir.is_empty())
+            });
+            if let Some(&(_, i)) = in_folder {
+                return super::Resolution::File(i);
+            }
+        }
+    }
     let external = known
         .map(str::to_string)
+        .or_else(|| declared_package(spec, ws).map(str::to_string))
         .unwrap_or_else(|| spec.split('.').take(2).collect::<Vec<_>>().join("."));
     super::Resolution::External(external)
+}
+
+/// The declared package that holds a namespace: `BenchmarkDotNet` has `BenchmarkDotNet.Attributes`,
+/// and `Asp.Versioning.Http` has `Asp.Versioning` when no other package starts that way.
+fn declared_package<'a>(spec: &str, ws: &'a Workspace) -> Option<&'a str> {
+    let inside = |long: &str, short: &str| {
+        long.strip_prefix(short)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    };
+    let deps = || ws.packages.iter().flat_map(|p| &p.deps).map(String::as_str);
+    let holder = deps()
+        .filter(|dep| inside(spec, dep))
+        .max_by_key(|dep| dep.len());
+    let mut longer: Vec<&str> = deps()
+        .filter(|dep| spec.contains('.') && inside(dep, spec))
+        .collect();
+    longer.sort_unstable();
+    longer.dedup();
+
+    holder.or(longer.first().copied().filter(|_| longer.len() == 1))
 }
 
 /// Rust counterparts of common NuGet packages, by package id or namespace.
@@ -1334,7 +1500,7 @@ fn shape_members(node: Node, source: &str) -> Members {
         }
         for p in named_children(*list)
             .into_iter()
-            .filter(|p| p.kind() != "comment")
+            .filter(|p| !syntax::is_comment(*p))
         {
             let ty = p.child_by_field_name("type")?;
             let name = p.child_by_field_name("name")?;
@@ -1349,7 +1515,7 @@ fn shape_members(node: Node, source: &str) -> Members {
                 "constructor_declaration" => {
                     let takes = m
                         .child_by_field_name("parameters")
-                        .is_some_and(|l| named_children(l).iter().any(|p| p.kind() != "comment"));
+                        .is_some_and(|l| named_children(l).iter().any(|p| !syntax::is_comment(*p)));
                     if takes {
                         return None;
                     }
@@ -1358,6 +1524,11 @@ fn shape_members(node: Node, source: &str) -> Members {
                     let Some(accessors) = m.child_by_field_name("accessors") else {
                         continue;
                     };
+                    let public_accessor = |a: Node| {
+                        !modifiers(a, source)
+                            .iter()
+                            .any(|m| matches!(m.as_str(), "private" | "protected" | "internal"))
+                    };
                     let names: Vec<&str> = named_children(accessors)
                         .into_iter()
                         .filter_map(|a| a.child_by_field_name("name").map(|n| text(n, source)))
@@ -1365,6 +1536,12 @@ fn shape_members(node: Node, source: &str) -> Members {
                     let auto = named_children(accessors)
                         .into_iter()
                         .all(|a| a.child_by_field_name("body").is_none());
+                    let non_public_accessor = named_children(accessors)
+                        .into_iter()
+                        .any(|a| !public_accessor(a));
+                    if auto && non_public_accessor {
+                        return None;
+                    }
                     if !(auto
                         && names.contains(&"get")
                         && names.iter().any(|n| matches!(*n, "set" | "init")))
@@ -1440,7 +1617,7 @@ pub fn use_shapes(root: &Path) {
             let Some((source, _)) = crate::analyze::read_source(&root.join(&file.path)) else {
                 continue;
             };
-            if let Some(tree) = syntax::parse(&language(), &source) {
+            if let Some(tree) = parse(&source) {
                 collect_shapes(tree.root_node(), &source, &mut shapes);
                 collect_declared_type_names(tree.root_node(), &source, &mut type_names);
             }
@@ -1455,7 +1632,7 @@ fn shape_ts(name: &str, depth: usize) -> Option<Result<String, String>> {
     let Some(members) = members else {
         return Some(Err(format!(
             "uses the type `{name}`, which is not a plain record or class (generic, inherited, \
-             with constructor arguments, public fields, or declared twice)"
+             with constructor arguments, public fields, non-public accessors, or declared twice)"
         )));
     };
     if depth > 8 {
@@ -1814,7 +1991,11 @@ fn method_export(method: Node, scope: &ExportScope<'_>, out: &mut Vec<ExportedFn
     let mut signature = Vec::new();
     if let Some(list) = method.child_by_field_name("parameters") {
         for p in named_children(list) {
-            if p.kind() == "comment" {
+            if syntax::is_comment(p) {
+                continue;
+            }
+            if p.kind().starts_with("preproc_") {
+                blocker.get_or_insert_with(|| "has a preprocessor line in its parameters".into());
                 continue;
             }
             if p.kind() != "parameter" {
@@ -1849,7 +2030,7 @@ fn method_export(method: Node, scope: &ExportScope<'_>, out: &mut Vec<ExportedFn
                 .map_or(usize::MAX, |n| n.end_byte());
             let default_node = named_children(p)
                 .into_iter()
-                .find(|c| c.start_byte() >= after && c.kind() != "comment");
+                .find(|c| c.start_byte() >= after && !syntax::is_comment(*c));
             if let Some(d) = default_node.filter(|d| !literal_default(*d)) {
                 // The wrapper is another class, so a name the default reads is not in scope there.
                 let d = text(d, source).trim();
@@ -2236,15 +2417,23 @@ fn collect(
     project_alias_collisions: &std::collections::HashSet<String>,
     out: &mut Vec<ExportedFn>,
 ) {
-    let mut namespace = namespace.to_string();
     let mut active_aliases = file_aliases.to_vec();
     let mut active_project_alias_collisions = project_alias_collisions.clone();
     for child in named_children(node) {
         match child.kind() {
             "file_scoped_namespace_declaration" => {
-                namespace = child
+                let name = child
                     .child_by_field_name("name")
-                    .map_or(String::new(), |n| text(n, source).to_string());
+                    .map_or("", |n| text(n, source));
+                collect(
+                    child,
+                    name,
+                    path,
+                    source,
+                    &active_aliases,
+                    &active_project_alias_collisions,
+                    out,
+                );
             }
             "namespace_declaration" => {
                 let name = child
@@ -2368,7 +2557,7 @@ pub fn exports_with_alias_collisions(
     if !path.ends_with(".cs") {
         return Vec::new();
     }
-    let Some(tree) = syntax::parse(&language(), source) else {
+    let Some(tree) = parse(source) else {
         return Vec::new();
     };
     exports_in(path, tree.root_node(), source, unit_alias_collisions)
@@ -2825,6 +3014,42 @@ mod tests {
                 .as_deref()
                 .is_some_and(|r| r.contains("type `Row`"))
         );
+    }
+
+    #[test]
+    fn a_namespace_names_the_declared_package_that_holds_it() {
+        let ws = Workspace {
+            packages: vec![Package {
+                name: "Shop".into(),
+                dir: "".into(),
+                src_root: "".into(),
+                deps: [
+                    "BenchmarkDotNet",
+                    "Asp.Versioning.Http",
+                    "Acme.Tools.Text",
+                    "Acme.Tools.Json",
+                ]
+                .map(String::from)
+                .to_vec(),
+                dev_deps: Vec::new(),
+                namespaces: Vec::new(),
+            }],
+            files: Vec::new(),
+        };
+        let index = HashMap::new();
+        let folders = FolderIndex::new(&index);
+        for (spec, expected) in [
+            ("BenchmarkDotNet.Attributes", "BenchmarkDotNet"),
+            ("Asp.Versioning", "Asp.Versioning.Http"),
+            // two packages start this way
+            ("Acme.Tools", "Acme.Tools"),
+            ("BenchmarkDotNetExtras.Text", "BenchmarkDotNetExtras.Text"),
+        ] {
+            match resolve(spec, &ws, &folders) {
+                crate::lang::Resolution::External(name) => assert_eq!(name, expected),
+                _ => panic!("{spec}: not external"),
+            }
+        }
     }
 
     #[test]
@@ -3863,6 +4088,75 @@ mod tests {
     }
 
     #[test]
+    fn a_documentation_comment_inside_the_parameter_list_is_not_a_parameter() {
+        let src = "namespace Demo;\npublic static class Calc\n{\n    public static int Pad(\n        /// <summary>width</summary>\n        int n) => n;\n}\n";
+        let fns = exports("src/Calc.cs", src);
+        assert_eq!(fns.len(), 1, "{fns:?}");
+        assert_eq!(fns[0].blocker, None);
+        assert_eq!(fns[0].params.len(), 1, "{fns:?}");
+    }
+
+    #[test]
+    fn a_product_as_an_argument_is_not_a_pointer() {
+        let facts = scan(
+            "public static class Money\n{\n    public static decimal Tax(decimal net) => Math.Round(net * Rate, 2);\n}\n",
+        );
+        assert!(!facts.risks.contains_key(&Risk::Pointers), "{facts:?}");
+        assert_eq!(facts.risks[&Risk::IntegerSemantics], [3]);
+    }
+
+    #[test]
+    fn code_in_every_branch_of_an_if_directive_is_read() {
+        let src = "using System;\n#if NET8_0\nusing Shop.Fast;\n#elif NET6_0\nusing Shop.Middle;\n#else // é\nusing Shop.Slow;\n#endif\n\
+                   namespace Demo;\npublic static class Calc\n{\n\
+                   #if NET8_0\n    public static int Fast(int n) => n / 2;\n    public static int Both(int n) => n;\n\
+                   # else\n    public static int Slow(int n) => n / 3;\n    public static int Both(int n, int m) => n;\n\
+                   #endif\n    public static int Last(int n) => n;\n}\n";
+        let facts = scan(src);
+        assert_eq!(facts.parse_errors, 0);
+        let imports: Vec<&str> = facts.imports.iter().map(|i| i.specifier.as_str()).collect();
+        assert_eq!(imports, ["System", "Shop.Fast", "Shop.Middle", "Shop.Slow"]);
+        assert_eq!(facts.risks[&Risk::DivisionSemantics], [13, 16]);
+        let fns = exports("src/Calc.cs", src);
+        let blocked: Vec<(&str, bool)> = fns
+            .iter()
+            .map(|f| (f.name.as_str(), f.blocker.is_some()))
+            .collect();
+        assert_eq!(
+            blocked,
+            [
+                ("Fast", false),
+                ("Both", true),
+                ("Slow", false),
+                ("Both", true),
+                ("Last", false)
+            ]
+        );
+    }
+
+    #[test]
+    fn branches_that_do_not_fit_together_leave_the_first_one() {
+        let src = "namespace Demo;\npublic static class Calc\n{\n\
+                   #if NET8_0\n    public static int Size(string text)\n#else\n    public static int Size(object text)\n#endif\n    { return 1; }\n\
+                   public static int Pad(\n#if NET8_0\n        int n\n#else\n        string n\n#endif\n        ) => 1;\n\
+                   public static int Next(int n) => n;\n}\n";
+        assert_eq!(scan(src).parse_errors, 0);
+        let fns = exports("src/Calc.cs", src);
+        let found: Vec<(&str, Option<&str>)> = fns
+            .iter()
+            .map(|f| (f.name.as_str(), f.blocker.as_deref()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Size", None),
+                ("Pad", Some("has a preprocessor line in its parameters")),
+                ("Next", None)
+            ]
+        );
+    }
+
+    #[test]
     fn a_comment_before_a_default_is_not_the_default() {
         // The comment sits inside the parameter node, between the name and `= 1`.
         let src = "namespace Demo;\npublic static class Calc\n{\n    public static int Pad(int n /* width */ = 1, int m // after\n        = 2) => n + m;\n}\n";
@@ -4066,6 +4360,36 @@ mod tests {
             "{:?}",
             facts.risks
         );
+    }
+
+    #[test]
+    fn a_mobile_sdk_is_not_a_nuget_package() {
+        let ws = Workspace {
+            packages: vec![Package {
+                name: "Shop".into(),
+                dir: "".into(),
+                src_root: "".into(),
+                deps: Vec::new(),
+                dev_deps: Vec::new(),
+                namespaces: Vec::new(),
+            }],
+            files: Vec::new(),
+        };
+        let index = HashMap::from([("Foundation/Price.cs", 0)]);
+        let folders = FolderIndex::new(&index);
+        for spec in ["Android.App", "UIKit", "ObjCRuntime"] {
+            let found = resolve(spec, &ws, &folders);
+            assert!(matches!(found, crate::lang::Resolution::Stdlib), "{spec}");
+        }
+        let own = resolve("Shop.Foundation", &ws, &folders);
+        assert!(matches!(own, crate::lang::Resolution::File(0)));
+        for spec in ["AndroidX.Core", "Serilog.Events", "Android.Gms.Maps"] {
+            let found = resolve(spec, &ws, &folders);
+            assert!(
+                matches!(found, crate::lang::Resolution::External(_)),
+                "{spec}"
+            );
+        }
     }
 
     #[test]
@@ -4429,6 +4753,50 @@ mod tests {
     }
 
     #[test]
+    fn a_using_alias_resolves_to_the_folder_of_its_class() {
+        let package = |name: &str, dir: &str| Package {
+            name: name.into(),
+            dir: dir.into(),
+            src_root: dir.into(),
+            deps: vec!["Serilog".into()],
+            dev_deps: Vec::new(),
+            namespaces: Vec::new(),
+        };
+        let ws = Workspace {
+            packages: vec![package("Shop.Api", "Api"), package("Shop.Core", "Core")],
+            files: Vec::new(),
+        };
+        let index = HashMap::from([
+            ("Core/Text/Slug.cs", 0),
+            ("Api/Page.cs", 1),
+            ("Api/Serilog/Setup.cs", 2),
+            ("Api/Pages/Text/Index.cs", 3),
+        ]);
+        let folders = FolderIndex::new(&index);
+        let resolved = |using: &str| {
+            let facts = scan(&format!("using {using};"));
+
+            resolve(&facts.imports[0].specifier, &ws, &folders)
+        };
+        assert!(matches!(
+            resolved("Slug = Shop.Core.Text.Slug"),
+            crate::lang::Resolution::File(0)
+        ));
+        for outside in [
+            "Events = Serilog.Events",
+            "Slug = Shop.Other.Text.Slug",
+            "Slug = Shop.Api.Text.Slug",
+            // no alias, so it names a namespace
+            "Shop.Core.Text.Slug",
+        ] {
+            assert!(
+                matches!(resolved(outside), crate::lang::Resolution::External(_)),
+                "{outside}"
+            );
+        }
+    }
+
+    #[test]
     fn resolve_respects_project_prefix_boundaries_and_project_root_files() {
         let pkg = |name: &str, dir: &str| Package {
             name: name.into(),
@@ -4555,6 +4923,16 @@ class Demo {
             "{:?}",
             facts.risks
         );
+    }
+
+    #[test]
+    fn a_using_that_starts_with_global_names_the_same_namespace() {
+        let facts = scan(
+            "using global::System.Threading;\nusing global::Shop.Core;\nusing static global::Shop.Text.Slug;\n",
+        );
+        let imports: Vec<&str> = facts.imports.iter().map(|i| &i.specifier[..]).collect();
+        assert_eq!(imports, ["System.Threading", "Shop.Core", "Shop.Text"]);
+        assert!(facts.risks.contains_key(&Risk::Concurrency));
     }
 
     #[test]
@@ -4868,5 +5246,143 @@ class C { bool F(string s) => Regex.IsMatch(s, @"(?<=\"")x"""); }"#;
                 .package,
             sub_idx
         );
+    }
+
+    #[test]
+    fn dynamic_identifier_flags_dynamic_typing_only_in_type_positions() {
+        for src in [
+            "class T { int F() { var dynamic = 1; return dynamic; } }",
+            "class T { int F(Cfg c) { return c.dynamic; } }",
+            "class T { void dynamic() {} }",
+            "class T { int F() { return new Box { dynamic = 1 }.dynamic; } }",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::DynamicTyping), "{src}");
+        }
+
+        for src in [
+            "class T { void F() { dynamic x = 1; } }",
+            "class T { dynamic F(dynamic a) { return a; } }",
+            "class T { List<dynamic> xs; }",
+            "class T { Type F() { return typeof(dynamic); } }",
+            "class T { object F(object o) { return (dynamic)o; } }",
+            "class T { void F(IEnumerable xs) { foreach (dynamic item in xs) {} } }",
+            "class T { dynamic[] xs; }",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::DynamicTyping), "{src}");
+        }
+    }
+    #[test]
+    fn properties_with_non_public_accessors_are_not_part_of_a_shape() {
+        let src = "public class Row {\n    public int ReadOnly { get; private set; }\n    public int WriteOnly { private get; set; }\n    public int Written { get; set; }\n}\n";
+        let tree = syntax::parse(&language(), src).unwrap();
+        let mut shapes = HashMap::new();
+        collect_shapes(tree.root_node(), src, &mut shapes);
+        SHAPES.with(|s| *s.borrow_mut() = shapes);
+        let row = csharp_to_ts("Row");
+        SHAPES.with(|s| s.borrow_mut().clear());
+        let reason = row.unwrap_err();
+        assert!(reason.contains("non-public accessors"), "{reason}");
+    }
+    #[test]
+    fn a_jsoninclude_property_with_a_private_accessor_rejects_the_shape() {
+        let src = "public class Row {\n    public int Y { get; set; }\n    [JsonInclude] public int X { get; private set; }\n}\n";
+        let tree = syntax::parse(&language(), src).unwrap();
+        let mut shapes = HashMap::new();
+        collect_shapes(tree.root_node(), src, &mut shapes);
+        assert_eq!(shapes.get("Row"), Some(&None));
+    }
+
+    #[test]
+    fn regex_risk_scan_resolves_named_pattern_args_and_skips_comments() {
+        for src in [
+            r#"class T { Regex F() => new Regex(pattern: @"^\d+$"); }"#,
+            r#"class T { bool F(string s) => Regex.IsMatch(input: s, pattern: @"^\d+$"); }"#,
+            r#"class T { Regex F() => new Regex(/* digits */ @"^\d+$"); }"#,
+            r#"class T { bool F(string s) => Regex.IsMatch(s, /* digits */ @"^\d+$"); }"#,
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::DynamicRegex), "{src}");
+            assert!(!facts.risks.contains_key(&Risk::RegexSyntax), "{src}");
+        }
+
+        let reordered =
+            r#"class T { bool F(string s) => Regex.IsMatch(pattern: @"(?<=a)b", input: s); }"#;
+        let facts = scan(reordered);
+        assert_eq!(facts.parse_errors, 0);
+        assert!(facts.risks.contains_key(&Risk::RegexSyntax));
+        assert!(!facts.risks.contains_key(&Risk::DynamicRegex));
+    }
+
+    #[test]
+    fn target_typed_new_regex_detects_syntax_and_dynamic_risks() {
+        for (src, expected) in [
+            (
+                r#"class T { void F() { Regex a = new(@"(?<=foo)bar"); } }"#,
+                Risk::RegexSyntax,
+            ),
+            (
+                r#"class T { void F(string dynamicPattern) { Regex b = new(dynamicPattern); } }"#,
+                Risk::DynamicRegex,
+            ),
+            (
+                r#"class T { void F() { Regex? c = new(pattern: @"(?<=foo)bar"); } }"#,
+                Risk::RegexSyntax,
+            ),
+            (
+                r#"class T { static string pat = ""; public Regex Prop { get; } = new(pat); }"#,
+                Risk::DynamicRegex,
+            ),
+            (
+                r#"class T { void F() { Dictionary<string, Regex> m = new() { ["k"] = new(@"(?<=a)b") }; } }"#,
+                Risk::RegexSyntax,
+            ),
+            (
+                r#"class T { void F() { Regex r = new(options: RegexOptions.None, @pattern: @"(?<=a)b"); } }"#,
+                Risk::RegexSyntax,
+            ),
+            (
+                r#"class T { void F() { object o = (Regex)new(@"(?<=a)b"); } }"#,
+                Risk::RegexSyntax,
+            ),
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(
+                facts.risks.contains_key(&expected),
+                "expected {expected:?} for {src}, got {:?}",
+                facts.risks
+            );
+            let other = if expected == Risk::RegexSyntax {
+                Risk::DynamicRegex
+            } else {
+                Risk::RegexSyntax
+            };
+            assert!(
+                !facts.risks.contains_key(&other),
+                "unexpected {other:?} for {src}, got {:?}",
+                facts.risks
+            );
+        }
+
+        for src in [
+            r#"class T { void F() { Regex ok = new(@"^\d+$"); } }"#,
+            r#"class T { void F() { Regex ok2 = new(pattern: /* digits */ @"^\d+$"); } }"#,
+            r#"class T { string pat = ""; public Regex Prop { get { var x = new Foo(pat); return new(@"^\d+$"); } } }"#,
+            r#"class T { System.Text.RegularExpressions.Regex R => ((System.DateTime)new(2024, 1, 1)).Day == 1 ? new("a") : new("b"); }"#,
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(
+                !facts.risks.contains_key(&Risk::RegexSyntax)
+                    && !facts.risks.contains_key(&Risk::DynamicRegex),
+                "unexpected regex risk for {src}: {:?}",
+                facts.risks
+            );
+        }
     }
 }

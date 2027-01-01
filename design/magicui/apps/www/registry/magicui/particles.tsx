@@ -108,28 +108,33 @@ export const Particles: React.FC<ParticlesProps> = ({
   const canvasSize = useRef<{ w: number; h: number }>({ w: 0, h: 0 })
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio : 1
   const rafID = useRef<number | null>(null)
-  const resizeTimeout = useRef<NodeJS.Timeout | null>(null)
+  const resizeTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
   const initCanvasRef = useRef<() => void>(() => {})
   const onMouseMoveRef = useRef<() => void>(() => {})
   const animateRef = useRef<() => void>(() => {})
 
   useEffect(() => {
+    const container = canvasContainerRef.current
+    if (!container) return
+
     if (canvasRef.current) {
       context.current = canvasRef.current.getContext("2d")
     }
     initCanvasRef.current()
     animateRef.current()
 
-    const handleResize = () => {
+    const resizeObserver = new ResizeObserver(() => {
       if (resizeTimeout.current) {
         clearTimeout(resizeTimeout.current)
       }
+      const { w, h } = canvasSize.current
+      if (container.offsetWidth === w && container.offsetHeight === h) return
+
       resizeTimeout.current = setTimeout(() => {
         initCanvasRef.current()
       }, 200)
-    }
-
-    window.addEventListener("resize", handleResize)
+    })
+    resizeObserver.observe(container)
 
     return () => {
       if (rafID.current != null) {
@@ -138,7 +143,7 @@ export const Particles: React.FC<ParticlesProps> = ({
       if (resizeTimeout.current) {
         clearTimeout(resizeTimeout.current)
       }
-      window.removeEventListener("resize", handleResize)
+      resizeObserver.disconnect()
     }
   }, [color])
 
@@ -148,7 +153,7 @@ export const Particles: React.FC<ParticlesProps> = ({
 
   useEffect(() => {
     initCanvasRef.current()
-  }, [refresh])
+  }, [refresh, quantity])
 
   const onMouseMove = () => {
     if (canvasRef.current) {

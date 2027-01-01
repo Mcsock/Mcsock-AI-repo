@@ -235,30 +235,39 @@ pub fn port_rs(m: &Manifest) -> String {
     for c in &m.classes {
         let _ = writeln!(
             out,
-            "\n/// Port of class `{}` (`{}:{}`): holds the instance state.",
-            c.name, c.file, c.line
+            "\n/// Port of class `{}` (`{}:{}`): holds the instance state.{}",
+            c.name,
+            c.file,
+            c.line,
+            if c.made_by.is_some() {
+                " Go may call it from\n/// any goroutine, one call at a time, so it must be `Send` (no `Rc`)."
+            } else {
+                ""
+            }
         );
         let rust = class_rust_name(m, &c.name);
         let _ = writeln!(out, "pub struct {rust} {{}}\n");
-        let _ = writeln!(out, "impl {rust} {{");
+        let names: Vec<String> = c.methods.iter().map(|f| snake_case(&f.name)).collect();
+        let _ = writeln!(out, "{}impl {rust} {{", allowed_names(&names));
         let ctor = stub_params(m, &c.constructor);
-        let _ = writeln!(
-            out,
-            "    /// Port of `{}` constructor (`{}:{}`).",
-            c.name, c.file, c.line
-        );
+        let (original, file, line) = match &c.made_by {
+            Some(f) => (format!("`{}`", f.name), &f.file, f.line),
+            None => (format!("`{}` constructor", c.name), &c.file, c.line),
+        };
+        let _ = writeln!(out, "    /// Port of {original} (`{file}:{line}`).");
         let _ = writeln!(out, "    pub fn new({}) -> Result<Self, String> {{", ctor.0);
         let _ = write!(out, "{}", ctor.1);
         let _ = writeln!(
             out,
-            "        unimplemented!(\"port the `{}` constructor\")\n    }}",
-            c.name
+            "        unimplemented!(\"port {}{original}\")\n    }}",
+            if c.made_by.is_some() { "" } else { "the " }
         );
         for f in &c.methods {
             let (params, unused) = stub_params(m, &f.params);
-            let ret = match RType::from_ts(&f.returns) {
-                RType::Unit => "()".to_string(),
-                t => t.rust(),
+            let ret = match (go_unsigned_result(m, f), RType::from_ts(&f.returns)) {
+                (Some(unsigned), _) => unsigned,
+                (None, RType::Unit) => "()".to_string(),
+                (None, t) => t.rust(),
             };
             let receiver = if params.is_empty() {
                 "&mut self".to_string()
@@ -335,7 +344,11 @@ fn port_param_type(m: &Manifest, p: &crate::ts::exports::Param) -> RType {
 fn stub_params(m: &Manifest, params: &[crate::ts::exports::Param]) -> (String, String) {
     let list = params
         .iter()
-        .map(|p| format!("{}: {}", snake_case(&p.name), port_param_type(m, p).rust()))
+        .map(|p| {
+            let ty = go_unsigned(m, p.native_type.as_deref())
+                .unwrap_or_else(|| port_param_type(m, p).rust());
+            format!("{}: {ty}", snake_case(&p.name))
+        })
         .collect::<Vec<_>>()
         .join(", ");
     let names: Vec<String> = params
@@ -677,7 +690,7 @@ fn class_rust_name(m: &Manifest, js: &str) -> String {
     let mut rust = js.to_string();
     if matches!(
         js,
-        "Box" | "String" | "Result" | "Vec" | "Option" | "JsError" | "JsValue"
+        "Box" | "String" | "Result" | "Vec" | "Option" | "Self" | "JsError" | "JsValue"
     ) {
         rust.push_str("Class");
         while m.classes.iter().any(|o| o.name == rust) {
@@ -685,6 +698,45 @@ fn class_rust_name(m: &Manifest, js: &str) -> String {
         }
     }
     rust
+}
+
+fn allowed_names(methods: &[String]) -> String {
+    const OF_TRAITS: [&str; 14] = [
+        "as_mut",
+        "as_ref",
+        "borrow",
+        "borrow_mut",
+        "clone",
+        "cmp",
+        "deref",
+        "deref_mut",
+        "drop",
+        "eq",
+        "hash",
+        "index",
+        "index_mut",
+        "next",
+    ];
+    let has = |name: &str| methods.iter().any(|m| m == name);
+    let lints: Vec<&str> = [
+        (has("to_string"), "clippy::inherent_to_string"),
+        (
+            has("len") && !has("is_empty"),
+            "clippy::len_without_is_empty",
+        ),
+        (
+            OF_TRAITS.iter().any(|name| has(name)),
+            "clippy::should_implement_trait",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(needed, lint)| needed.then_some(lint))
+    .collect();
+    if lints.is_empty() {
+        String::new()
+    } else {
+        format!("#[allow({})]\n", lints.join(", "))
+    }
 }
 
 /// The `fn`s `lib.rs` defines next to the bindings: the panic and run helpers `codegen.rs` writes
@@ -956,13 +1008,15 @@ fn bind_class(out: &mut String, api: &PortApi, kind: Kind, c: &PortClass) {
         .iter()
         .map(|(n, _)| n.as_str())
         .collect();
+    let names: Vec<String> = c.methods.iter().map(|(m, _)| m.rust_name.clone()).collect();
+    let allowed = allowed_names(&names);
     match kind {
         Kind::Napi => {
             let _ = writeln!(
                 out,
                 "\n/// Class `{js}`.\n#[napi(js_name = \"{js}\")]\npub struct {name} {{\n    inner: port::{name},\n}}\n"
             );
-            let _ = writeln!(out, "#[napi]\nimpl {name} {{");
+            let _ = writeln!(out, "#[napi]\n{allowed}impl {name} {{");
             let _ = writeln!(
                 out,
                 "    #[napi(constructor)]\n    pub fn new({ctor_params}) -> napi::Result<Self> {{"
@@ -1074,7 +1128,10 @@ fn bind_class(out: &mut String, api: &PortApi, kind: Kind, c: &PortClass) {
                 out,
                 "\n/// Class `{js}`.\n#[wasm_bindgen(js_name = \"{js}\")]\npub struct {name} {{\n    inner: port::{name},\n}}\n"
             );
-            let _ = writeln!(out, "#[wasm_bindgen(js_class = \"{js}\")]\nimpl {name} {{");
+            let _ = writeln!(
+                out,
+                "#[wasm_bindgen(js_class = \"{js}\")]\n{allowed}impl {name} {{"
+            );
             let _ = writeln!(
                 out,
                 "    #[wasm_bindgen(constructor)]\n    pub fn new({ctor_params}) -> Result<{name}, JsError> {{"
@@ -1929,6 +1986,7 @@ const CODEC_CJS: &str = r#"
 // the same markers recordings use. Plain marker-shaped objects are escaped under `$object`.
 const MARKERS = ['$undefined', '$utf16', '$num', '$bigint', '$date', '$regexp', '$bytes', '$buffer', '$map', '$set', '$object']
 const single = (v, key) => Object.keys(v).length === 1 && key in v
+const isBuffer = v => typeof Buffer !== 'undefined' && Buffer.isBuffer(v)
 const looksLikeMarker = v => {
   const keys = Object.keys(v)
   return keys.length === 1 && MARKERS.includes(keys[0])
@@ -1939,11 +1997,20 @@ const enc = (v, key = '', skipToJson = false) => {
   if (typeof v === 'number') return Number.isFinite(v) && !Object.is(v, -0) ? v : { $num: Object.is(v, -0) ? '-0' : String(v) }
   if (typeof v === 'string' && !v.isWellFormed()) return { $utf16: Array.from({ length: v.length }, (_, i) => v.charCodeAt(i)) }
   if (v === null || typeof v !== 'object') return v
-  if (Array.isArray(v)) return v.map((x, i) => enc(x, String(i)))
+  if (Array.isArray(v)) {
+    // Read every index so holes cross as undefined, as in recordings.
+    const items = new Array(v.length)
+    for (let i = 0; i < items.length; i++) items[i] = enc(v[i], String(i))
+    return items
+  }
   if (v instanceof Date) return { $date: Number.isNaN(v.getTime()) ? 'Invalid' : v.toISOString() }
   if (v instanceof RegExp) return { $regexp: { source: v.source, flags: v.flags } }
-  if (typeof Buffer !== 'undefined' && Buffer.isBuffer(v)) return { $buffer: Array.from(v) }
-  if (v instanceof Uint8Array) return { $bytes: Array.from(v) }
+  const buffer = isBuffer(v)
+  if (buffer || v instanceof Uint8Array) {
+    // A proxy can forward iteration but cannot be the receiver of the built-in values().
+    const bytes = ArrayBuffer.isView(v) ? [...Uint8Array.prototype.values.call(v)] : Array.from(v)
+    return buffer ? { $buffer: bytes } : { $bytes: bytes }
+  }
   if (v instanceof Map) return { $map: [...v].map(([k, x]) => [enc(k), enc(x)]) }
   if (v instanceof Set) return { $set: [...v].map(x => enc(x)) }
   if (!skipToJson && typeof v.toJSON === 'function') return enc(v.toJSON(key), key, true)
@@ -1989,7 +2056,8 @@ const fromUnits = (units) => {
 /// object (nested objects keep their identity where the shape did not change), what it printed
 /// goes to `process.stdout`, then the result is returned or the error thrown.
 const EFFECTS_CJS: &str = r#"const kindOf = v => Array.isArray(v) ? 'array' : v instanceof Map ? 'map' : v instanceof Set ? 'set'
-  : v instanceof Date ? 'date' : ArrayBuffer.isView(v) ? 'typed'
+  : v instanceof Date ? 'date' : v instanceof RegExp ? 'regexp'
+  : ArrayBuffer.isView(v) ? (isBuffer(v) ? 'buffer' : 'typed')
   : v !== null && typeof v === 'object' ? 'object' : 'value'
 const merge = (old, fresh) => kindOf(old) !== 'value' && kindOf(old) === kindOf(fresh) && copyBack(old, fresh) ? old : fresh
 const copyBack = (target, source) => {
@@ -2019,6 +2087,10 @@ const copyBack = (target, source) => {
     case 'date':
       target.setTime(source.getTime())
       return true
+    case 'regexp':
+      // Reuse an unchanged pattern with its caller's lastIndex. Otherwise merge takes the new one.
+      return target.source === source.source && target.flags === source.flags
+    case 'buffer':
     case 'typed':
       if (target.length !== source.length) return false
       for (let i = 0; i < source.length; i++) target[i] = source[i]
@@ -2652,7 +2724,41 @@ mod tests {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_go_class_stub_names_its_constructor_function_and_keeps_unsigned_types() {
+        let (_, classes) = crate::lang::go::file_exports(
+            "store.go",
+            "package store\ntype Store struct { n uint64 }\nfunc NewStore(start uint64, name string) (*Store, error) { return &Store{start}, nil }\nfunc (s *Store) Add(by uint64, tag string) (uint64, error) { s.n += by; return s.n, nil }\nfunc (s *Store) All() []uint { return nil }\nfunc (s *Store) Reset() { s.n = 0 }\n",
+            &[],
+        );
+        let mut go = manifest(Kind::Ffi, Vec::new(), classes);
+        go.language = crate::lang::Lang::Go;
+        let port = port_rs(&go);
+        for line in [
+            "/// Port of class `Store` (`store.go:2`): holds the instance state. Go may call it from",
+            "pub struct Store {}",
+            "    /// Port of `NewStore` (`store.go:3`).",
+            "    pub fn new(start: u64, name: String) -> Result<Self, String> {",
+            "        unimplemented!(\"port `NewStore`\")",
+            "    /// Port of `Store.Add` (`store.go:4`).",
+            "    pub fn add(&mut self, by: u64, tag: String) -> Result<u64, String> {",
+            "    pub fn all(&mut self) -> Result<Vec<u64>, String> {",
+            "    pub fn reset(&mut self) -> Result<(), String> {",
+        ] {
+            assert!(port.lines().any(|l| l == line), "{line}\n{port}");
+        }
+        let api = parse_port(&port);
+        assert_eq!(api.classes[0].js_name, "Store");
+        let methods: Vec<&str> = api.classes[0]
+            .methods
+            .iter()
+            .map(|(f, _)| f.js_name.as_str())
+            .collect();
+        assert_eq!(methods, ["Add", "All", "Reset"]);
     }
 
     fn fn_manifest(kind: Kind, names: &[&str]) -> Manifest {
@@ -2755,7 +2861,7 @@ mod tests {
     #[test]
     fn a_class_named_like_a_standard_type_gets_another_rust_name() {
         for js in [
-            "Box", "String", "Result", "Vec", "Option", "JsError", "JsValue",
+            "Box", "String", "Result", "Vec", "Option", "Self", "JsError", "JsValue",
         ] {
             let class = ExportedClass {
                 name: js.into(),
@@ -2764,6 +2870,7 @@ mod tests {
                 constructor: Vec::new(),
                 methods: Vec::new(),
                 blocker: None,
+                made_by: None,
             };
             for kind in [Kind::Napi, Kind::Wasm] {
                 let m = manifest(kind, Vec::new(), vec![class.clone()]);
@@ -2783,6 +2890,54 @@ mod tests {
                     "{port}"
                 );
                 assert!(lib.contains(&format!("js_name = \"{js}\"")), "{lib}");
+            }
+        }
+    }
+
+    #[test]
+    fn method_names_that_clippy_reads_as_a_trait_are_allowed_where_they_occur() {
+        let method = |name: &str| ExportedFn {
+            params: Vec::new(),
+            ..fn_manifest(Kind::Napi, &[name]).exports.remove(0)
+        };
+        for (names, allowed) in [
+            (&["add"][..], ""),
+            (&["len", "isEmpty"], ""),
+            (&["len"], "clippy::len_without_is_empty"),
+            (&["next"], "clippy::should_implement_trait"),
+            (
+                &["toString", "len", "asRef"],
+                "clippy::inherent_to_string, clippy::len_without_is_empty, clippy::should_implement_trait",
+            ),
+        ] {
+            let class = ExportedClass {
+                name: "List".into(),
+                file: "a.ts".into(),
+                line: 1,
+                constructor: Vec::new(),
+                methods: names.iter().map(|name| method(name)).collect(),
+                blocker: None,
+                made_by: None,
+            };
+            for kind in [Kind::Napi, Kind::Wasm] {
+                let m = manifest(kind, Vec::new(), vec![class.clone()]);
+                let port = port_rs(&m);
+                let modules = Modules {
+                    utf16: false,
+                    js: false,
+                };
+                let api = parse_port(&port);
+                assert_eq!(api.classes[0].methods.len(), names.len(), "{port}");
+                for text in [&port, &lib_rs(&m, &api, &modules)] {
+                    if allowed.is_empty() {
+                        assert!(!text.contains("allow(clippy"), "{text}");
+                    } else {
+                        assert!(
+                            text.contains(&format!("#[allow({allowed})]\nimpl List {{")),
+                            "{text}"
+                        );
+                    }
+                }
             }
         }
     }
@@ -2838,6 +2993,7 @@ mod tests {
                 ..Default::default()
             }],
             blocker: None,
+            made_by: None,
         };
         let m = manifest(Kind::Wasm, Vec::new(), vec![class]);
         let api = parse_port(&port_rs(&m));
@@ -3053,6 +3209,7 @@ mod tests {
             constructor: Vec::new(),
             methods: Vec::new(),
             blocker: None,
+            made_by: None,
         };
         let m = manifest(
             Kind::Napi,
@@ -3091,6 +3248,7 @@ mod tests {
             constructor: Vec::new(),
             methods: Vec::new(),
             blocker: None,
+            made_by: None,
         };
         let m = manifest(Kind::Napi, exports, vec![class]);
         let api = parse_port(&port_rs(&m));
@@ -3557,6 +3715,111 @@ console.log(JSON.stringify(out))
         }
     }
 
+    fn check_cjs_update(test: &str) {
+        let m = fn_manifest(Kind::Napi, &["update"]);
+        let api =
+            parse_port("/// Port of `update`.\npub fn update(arg: &mut serde_json::Value) {\n}\n");
+        let script = [
+            "function load(require) {\n",
+            &index_cjs(&m, &api),
+            "\n}\nconst assert = require('node:assert/strict')\n",
+            test,
+        ]
+        .concat();
+        check_cjs(&script);
+    }
+
+    #[test]
+    fn the_cjs_wrapper_copies_back_changed_regexes() {
+        check_cjs_update(
+            r#"
+const re = (source, flags) => ({ $regexp: { source, flags } })
+load(() => ({ update: raw => {
+  const value = JSON.parse(raw)
+  value.patterns = [re('b', 'g'), re('a', 'i'), re('a', 'g'), {}, re('c', '')]
+  value.rules.$map[0][1] = re('b', 'gi')
+  value.rules.$map.reverse()
+  return JSON.stringify({ after: { 0: value }, error: null, ret: null, stdout: '' })
+} }))
+const shared = /a/g
+shared.lastIndex = 2
+const patterns = [shared, shared, shared, /old/, {}]
+const key = { id: 1 }
+const rules = new Map([['changed', shared], ['same', shared], [key, shared]])
+const arg = { patterns, rules }
+module.exports.update(arg)
+assert.equal(arg.rules, rules)
+assert.deepEqual(rules.get('changed'), /b/gi)
+assert.equal(rules.get('same'), shared)
+// Decoding creates a new object key, so the old value cannot be found by identity.
+const [decodedKey] = rules.keys()
+assert.deepEqual(decodedKey, key)
+assert.notEqual(decodedKey, key)
+assert.deepEqual(rules.get(decodedKey), /a/g)
+assert.equal(rules.get(decodedKey).lastIndex, 0)
+assert.equal(arg.patterns, patterns)
+assert.deepEqual(patterns[0], /b/g)
+assert.deepEqual(patterns[1], /a/i)
+assert.equal(patterns[2], shared)
+assert.equal(shared.lastIndex, 2)
+assert.deepEqual(patterns[3], {})
+assert.deepEqual(patterns[4], /c/)
+"#,
+        );
+    }
+
+    #[test]
+    fn the_cjs_wrapper_reads_indexed_bytes() {
+        check_cjs_update(
+            r#"
+load(() => ({ update: raw => {
+  assert.deepEqual(JSON.parse(raw), { bytes: { $bytes: [1, 2] }, buffer: { $buffer: [3, 4] } })
+  return JSON.stringify({ after: {}, error: null, ret: null, stdout: '' })
+} }))
+const bytes = Uint8Array.of(0, 1, 2, 3).subarray(1, 3)
+const buffer = Buffer.from([3, 4])
+const forward = v => new Proxy(v, { get(t, k) { return k === Symbol.iterator ? t[k].bind(t) : t[k] } })
+module.exports.update({ bytes: forward(bytes), buffer: forward(buffer) })
+for (const v of [bytes, buffer]) v[Symbol.iterator] = function* () { yield 99 }
+module.exports.update({ bytes, buffer })
+"#,
+        );
+    }
+
+    #[test]
+    fn the_cjs_wrapper_replaces_bytes_when_their_kind_changes() {
+        check_cjs_update(
+            r#"
+load(() => ({ update: raw => {
+  const value = JSON.parse(raw)
+  value.bytes = { $buffer: [9] }
+  value.buffer = { $bytes: [8] }
+  value.same[0].$bytes[0] = 7
+  value.same[1].$buffer[0] = 6
+  return JSON.stringify({ after: { 0: value }, error: null, ret: null, stdout: '' })
+} }))
+const bytes = Uint8Array.of(1)
+const buffer = Buffer.from([2])
+const keptBytes = Uint8Array.of(3)
+const keptBuffer = Buffer.from([4])
+const arg = { bytes, buffer, same: [keptBytes, keptBuffer] }
+module.exports.update(arg)
+assert.deepEqual(arg.bytes, Buffer.from([9]))
+assert.deepEqual(arg.buffer, Uint8Array.of(8))
+assert.equal(bytes[0], 1)
+assert.equal(buffer[0], 2)
+assert.equal(arg.same[0], keptBytes)
+assert.equal(arg.same[1], keptBuffer)
+assert.deepEqual(arg.same, [Uint8Array.of(7), Buffer.from([6])])
+// A direct argument cannot be replaced. Its bytes still need to be written back.
+load(() => ({ update: () => JSON.stringify({ after: { 0: { $bytes: [5] } }, error: null, ret: null, stdout: '' }) }))
+const direct = Buffer.from([0])
+module.exports.update(direct)
+assert.equal(direct[0], 5)
+"#,
+        );
+    }
+
     #[test]
     fn the_cjs_codec_keeps_marker_shaped_data() {
         let script = format!(
@@ -3564,6 +3827,12 @@ console.log(JSON.stringify(out))
             r#"
 const assert = (ok, what) => { if (!ok) { console.error(what); process.exit(1) } }
 const round = v => decode(encode(v))
+const sparse = [, null, [1, , 3], { toJSON(k) { return k } }]
+sparse[Symbol.iterator] = function* () { yield 42 }
+const values = round(sparse)
+assert(values.length === 4 && values[0] === undefined && values[1] === null, 'hole decoded as null')
+assert(values[2][1] === undefined && values[2][2] === 3, 'nested hole')
+assert(values[3] === '3', 'toJSON index after a hole')
 const plain = [
   { $map: [['a', 1]] },
   { $set: [1, 2] },
@@ -3608,11 +3877,16 @@ assert(encode(/x/y) === '{"$regexp":{"source":"x","flags":"y"}}', 'RegExp marker
 assert(Buffer.isBuffer(round(Buffer.from('hi'))) && round(Buffer.from('hi')).toString() === 'hi', 'Buffer skips Buffer.prototype.toJSON')
 "#
         );
-        let Ok(out) = std::process::Command::new("node")
-            .args(["-e", &script])
+        check_cjs(&script);
+    }
+
+    fn check_cjs(script: &str) {
+        let out = match std::process::Command::new("node")
+            .args(["-e", script])
             .output()
-        else {
-            return;
+        {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            result => result.unwrap(),
         };
         assert!(
             out.status.success(),

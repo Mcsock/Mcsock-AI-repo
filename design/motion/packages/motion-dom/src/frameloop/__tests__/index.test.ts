@@ -140,6 +140,47 @@ describe("frame", () => {
         })
     })
 
+    it("cancels a callback queued later in the same step", () => {
+        return new Promise<void>((resolve, reject) => {
+            let hasFired = false
+            const callback = () => (hasFired = true)
+
+            frame.update(() => cancelFrame(callback))
+            frame.update(callback)
+
+            frame.postRender(() => (hasFired ? reject(hasFired) : resolve()))
+        })
+    })
+
+    it("cancels a keepAlive callback queued later in the same step", () => {
+        return new Promise<void>((resolve, reject) => {
+            let count = 0
+            const callback = () => count++
+
+            frame.update(() => cancelFrame(callback))
+            frame.update(callback, true)
+
+            frame.postRender(() =>
+                frame.postRender(() => (count ? reject(count) : resolve()))
+            )
+        })
+    })
+
+    it("doesn't loop a callback that cancels and re-schedules itself immediately", () => {
+        return new Promise<void>((resolve, reject) => {
+            let count = 0
+            const callback = () => {
+                if (++count > 10) return
+                cancelFrame(callback)
+                frame.update(callback, false, true)
+            }
+
+            frame.update(callback)
+
+            frame.postRender(() => (count === 1 ? resolve() : reject(count)))
+        })
+    })
+
     it("correctly cancels", () => {
         return new Promise<void>((resolve, reject) => {
             const callback = () => reject()
@@ -198,5 +239,18 @@ describe("frame", () => {
         })
         frameSteps.update.process(frameData)
         return expect(promise).resolves.toBe(true)
+    })
+
+    it("flushes callbacks scheduled after a nested flush that had nothing to run", () => {
+        const order: string[] = []
+
+        frame.update(() => {
+            order.push("first")
+            frameSteps.update.process(frameData)
+            frame.update(() => order.push("second"))
+        })
+        frameSteps.update.process(frameData)
+
+        expect(order).toEqual(["first", "second"])
     })
 })

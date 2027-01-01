@@ -306,6 +306,9 @@ fn keep_last(
             saved["replay_id"] = Value::String(id);
             saved["verifier_id"] = verifier_id.into();
         }
+        if diff_sandboxed() {
+            saved["sandboxed"] = true.into();
+        }
         saved["mismatches"] = Value::Array(crate::mismatch::sampled(
             &outcome.mismatches,
             SHOWN_MISMATCHES,
@@ -442,21 +445,24 @@ fn in_project(root: &Path, file: &Path) -> bool {
     file.is_ok_and(|file| root.is_ok_and(|root| file.starts_with(root)))
 }
 
+/// In a single search directory Python prefers a package over a same-named file.
+fn python_module_at(root: &Path, base: &Path, name: &str) -> Option<PathBuf> {
+    let mut target = base.to_path_buf();
+    target.extend(name.split('.').filter(|part| !part.is_empty()));
+    let file = (!name.is_empty()).then(|| target.with_extension("py"));
+    [Some(target.join("__init__.py")), file]
+        .into_iter()
+        .flatten()
+        .find(|f| f.is_file())
+        .filter(|f| in_project(root, f))
+}
+
 /// The file of the project a module name in `path` stands for, when it is not one of the sibling
 /// files: `..core.models`, `app.core.models`, or a package's `__init__.py`.
 fn python_module_file(root: &Path, path: &Path, module: &str) -> Option<PathBuf> {
     let name = module.trim_start_matches('.');
     let dots = module.len() - name.len();
-    let within = |base: &Path| {
-        let mut target = base.to_path_buf();
-        target.extend(name.split('.').filter(|part| !part.is_empty()));
-        let file = (!name.is_empty()).then(|| target.with_extension("py"));
-        [Some(target.join("__init__.py")), file]
-            .into_iter()
-            .flatten()
-            .find(|f| f.is_file())
-            .filter(|f| in_project(root, f))
-    };
+    let within = |base: &Path| python_module_at(root, base, name);
     if dots > 0 {
         return path.ancestors().nth(dots).and_then(within);
     }
@@ -1145,6 +1151,17 @@ pub(crate) fn parse_inputs(
                         at(i + 1)
                     );
                 }
+                let name = call["method"].as_str().unwrap_or_default();
+                if manifest.language == crate::lang::Lang::Go
+                    && !c.methods.iter().any(|m| m.name == name)
+                {
+                    let known: Vec<&str> = c.methods.iter().map(|m| m.name.as_str()).collect();
+                    bail!(
+                        "{}: `{class}` has no ported method `{name}` (methods: {})",
+                        at(i + 1),
+                        known.join(", ")
+                    );
+                }
             }
             case["module"] = Value::String(module_for(&c.file)?);
             cases.push(case);
@@ -1485,12 +1502,19 @@ pub fn record_exploring(
     } else {
         crate::recording::node_coverage(&coverage_dir, &manifest)?
     };
-    let ran = if manifest.language == crate::lang::Lang::Ts {
-        crate::recording::node_ran(&coverage_dir, &manifest)?
+    let (ran, loaded) = match manifest.language {
+        crate::lang::Lang::Ts => (
+            crate::recording::node_ran(&coverage_dir, &manifest)?,
+            Vec::new(),
+        ),
+        crate::lang::Lang::Python => crate::recording::python_modules(&coverage_dir, &manifest),
+        _ => Default::default(),
+    };
+    let unwalked = if manifest.language == crate::lang::Lang::Ts {
+        crate::recording::unwalked(&manifest, &ran)
     } else {
         Vec::new()
     };
-    let unwalked = crate::recording::unwalked(&manifest, &ran);
     if !unwalked.is_empty() {
         eprintln!(
             "warning: the recorded cases ran {} that the import walk does not reach from {} ({}): \
@@ -1507,7 +1531,8 @@ pub fn record_exploring(
             if unwalked.len() == 1 { "it" } else { "them" }
         );
     }
-    let fingerprint = fingerprint.map(|f| crate::recording::with_ran(&manifest, f, &ran));
+    let original = if loaded.is_empty() { &ran } else { &loaded };
+    let fingerprint = fingerprint.map(|f| crate::recording::with_ran(&manifest, f, original));
     if let Some(fingerprint) = &fingerprint {
         let mut counts = serde_json::json!({
             "generated": generated,
@@ -1516,9 +1541,13 @@ pub fn record_exploring(
             "explored": explored,
             "sources": true,
         });
-        if !ran.is_empty() {
-            counts[crate::recording::RAN] =
-                serde_json::json!(crate::recording::ran_keys(&manifest, &ran));
+        for (key, files) in [
+            (crate::recording::RAN, &ran),
+            (crate::recording::LOADED, &loaded),
+        ] {
+            if !files.is_empty() {
+                counts[key] = serde_json::json!(crate::recording::ran_keys(&manifest, files));
+            }
         }
         if let Some(reach) = &reach {
             counts["reach"] = serde_json::json!(reach);
@@ -1526,6 +1555,9 @@ pub fn record_exploring(
         // What the original ran under, so a later `diff` on another version can say so.
         if let Some(runtime) = crate::recording::runtime_identity(manifest.language) {
             counts["runtime"] = runtime;
+        }
+        if opts.sandbox {
+            counts[crate::recording::SANDBOX] = true.into();
         }
         crate::recording::save_recorded_from(
             opts.crate_dir,
@@ -1790,7 +1822,7 @@ fn summarize(
         count += 1;
         let class_error = case["results"]
             .as_array()
-            .is_some_and(|r| r.iter().any(|x| x.get("error").is_some()));
+            .is_some_and(|r| r.iter().any(|x| x.get("ok").is_none()));
         errors +=
             usize::from(case.get("error").is_some() || case.get("panic").is_some() || class_error);
         let name = case["fn"]
@@ -1867,12 +1899,7 @@ fn record_node(
         ),
     )?;
     let out = opts.crate_dir.join(CASES);
-    // TS sources often import the way bundlers resolve (`./errors`, `./types`): a resolve hook
-    // lets Node follow them, so the original runs as it is.
-    let load = reach.map_or("", |_| crate::reach::LOAD_JS);
-    std::fs::write(work.join("resolve.mjs"), format!("{RESOLVE_JS}{load}"))?;
-    std::fs::write(work.join("register.mjs"), REGISTER_JS)?;
-    let register = work.canonical()?.join("register.mjs");
+    let register = write_node_hooks(&work, reach)?;
     let mut node_args: Vec<String> = strip_types_args().iter().map(|a| a.to_string()).collect();
     node_args.push(format!("--import={}", file_url(&register)));
     node_args.extend(opts.node_args.iter().cloned());
@@ -1884,7 +1911,7 @@ fn record_node(
                 .with_context(|| format!("resolving {}", dir.display()))
         })
         .transpose()?;
-    let record = |transform: bool| {
+    let record = |transform: bool, transformed: Option<&Path>| {
         record_cases(cases, &work, &out, "node", sandbox, |inputs, part| {
             let mut cmd = Command::new("node");
             if transform {
@@ -1902,22 +1929,164 @@ fn record_node(
             if let Some(dir) = &resolve_from {
                 cmd.env("RUST_ANYTHING_RESOLVE_FROM", dir);
             }
-            match reach {
-                Some(copies) => cmd.env(crate::reach::ENV, copies),
-                None => cmd.env_remove(crate::reach::ENV),
-            };
+            set_loaded_text(&mut cmd, reach, transformed);
             crate::pin::apply(&mut cmd, opts.crate_dir)?;
             crate::enable::original_only(&mut cmd, &Manifest::load(opts.crate_dir)?);
             Ok(cmd)
         })
     };
-    if let Err(error) = record(false) {
-        if !format!("{error:#}").contains("ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX") {
-            return Err(error);
-        }
-        record(true)?;
-    }
+    let run = |transformed: Option<&Path>| match record(false, transformed) {
+        Err(error) if transform_flag().is_some() && only_strips_types(&error) => record(true, None),
+        result => result,
+    };
+    let entries = module_entries(manifest, cases);
+    with_ts_transforms(&work, manifest, entries, reach, run)?;
     Ok(out)
+}
+
+/// Writes the hooks every run of a TS/JS original registers, and returns the file to `--import`.
+/// TS sources often import the way bundlers resolve (`./errors`, `./types`): a resolve hook lets
+/// Node follow them, so the original runs as it is.
+fn write_node_hooks(work: &Path, reach: Option<&Path>) -> Result<PathBuf> {
+    let load = if reach.is_some() || transform_flag().is_none() {
+        crate::reach::LOAD_JS
+    } else {
+        ""
+    };
+    std::fs::write(work.join("resolve.mjs"), format!("{RESOLVE_JS}{load}"))?;
+    std::fs::write(work.join("register.mjs"), REGISTER_JS)?;
+    Ok(work.canonical()?.join("register.mjs"))
+}
+
+/// Tells the load hook which files' text to replace: `reach`'s copies and the transformed ones.
+fn set_loaded_text(cmd: &mut Command, reach: Option<&Path>, transformed: Option<&Path>) {
+    for (name, map) in [(crate::reach::ENV, reach), (TS_TRANSFORMS_ENV, transformed)] {
+        match map {
+            Some(map) => cmd.env(name, map),
+            None => cmd.env_remove(name),
+        };
+    }
+}
+
+fn only_strips_types(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains("ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX")
+}
+
+/// Runs the original with `run`, and again with its TypeScript transformed here when this Node can
+/// only strip types and has no flag to do more. `run` gets the map of transformed files, if any.
+fn with_ts_transforms<T>(
+    work: &Path,
+    manifest: &Manifest,
+    entries: Vec<PathBuf>,
+    reach: Option<&Path>,
+    run: impl Fn(Option<&Path>) -> Result<T>,
+) -> Result<T> {
+    clear_ts_transforms(work)?;
+    match run(None) {
+        Err(error) if transform_flag().is_none() && only_strips_types(&error) => {}
+        result => return result,
+    }
+    let (map, failed) = prepare_ts_transforms(work, manifest, entries, reach)?;
+    run(Some(&map)).map_err(|error| {
+        if failed.is_empty() || !only_strips_types(&error) {
+            return error;
+        }
+        error.context(failed.join("\n"))
+    })
+}
+
+const TS_TRANSFORMS_ENV: &str = "RUST_ANYTHING_TS_TRANSFORMS";
+
+fn clear_ts_transforms(work: &Path) -> Result<()> {
+    let map = work.join("ts-transformed.json");
+    if map.exists() {
+        std::fs::remove_file(&map).with_context(|| format!("removing {}", map.display()))?;
+    }
+    let dir = work.join("ts-transformed");
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir).with_context(|| format!("removing {}", dir.display()))?;
+    }
+    Ok(())
+}
+
+fn module_entries(manifest: &Manifest, cases: &[Value]) -> Vec<PathBuf> {
+    let mut files: std::collections::BTreeSet<PathBuf> = manifest
+        .exports
+        .iter()
+        .map(|f| &f.file)
+        .chain(manifest.classes.iter().map(|c| &c.file))
+        .map(|f| manifest.root.join(f))
+        .collect();
+    files.extend(
+        cases
+            .iter()
+            .filter_map(|case| case["module"].as_str())
+            .map(PathBuf::from),
+    );
+    files.into_iter().collect()
+}
+
+fn is_ts_file(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("ts" | "mts" | "cts")
+    )
+}
+
+/// Writes the JavaScript of the TypeScript files that need it, and returns the map of them with
+/// why any other file could not be transformed. That is no error yet: Node may never load the file
+/// (an `import()` in a branch that does not run), and reports what is wrong with it if it does.
+fn prepare_ts_transforms(
+    work: &Path,
+    manifest: &Manifest,
+    entries: Vec<PathBuf>,
+    reach: Option<&Path>,
+) -> Result<(PathBuf, Vec<String>)> {
+    let dir = work.join("ts-transformed");
+    std::fs::create_dir_all(&dir)?;
+    let mut map = serde_json::Map::new();
+    let mut failed = Vec::new();
+    let mut written = 0;
+    let mut add = |key: String, source: &str| -> Result<()> {
+        match crate::ts::transform::transform(Path::new(&key), source) {
+            Ok(Some(js)) => {
+                let out = dir.join(format!("{written}.js"));
+                written += 1;
+                std::fs::write(&out, js).with_context(|| format!("writing {}", out.display()))?;
+                map.insert(key, Value::String(out.to_string_lossy().into_owned()));
+            }
+            Ok(None) => {}
+            Err(error) => failed.push(format!(
+                "could not make {key} runnable on this Node: {error:#}"
+            )),
+        }
+        Ok(())
+    };
+    for file in imported_closure(manifest, entries) {
+        if !is_ts_file(&file) {
+            continue;
+        }
+        let bytes = std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
+        add(
+            file.to_string_lossy().into_owned(),
+            &String::from_utf8_lossy(&bytes),
+        )?;
+    }
+    if let Some(reach) = reach {
+        let text = std::fs::read_to_string(reach)
+            .with_context(|| format!("reading {}", reach.display()))?;
+        let copies: BTreeMap<String, String> =
+            serde_json::from_str(&text).with_context(|| format!("parsing {}", reach.display()))?;
+        for (key, source) in copies {
+            if is_ts_file(Path::new(&key)) {
+                add(key, &source)?;
+            }
+        }
+    }
+    let path = work.join("ts-transformed.json");
+    std::fs::write(&path, serde_json::to_string(&map)?)
+        .with_context(|| format!("writing {}", path.display()))?;
+    Ok((path, failed))
 }
 
 /// The flags Node needs to load `.ts` sources: none from 22.18 and 23.6, which strip types by
@@ -2484,7 +2653,12 @@ fn build_unit(crate_dir: &Path) -> Result<PathBuf> {
         Kind::Ffi if manifest.language == crate::lang::Lang::Swift => {
             crate::harness_swift::build(crate_dir, &manifest)
         }
-        Kind::CAbi | Kind::Ffi => crate::harness_c::build(crate_dir, &manifest),
+        Kind::CAbi | Kind::Ffi => {
+            if manifest.language == crate::lang::Lang::Go {
+                crate::bridge::ffi_port(crate_dir, &manifest)?;
+            }
+            crate::harness_c::build(crate_dir, &manifest)
+        }
         Kind::Napi => {
             let target = crate::cache::target_for(crate_dir)?;
             let started = std::time::SystemTime::now();
@@ -2751,19 +2925,22 @@ pub fn bench_rows(
     original: &serde_json::Map<String, Value>,
     rust: &serde_json::Map<String, Value>,
 ) -> Vec<BenchRow> {
+    let classes = m.classes.iter().map(|c| format!("class {}", c.name));
     m.exports
         .iter()
-        .filter_map(|f| {
-            let (old, new) = (original.get(&f.name)?, rust.get(&f.name)?);
+        .map(|f| f.name.clone())
+        .chain(classes)
+        .filter_map(|name| {
+            let (old, new) = (original.get(&name)?, rust.get(&name)?);
             let (o, n) = (old["ns"].as_f64()?, new["ns"].as_f64()?);
             let cases = old["cases"].as_u64()?;
             if cases == 0 || new["cases"].as_u64() != Some(cases)
                 || ![o, n, o / n].iter().all(|v| v.is_finite() && *v > 0.0) {
-                eprintln!("bench: omitted {} because the two timings are invalid or cover different case counts", f.name);
+                eprintln!("bench: omitted {name} because the two timings are invalid or cover different case counts");
                 return None;
             }
             Some(BenchRow {
-                name: f.name.clone(),
+                name,
                 cases: usize::try_from(cases).ok()?,
                 original_ns: o,
                 rust_ns: n,
@@ -2996,8 +3173,7 @@ fn run_bench_js(
         .collect();
     let work = opts.crate_dir.join(WORK_DIR);
     std::fs::create_dir_all(&work)?;
-    std::fs::write(work.join("resolve.mjs"), RESOLVE_JS)?;
-    std::fs::write(work.join("register.mjs"), REGISTER_JS)?;
+    let register = write_node_hooks(&work, None)?;
     let class_modules: BTreeMap<String, String> = manifest
         .classes
         .iter()
@@ -3037,38 +3213,43 @@ fn run_bench_js(
     let out = work.join(format!("{stem}.json"));
     // A run that ends early must not leave the previous timings to be read as its own.
     clear_bench_timings(&out)?;
-    let register = work.canonical()?.join("register.mjs");
     let key = result_key();
-    let input = driver_input(
-        json!({
-            "result_key": key,
-            "config": {
-                "functions": modules,
-                "classes": class_modules,
-                "asyncFunctions": async_functions,
-                "sweep": sweep,
-            },
-            "native": native.map(utf8).transpose()?,
-            "out_path": utf8(&out)?,
-            "min_ms": opts.min_ms,
-        }),
-        &std::fs::read_to_string(&cases).with_context(|| format!("reading {}", cases.display()))?,
-    );
-    let mut cmd = Command::new("node");
-    crate::enable::original_only(&mut cmd, manifest);
-    cmd.args(strip_types_args())
-        .args(transform_flag())
-        .arg("--no-warnings")
-        .arg(format!("--import={}", file_url(&register)))
-        .args(opts.node_args)
-        .arg(&script)
-        .env("RUST_ANYTHING_PATHS", alias_env(manifest))
-        .env("RUST_ANYTHING_WORKSPACE", workspace_env(manifest))
-        .env("RUST_ANYTHING_BENCH_COUNTS", if counts { "1" } else { "0" });
-    if let Some(dir) = opts.resolve_from {
-        cmd.env("RUST_ANYTHING_RESOLVE_FROM", dir);
-    }
-    run_bench_driver(&mut cmd, "node", input, &key, &out)
+    let settings = json!({
+        "result_key": key,
+        "config": {
+            "functions": modules,
+            "classes": class_modules,
+            "asyncFunctions": async_functions,
+            "sweep": sweep,
+        },
+        "native": native.map(utf8).transpose()?,
+        "out_path": utf8(&out)?,
+        "min_ms": opts.min_ms,
+    });
+    let entries = module_entries(manifest, &[]);
+    with_ts_transforms(&work, manifest, entries, None, |transformed| {
+        let input = driver_input(
+            settings.clone(),
+            &std::fs::read_to_string(&cases)
+                .with_context(|| format!("reading {}", cases.display()))?,
+        );
+        let mut cmd = Command::new("node");
+        crate::enable::original_only(&mut cmd, manifest);
+        cmd.args(strip_types_args())
+            .args(transform_flag())
+            .arg("--no-warnings")
+            .arg(format!("--import={}", file_url(&register)))
+            .args(opts.node_args)
+            .arg(&script)
+            .env("RUST_ANYTHING_PATHS", alias_env(manifest))
+            .env("RUST_ANYTHING_WORKSPACE", workspace_env(manifest))
+            .env("RUST_ANYTHING_BENCH_COUNTS", if counts { "1" } else { "0" });
+        if let Some(dir) = opts.resolve_from {
+            cmd.env("RUST_ANYTHING_RESOLVE_FROM", dir);
+        }
+        set_loaded_text(&mut cmd, None, transformed);
+        run_bench_driver(&mut cmd, "node", input, &key, &out)
+    })
 }
 
 pub(crate) fn run_bench_driver(
@@ -3405,6 +3586,11 @@ fn only_functions(
         c.get("error").is_some() && c.get("error_type").is_none()
     });
     outcome.not_rerun = count(outcome.not_rerun, &crate::recording::c_not_rerun);
+    outcome.empty_writes = count(outcome.empty_writes, &|c| {
+        c.get("post").and_then(Value::as_bool) == Some(true)
+            && (c.get("stdout_empty").and_then(Value::as_bool) == Some(true)
+                || c.get("stdout").and_then(Value::as_str) == Some(""))
+    });
     if !others.is_empty() {
         let names: Vec<&str> = others.keys().map(String::as_str).collect();
         outcome.left_out.push(LeftOut {
@@ -3423,11 +3609,11 @@ pub fn diff_full(opts: &DiffOptions) -> Result<DiffOutcome> {
 pub(crate) fn diff_reviewed(opts: &DiffOptions, entries: &[Value]) -> Result<DiffOutcome> {
     let _lock = crate::fuzz::RecordingLock::take_recovered(&std::path::absolute(opts.crate_dir)?)?;
     let port = crate::state::port_version(opts.crate_dir);
-    // A sandboxed replay can pass where a plain one fails, so it never stands in for the default verdict.
+    // A sandboxed replay can pass where a plain one fails, so `diff --sandbox` never stands in for the default verdict.
     let custom = !opts.node_args.is_empty()
         || opts.ignore_key_order
         || opts.float_tolerance.is_some()
-        || diff_sandboxed();
+        || sandboxed_diagnostic();
     let replay_id = if opts.module.is_none() && !custom {
         crate::state::replay_id(opts.crate_dir)
     } else {
@@ -3673,7 +3859,7 @@ pub(crate) fn settle_replay(
     }
     if diff_sandboxed() {
         outcome.notes.push(
-            "the port ran inside the limits of `record --sandbox`; `gate` and a plain `diff` run \
+            "the port ran inside the limits of `record --sandbox`; a plain `diff` or `gate` runs \
              it without them"
                 .to_string(),
         );
@@ -3728,8 +3914,8 @@ pub(crate) fn settle_replay(
     if let Some((cases, android)) = history
         && opts.module.is_none()
         && outcome.total > 0
-        // Sandboxed counts would overwrite the plain ones for the same port.
-        && !diff_sandboxed()
+        // The counts of `diff --sandbox` would overwrite the plain ones for the same port.
+        && !sandboxed_diagnostic()
     {
         let profile =
             crate::recording::comparison_profile(opts, manifest.as_ref(), entries, cases, android);
@@ -3970,8 +4156,10 @@ fn run_diff_driver(
     let output = match limit {
         None => watched_with_input(&mut cmd, &work, input, text),
         Some(limit) => {
-            let _scratch = scratch_cwd(&mut cmd)?;
-            crate::process::output_with_input(&mut cmd, input, limit)
+            let scratch = scratch_cwd(&mut cmd)?;
+            let mut isolated = in_diff_sandbox(&cmd, &work, scratch.as_ref())?;
+            let cmd = isolated.as_mut().unwrap_or(&mut cmd);
+            crate::process::output_with_input(cmd, input, limit)
         }
     };
     read_sealed_result(opts.crate_dir, &out, "node", &key, output)
@@ -4025,6 +4213,163 @@ fn closure(
         }
     }
     seen.into_iter().collect()
+}
+
+/// Load the components in order. A package runs its initializer, a module
+/// ends the search, and a namespace directory can have children without a file.
+fn python_package(
+    root: &Path,
+    base: &Path,
+    dotted: &str,
+    found: &mut Vec<PathBuf>,
+) -> Option<PathBuf> {
+    let mut dir = base.to_path_buf();
+    for part in dotted.split('.') {
+        let source = python_module_at(root, &dir, part);
+        dir.push(part);
+        if let Some(path) = source {
+            let package = path.ends_with("__init__.py");
+            found.push(path);
+            if !package {
+                return None;
+            }
+        } else if !dir.is_dir() || !in_project(root, &dir) {
+            return None;
+        }
+    }
+    Some(dir)
+}
+
+/// A fingerprint can cover several candidates. Only resolved imports can explain
+/// recorded values in the port. Match the driver's `import_root` for absolute names.
+pub(crate) fn python_value_sources(root: &Path, mut files: Vec<PathBuf>) -> Vec<PathBuf> {
+    use crate::lang::{python, syntax};
+
+    // The driver imports these modules before it adds the unit to sys.path.
+    // Include common transitive imports (json loads re, inspect loads tokenize).
+    // Keep the check static: skip version-specific names such as annotationlib.
+    let preloaded: std::collections::HashSet<_> = crate::harness_py::DRIVER_PY
+        .lines()
+        .filter_map(|line| line.strip_prefix("import "))
+        .chain([
+            "abc",
+            "ast",
+            "codecs",
+            "collections",
+            "copy",
+            "copyreg",
+            "dis",
+            "encodings",
+            "fnmatch",
+            "functools",
+            "genericpath",
+            "keyword",
+            "linecache",
+            "opcode",
+            "operator",
+            "posixpath",
+            "re",
+            "reprlib",
+            "stat",
+            "token",
+            "tokenize",
+            "types",
+            "weakref",
+            "zipimport",
+        ])
+        .collect();
+    // Importing app.sub.builder also executes app and app.sub, even if builder
+    // has no imports of its own. Stop at the driver's search directory.
+    let mut roots = std::collections::HashSet::new();
+    let mut initializers = std::collections::HashSet::new();
+    for file in &files {
+        for dir in file.ancestors().skip(1) {
+            let init = dir.join("__init__.py");
+            if !init.is_file() {
+                roots.insert(dir.to_path_buf());
+                break;
+            }
+            if in_project(root, &init) {
+                initializers.insert(init);
+            }
+        }
+    }
+    files.extend(initializers);
+    closure(root, files, |file, source| {
+        let mut found = Vec::new();
+        let Some(tree) = python::parse(source) else {
+            return found;
+        };
+        // A helper in a namespace package still uses the entry point's search root.
+        let Some(directory) = file.ancestors().skip(1).find(|dir| roots.contains(*dir)) else {
+            return found;
+        };
+        let resolve = |module: &str, found: &mut Vec<PathBuf>| {
+            let name = module.trim_start_matches('.');
+            let dots = module.len() - name.len();
+            let base = if dots > 0 {
+                // The directory on sys.path is not itself a package.
+                file.ancestors()
+                    .take_while(|dir| *dir != directory)
+                    .nth(dots)?
+            } else {
+                let top = name.split('.').next()?;
+                if python::BUILT_IN.contains(&top) || preloaded.contains(top) {
+                    return None;
+                }
+                directory
+            };
+            python_package(root, base, name, found)
+        };
+        python::walk_value_imports(tree.root_node(), source, |node| {
+            let mut cursor = node.walk();
+            let mut names: Vec<_> = node
+                .children_by_field_name("name", &mut cursor)
+                .map(|item| syntax::text(item.child_by_field_name("name").unwrap_or(item), source))
+                .collect();
+            let Some(module) = node.child_by_field_name("module_name") else {
+                for name in names {
+                    resolve(name, &mut found);
+                }
+                return;
+            };
+            let Some(parent) = resolve(syntax::text(module, source), &mut found) else {
+                return;
+            };
+            // `from pkg import x` tries pkg.x only when pkg has no x.
+            // Inside __init__.py, the import itself hasn't bound x yet.
+            let init = parent.join("__init__.py");
+            let (bound, exports) = if init == file {
+                python::package_names(source.get(..node.start_byte()).unwrap_or_default())
+            } else if init.is_file() {
+                if !in_project(root, &init) {
+                    return;
+                }
+                let Ok(text) = std::fs::read_to_string(init) else {
+                    return;
+                };
+                python::package_names(&text)
+            } else {
+                Default::default()
+            };
+            if syntax::named_children(node)
+                .iter()
+                .any(|n| n.kind() == "wildcard_import")
+            {
+                names.extend(exports.iter().map(String::as_str));
+            }
+            for name in names {
+                // __all__ contains arbitrary strings. Only look up a single name.
+                if !name.is_empty()
+                    && name.chars().all(|c| c == '_' || c.is_alphanumeric())
+                    && !bound.iter().any(|attr| attr == name)
+                {
+                    found.extend(python_module_at(root, &parent, name));
+                }
+            }
+        });
+        found
+    })
 }
 
 fn python_closure(root: &Path, files: Vec<PathBuf>) -> Vec<PathBuf> {
@@ -4526,6 +4871,27 @@ fn fold_into(v: i64, (lo, hi): (i64, i64)) -> i64 {
     i64::try_from(folded).unwrap_or(lo)
 }
 
+fn fit_go_arguments(params: &[crate::ts::exports::Param], args: &mut [Value]) {
+    for (p, arg) in params.iter().zip(args) {
+        if let Some(go) = &p.native_type {
+            fit_go_integers(go, arg);
+        }
+    }
+}
+
+fn fit_go_integers(go: &str, value: &mut Value) {
+    let item = go
+        .strip_prefix("[]")
+        .or_else(|| crate::codegen_go::fixed_array(go).map(|(_, item)| item));
+    if let (Some(item), Some(items)) = (item, value.as_array_mut()) {
+        for value in items {
+            fit_go_integers(item, value);
+        }
+    } else if let (Some(range), Some(v)) = (go_int_range(go), value.as_i64()) {
+        *value = json!(fold_into(v, range));
+    }
+}
+
 /// The length and item type of a parameter whose native type is a Go fixed-size array (`[4]int`).
 fn fixed_array_param(p: &crate::ts::exports::Param) -> Option<(usize, &str)> {
     p.native_type
@@ -4854,7 +5220,10 @@ pub fn scenarios_salted(
     );
     (0..count)
         .map(|_| {
-            let ctor = args_for(&class.constructor, types, &mut rng);
+            let mut ctor = args_for(&class.constructor, types, &mut rng);
+            if class.made_by.is_some() {
+                fit_go_arguments(&class.constructor, &mut ctor);
+            }
             let steps = if class.methods.is_empty() {
                 0
             } else {
@@ -4867,6 +5236,9 @@ pub fn scenarios_salted(
                 .map(|_| {
                     let m = &class.methods[rng.below(class.methods.len())];
                     let mut args = args_for(&m.params, types, &mut rng);
+                    if class.made_by.is_some() {
+                        fit_go_arguments(&m.params, &mut args);
+                    }
                     for arg in &mut args {
                         if arg.is_string() {
                             if !seen.is_empty() && rng.below(2) == 0 {
@@ -5139,17 +5511,35 @@ impl Rng {
 }
 
 thread_local! {
-    static DIFF_SANDBOX: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    static DIFF_SANDBOX: std::cell::RefCell<Option<DiffLimits>> = const { std::cell::RefCell::new(None) };
     static DEADLINE: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
 }
 
-fn diff_sandboxed() -> bool {
+struct DiffLimits {
+    read_only: PathBuf,
+    diagnostic: bool,
+}
+
+pub(crate) fn diff_sandboxed() -> bool {
     DIFF_SANDBOX.with_borrow(Option::is_some)
+}
+
+fn sandboxed_diagnostic() -> bool {
+    DIFF_SANDBOX.with_borrow(|limits| limits.as_ref().is_some_and(|l| l.diagnostic))
 }
 
 /// Apply the recording limits to the host diff driver for this replay only.
 /// A build or a separate batch check is outside this driver.
 pub fn with_diff_sandbox<T>(manifest: &Manifest, replay: impl FnOnce() -> Result<T>) -> Result<T> {
+    let _limits = limit_diff(manifest, true)?;
+    replay()
+}
+
+pub(crate) fn enter_diff_sandbox(manifest: &Manifest) -> Result<DiffSandbox> {
+    limit_diff(manifest, false)
+}
+
+fn limit_diff(manifest: &Manifest, diagnostic: bool) -> Result<DiffSandbox> {
     use crate::lang::Lang;
     if manifest.kind != Kind::CAbi
         && !matches!(
@@ -5157,16 +5547,56 @@ pub fn with_diff_sandbox<T>(manifest: &Manifest, replay: impl FnOnce() -> Result
             Lang::Python | Lang::Ts | Lang::Go | Lang::Ruby | Lang::Php | Lang::Java
         )
     {
-        bail!("diff --sandbox does not support this language yet");
+        bail!("sandboxed replay does not support this language yet");
     }
-    struct Restore(Option<PathBuf>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            DIFF_SANDBOX.replace(self.0.take());
-        }
+    let read_only = manifest.root.clone();
+    Ok(DiffSandbox(DIFF_SANDBOX.replace(Some(DiffLimits {
+        read_only,
+        diagnostic,
+    }))))
+}
+
+pub struct DiffSandbox(Option<DiffLimits>);
+
+impl Drop for DiffSandbox {
+    fn drop(&mut self) {
+        DIFF_SANDBOX.replace(self.0.take());
     }
-    let _restore = Restore(DIFF_SANDBOX.replace(Some(manifest.root.clone())));
-    replay()
+}
+
+pub fn sandbox_flag() -> &'static str {
+    if diff_sandboxed() { " --sandbox" } else { "" }
+}
+
+pub(crate) fn sandbox_hint(crate_dir: &Path) -> Option<&'static str> {
+    if diff_sandboxed() || !crate::recording::sandboxed(crate_dir) {
+        return None;
+    }
+    enter_diff_sandbox(&Manifest::load(crate_dir).ok()?).ok()?;
+    Some(
+        "recorded with `--sandbox`, replay it with `--sandbox` too: the original had no network \
+         and a read-only repository, and here the port ran without these limits. `enable` and \
+         `report` replay as the last `gate` did",
+    )
+}
+
+fn in_diff_sandbox(
+    cmd: &Command,
+    work: &Path,
+    scratch: Option<&Scratch>,
+) -> Result<Option<Command>> {
+    let limits = DIFF_SANDBOX.with_borrow(|l| l.as_ref().map(|l| l.read_only.clone()));
+    let Some(read_only) = limits else {
+        return Ok(None);
+    };
+    crate::process::Sandbox {
+        read_only: &read_only,
+        scratch: scratch.map_or(work, |s| s.0.as_path()),
+        writable: &[work],
+        loopback: false,
+    }
+    .wrap(cmd, true)
+    .map(Some)
 }
 
 pub(crate) struct Deadline(Option<std::time::Instant>);
@@ -5209,6 +5639,11 @@ pub const CASE_MAX_BYTES_ENV: &str = "RUST_ANYTHING_CASE_MAX_BYTES";
 /// recording of it checks nothing a short one does not.
 const DEFAULT_CASE_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
+/// How many inputs in a row a record driver may end on with the same message, before it recorded
+/// anything, until the driver itself counts as broken. The first inputs of a working one can all
+/// be ones the original ends the process on.
+const DRIVER_FAILURES: usize = 5;
+
 /// `RUST_ANYTHING_CASE_MAX_BYTES`, 64 MiB by default.
 fn case_max_bytes() -> u64 {
     std::env::var(CASE_MAX_BYTES_ENV)
@@ -5249,6 +5684,7 @@ pub(crate) fn record_cases(
     let mut attempt: usize = 0;
     let mut replay: Vec<Value> = Vec::new();
     let mut last_failure: Option<(String, String)> = None;
+    let mut same_failures = 0;
     while start < cases.len() {
         if crate::mcp::cancelled() {
             bail!("{what} was stopped: the call was cancelled");
@@ -5385,12 +5821,16 @@ pub(crate) fn record_cases(
                 // stopped on can be one it marked.
                 let skipped = invalid.keys().filter(|k| **k <= i).count();
                 let failure = stderr_tail();
-                if i == 0
+                let again = last_failure
+                    .as_ref()
+                    .is_some_and(|(_, tail)| *tail == failure);
+                same_failures = if again { same_failures + 1 } else { 1 };
+                // A driver that recorded a case works: the original ends on these inputs.
+                if recorded.is_empty()
+                    && i == 0
                     && lines == 0
                     && !failure.trim().is_empty()
-                    && last_failure
-                        .as_ref()
-                        .is_some_and(|(_, tail)| *tail == failure)
+                    && same_failures >= DRIVER_FAILURES
                 {
                     bail!("{what} failed ({status}):\n{failure}");
                 }
@@ -6002,19 +6442,8 @@ fn watched_run(
     let scratch = scratch_cwd(cmd)?;
     let progress = work.join("diff-progress");
     cmd.env("RUST_ANYTHING_PROGRESS", &progress);
-    let mut isolated;
-    let cmd = if let Some(read_only) = DIFF_SANDBOX.with_borrow(Clone::clone) {
-        isolated = crate::process::Sandbox {
-            read_only: &read_only,
-            scratch: scratch.as_ref().map_or(work, |s| s.0.as_path()),
-            writable: &[work],
-            loopback: false,
-        }
-        .wrap(cmd, true)?;
-        &mut isolated
-    } else {
-        cmd
-    };
+    let mut isolated = in_diff_sandbox(cmd, work, scratch.as_ref())?;
+    let cmd = isolated.as_mut().unwrap_or(cmd);
     let timeout = case_timeout();
     let output = match crate::process::output_watched(cmd, input, &progress, timeout)? {
         crate::process::Watched::Done(output) => output,
@@ -6492,23 +6921,38 @@ const enc = (v, stack = []) => {
   if (v === null || typeof v !== 'object') return v
   if (stack.includes(v)) return { $cycle: true }
   const next = [...stack, v]
-  if (Array.isArray(v)) return v.map(x => enc(x, next))
-  if (typeof Buffer !== 'undefined' && Buffer.isBuffer(v)) return { $buffer: [...v] }
-  if (v instanceof Uint8Array) return { $bytes: [...v] }
-  if (ArrayBuffer.isView(v) && !(v instanceof DataView)) return { $typed: { kind: v.constructor.name, values: [...v].map(x => enc(x, next)) } }
+  if (Array.isArray(v)) {
+    // map skips holes, which JSON.stringify would then write as null.
+    const items = new Array(v.length)
+    for (let i = 0; i < items.length; i++) items[i] = enc(v[i], next)
+    return items
+  }
+  const buffer = typeof Buffer !== 'undefined' && Buffer.isBuffer(v)
+  if (buffer || v instanceof Uint8Array) {
+    // A proxy can forward iteration but cannot be the receiver of the built-in values().
+    const bytes = ArrayBuffer.isView(v) ? [...Uint8Array.prototype.values.call(v)] : [...v]
+    return buffer ? { $buffer: bytes } : { $bytes: bytes }
+  }
+  if (ArrayBuffer.isView(v) && !(v instanceof DataView)) {
+    // All typed arrays share values(), including the bigint arrays.
+    const values = Array.from(Uint8Array.prototype.values.call(v), x => enc(x, next))
+    return { $typed: { kind: v.constructor.name, values } }
+  }
   if (v instanceof Map) return { $map: [...v].map(([k, x]) => [enc(k, next), enc(x, next)]) }
   if (v instanceof Set) return { $set: [...v].map(x => enc(x, next)) }
   if (v instanceof Date) return { $date: Number.isNaN(v.getTime()) ? 'Invalid' : v.toISOString() }
   if (v instanceof RegExp) return { $regexp: { source: v.source, flags: v.flags } }
   if (v instanceof Error) return { $error: v.message }
   const plain = Object.fromEntries(Object.keys(v).map(k => [k, enc(v[k], next)]))
-  const isFunctionMarker = '$function' in plain && Object.keys(plain).length === 1
-  return looksLikeMarker(plain) || isFunctionMarker ? { $object: plain } : plain
+  return looksLikeMarker(plain, true) ? { $object: plain } : plain
 }
 const MARKERS = ['$undefined', '$num', '$bigint', '$utf16', '$map', '$set', '$date', '$regexp', '$bytes', '$buffer', '$typed', '$object']
-const looksLikeMarker = (v) => {
+// Only the encoder needs to reserve the markers for values that dec cannot rebuild.
+const looksLikeMarker = (v, includeResults = false) => {
   const keys = Object.keys(v)
-  return keys.length === 1 && MARKERS.includes(keys[0])
+  if (keys.length !== 1) return false
+  return MARKERS.includes(keys[0]) ||
+    (includeResults && ['$function', '$symbol', '$cycle', '$error'].includes(keys[0]))
 }
 const dec = (v) => {
   if (Array.isArray(v)) return v.map(dec)
@@ -6603,15 +7047,26 @@ const captureStdout = () => {
   const stream = process.stdout
   const original = stream.write
   let text = ''
+  let decoder
   stream.write = function (chunk, encoding, callback) {
-    text += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString(typeof encoding === 'string' ? encoding : 'utf8')
+    // setDefaultEncoding can change between writes. Node has no public getter.
+    const explicit = typeof encoding === 'string' ? encoding : ''
+    // Node validates the encoding even for byte chunks. Let Buffer raise
+    // ERR_UNKNOWN_ENCODING before any rejected bytes reach the decoder.
+    if (explicit && explicit !== 'buffer' && !Buffer.isEncoding(explicit)) {
+      Buffer.from('', explicit)
+    }
+    // One character can span writes. Keep a leading BOM as part of the output.
+    decoder ??= new TextDecoder('utf-8', { ignoreBOM: true })
+    const bytes = ArrayBuffer.isView(chunk) ? chunk
+      : Buffer.from(chunk, explicit || stream._writableState?.defaultEncoding || 'utf8')
+    text += decoder.decode(bytes, { stream: true })
     const done = typeof encoding === 'function' ? encoding : callback
     if (typeof done === 'function') done()
     return true
   }
-  // Node prints a lone surrogate as U+FFFD, and JSON has no room for one: the text is kept as the
-  // program prints it, as `thrownMessage` keeps a message.
-  return () => { stream.write = original; return text.isWellFormed() ? text : text.toWellFormed() }
+  // Flush any incomplete sequence at the end of this call.
+  return () => { stream.write = original; return text + (decoder?.decode() ?? '') }
 }
 const encodeArgs = (args) => args.map(a => enc(a))
 // The encoded arguments after the call when they are not what they were before it.
@@ -6629,18 +7084,49 @@ const exported = (mod, name) => {
 "#;
 
 const SNAPSHOT_JS: &str = r#"
-const withoutAccessors = (v, stack = []) => {
+// Keep references intact in the copy. The regular encoder can then tell a cycle
+// from literal { $cycle: true } data, even with several ancestors in a Map or Set.
+const withoutAccessors = (v, copies = new Map()) => {
   if (v === null || typeof v !== 'object') return v
-  if (stack.includes(v)) return { $cycle: true }
-  const next = [...stack, v]
-  if (Array.isArray(v)) return v.map(x => withoutAccessors(x, next))
-  if (v instanceof Map) return new Map([...v].map(([k, x]) => [withoutAccessors(k, next), withoutAccessors(x, next)]))
-  if (v instanceof Set) return new Set([...v].map(x => withoutAccessors(x, next)))
+  if (copies.has(v)) return copies.get(v)
   if (ArrayBuffer.isView(v) || v instanceof Date || v instanceof RegExp || v instanceof Error) return v
-  return Object.fromEntries(Object.keys(v).map(k => {
-    const d = Object.getOwnPropertyDescriptor(v, k)
-    return [k, d && 'value' in d ? withoutAccessors(d.value, next) : { $accessor: true }]
-  }))
+  const out = v instanceof Map ? new Map()
+    : v instanceof Set ? new Set()
+    : Array.isArray(v) ? new Array(v.length) : {}
+  copies.set(v, out)
+  const copy = x => withoutAccessors(x, copies)
+  if (out instanceof Map) {
+    for (const [k, x] of v) out.set(copy(k), copy(x))
+  } else if (out instanceof Set) {
+    for (const x of v) out.add(copy(x))
+  } else {
+    const put = (owner, k) => {
+      const d = Object.getOwnPropertyDescriptor(owner, k)
+      const value = d && 'value' in d ? copy(d.value) : { $accessor: true }
+      Object.defineProperty(out, k, { value, enumerable: true, configurable: true })
+    }
+    if (Array.isArray(v)) {
+      // Array methods see inherited indices. Walk nearest first, looking only at
+      // present properties so copying a sparse array need not visit every hole.
+      let missing = out.length
+      for (let owner = v; owner !== null && missing > 0; owner = Object.getPrototypeOf(owner)) {
+        for (const k of Object.getOwnPropertyNames(owner)) {
+          if (/^(0|[1-9]\d*)$/.test(k) && +k < out.length && !Object.hasOwn(out, k)) {
+            put(owner, k)
+            missing--
+          }
+        }
+      }
+    } else {
+      for (const k of Object.keys(v)) put(v, k)
+    }
+  }
+  return out
+}
+const snapshot = (instance, ignore = []) => {
+  const fields = withoutAccessors(instance)
+  if (Object.getPrototypeOf(fields) === Object.prototype) for (const k of ignore) delete fields[k]
+  return enc(fields)
 }
 "#;
 
@@ -6678,9 +7164,7 @@ const callRecord = async (call) => {
 // A class scenario: construct, then call each method in turn; every step's result is recorded.
 const fieldsOf = (instance, ignore = []) => {
   try {
-    const fields = withoutAccessors(instance)
-    if (Object.getPrototypeOf(fields) === Object.prototype) for (const k of ignore) delete fields[k]
-    const text = JSON.stringify(enc(fields))
+    const text = JSON.stringify(snapshot(instance, ignore))
     return text.length <= 20000 ? JSON.parse(text) : { $sha256: createHash('sha256').update(text).digest('hex') }
   }
   catch {
@@ -7309,6 +7793,72 @@ mod tests {
         assert!(traps.iter().any(|args| args[0][0] == i64::MAX));
     }
 
+    fn go_counter() -> crate::ts::exports::ExportedClass {
+        let source = "package counter\n\ntype Counter struct{ n int }\n\n\
+             func NewCounter(step uint8) *Counter { return &Counter{n: int(step)} }\n\n\
+             func (c *Counter) Add(by int8, name string) int { return c.n }\n\n\
+             func (c *Counter) Write(data []byte, rows [][]int16, pair [2]uint16) int { return c.n }\n";
+        let (functions, mut classes) =
+            crate::lang::go::file_exports("counter/counter.go", source, &[]);
+        assert_eq!(functions.len(), 1, "{functions:?}");
+        assert_eq!(classes[0].blocker, None);
+        classes.remove(0)
+    }
+
+    #[test]
+    fn bench_has_a_row_for_a_go_class() {
+        let m: Manifest = serde_json::from_value(json!({
+            "schema": crate::bridge::SCHEMA, "root": ".", "unit": "counter/", "language": "go",
+            "kind": "ffi", "crate_name": "counter-rs", "exports": [], "classes": [go_counter()],
+        }))
+        .unwrap();
+        let timed = |ns: f64| json!({ "class Counter": { "cases": 4, "ns": ns } });
+        let rows = super::bench_rows(
+            &m,
+            timed(300.0).as_object().unwrap(),
+            timed(100.0).as_object().unwrap(),
+        );
+        let [row] = rows.as_slice() else {
+            panic!("{rows:?}")
+        };
+        assert_eq!((row.name.as_str(), row.cases), ("class Counter", 4));
+        assert_eq!(row.speedup, 3.0);
+    }
+
+    #[test]
+    fn a_go_class_gets_integers_that_fit_its_parameters() {
+        let class = go_counter();
+        let scenarios = super::scenarios(&class, 200, &[]);
+        let fits = |v: &Value, range: std::ops::RangeInclusive<i64>| {
+            v.as_i64().is_some_and(|n| range.contains(&n))
+        };
+        for scenario in &scenarios {
+            assert!(fits(&scenario["ctor"][0], 0..=255), "{scenario}");
+            for call in scenario["calls"].as_array().unwrap() {
+                let args = &call["args"];
+                if call["method"] == "Add" {
+                    assert!(fits(&args[0], -128..=127), "{scenario}");
+                    continue;
+                }
+                let items = |list: &Value| list.as_array().unwrap().clone();
+                assert!(
+                    items(&args[0]).iter().all(|n| fits(n, 0..=255)),
+                    "{scenario}"
+                );
+                for row in items(&args[1]) {
+                    assert!(
+                        items(&row).iter().all(|n| fits(n, -32768..=32767)),
+                        "{scenario}"
+                    );
+                }
+                assert!(
+                    items(&args[2]).iter().all(|n| fits(n, 0..=65535)),
+                    "{scenario}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_go_fixed_size_array_alias_keeps_fixed_length_generation() {
         let exports = crate::lang::go::exports(
@@ -7582,6 +8132,54 @@ done"#;
         assert_eq!(dropped.1.len(), 1, "{dropped:?}");
         assert_eq!(dropped.1[0].kind, super::ENDED);
         assert_eq!(dropped.1[0].input, super::dropped_case("", &cases[1]).input);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inputs_in_a_row_that_end_the_process_with_one_message_are_left_out() {
+        for inputs in [[1, -1, -1, 2], [-1, -1, 1, 2]] {
+            let work = crate::app::temp_dir("record-ended-twice").unwrap();
+            let out = work.join("cases.jsonl");
+            let cases: Vec<_> = inputs
+                .iter()
+                .map(|n| serde_json::json!({ "fn": "f", "args": [n] }))
+                .collect();
+            let result = super::record_cases(&cases, &work, &out, "sh", None, counting_driver);
+            let recorded = std::fs::read_to_string(&out);
+            let dropped = super::read_dropped(&work);
+            std::fs::remove_dir_all(&work).unwrap();
+            assert!(result.unwrap().is_empty());
+            assert_eq!(
+                recorded.unwrap(),
+                "{\"fn\":\"f\",\"args\":[1],\"ok\":1}\n\
+                 {\"fn\":\"f\",\"args\":[2],\"ok\":2}\n",
+                "{inputs:?}"
+            );
+            let dropped = dropped.unwrap().1;
+            assert_eq!(dropped.len(), 2, "{dropped:?}");
+            assert!(
+                dropped.iter().all(|d| d.kind == super::ENDED),
+                "{dropped:?}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_driver_that_records_nothing_and_repeats_its_error_is_not_run_for_every_input() {
+        let work = crate::app::temp_dir("record-broken-driver").unwrap();
+        let out = work.join("cases.jsonl");
+        let cases = vec![serde_json::json!({ "fn": "f", "args": [-1] }); 50];
+        let mut runs = 0;
+        let err = super::record_cases(&cases, &work, &out, "sh", None, |inputs, part| {
+            runs += 1;
+            counting_driver(inputs, part)
+        })
+        .unwrap_err()
+        .to_string();
+        std::fs::remove_dir_all(&work).unwrap();
+        assert!(err.contains("ended on -1"), "{err}");
+        assert_eq!(runs, super::DRIVER_FAILURES);
     }
 
     #[cfg(unix)]
@@ -8413,9 +9011,28 @@ name = \"x\"
             r#"
 const assert = (ok, what) => { if (!ok) { console.error(what); process.exit(1) } }
 const round = v => dec(JSON.parse(JSON.stringify(enc(v))))
+const sparse = [, null, [1, , 3]]
+sparse[Symbol.iterator] = function* () { yield 42 }
+const values = round(sparse)
+assert(values.length === 3 && values[0] === undefined && values[1] === null, 'hole recorded as null')
+assert(values[2][1] === undefined && values[2][2] === 3, 'nested hole')
+assert(JSON.stringify(enc(new Array(1))) === '[{"$undefined":true}]', 'trailing hole')
 const plain = [{ $date: '2024-01-01T00:00:00.000Z' }, { $undefined: true }, { $bigint: '7' }, { $map: [['a', 1]] }, { $set: [1, 2] }, { $object: 1 }, { $function: 'status' }]
 assert(JSON.stringify(enc({ $function: 'f' })) !== JSON.stringify(enc(function f() {})), 'a function is not data')
 for (const v of plain) assert(JSON.stringify(round(v)) === JSON.stringify(v), 'plain ' + JSON.stringify(v))
+const cycle = {}
+cycle.self = cycle
+for (const [value, data] of [
+  [new Error('bad'), { $error: 'bad' }],
+  [Symbol('ready'), { $symbol: 'ready' }],
+  [cycle, { self: { $cycle: true } }],
+]) {
+  assert(same(enc(value), data), 'result marker changed ' + JSON.stringify(data))
+  assert(!same(enc(value), enc(data)), 'result mistaken for data ' + JSON.stringify(data))
+  assert(same(round(data), data), 'round trip ' + JSON.stringify(data))
+}
+const sibling = { $error: 'bad', code: 1 }
+assert(same(enc(sibling), sibling), 'a marker with a sibling is ordinary data')
 const wide = dec({ $date: '2024-01-01T00:00:00.000Z', tz: 'UTC' })
 assert(wide.tz === 'UTC' && typeof wide.$date === 'string', 'sibling keys are data')
 assert(round(new Date(0)) instanceof Date, 'dates still decode')
@@ -8426,6 +9043,17 @@ for (const T of [Float64Array, Float32Array, Int32Array, Uint8ClampedArray, BigI
 }
 assert(JSON.stringify(enc(new Float64Array([1, 2]))) !== JSON.stringify(enc(new Int32Array([1, 2]))), 'kinds differ')
 assert(round(new Uint8Array([1])) instanceof Uint8Array, 'bytes stay bytes')
+for (const v of [Buffer.from([1, 2]), Uint8Array.of(0, 1, 2, 3).subarray(1, 3)]) {
+  const proxy = new Proxy(v, { get(t, k) { return k === Symbol.iterator ? t[k].bind(t) : t[k] } })
+  assert(same(enc(proxy), enc(v)), 'forwarded ' + v.constructor.name)
+}
+for (const v of [Buffer.from([1, 2]), Uint8Array.of(0, 1, 2, 3).subarray(1, 3), Uint16Array.of(1, 2), Float64Array.of(-0, NaN), BigInt64Array.of(1n, -2n)]) {
+  const expected = enc(v)
+  let calls = 0
+  v[Symbol.iterator] = function* () { calls++; yield 99 }
+  const back = round(v)
+  assert(calls === 0 && same(enc(back), expected), 'indexed ' + v.constructor.name)
+}
 "#
         );
         let Ok(out) = Command::new("node")
@@ -8455,9 +9083,42 @@ Object.defineProperty(o, 'count', { enumerable: true, get: () => ++reads })
 Object.assign(o, { nested: inner, list: [inner], map: new Map([['k', inner]]) })
 const held = { b: 2, c: { $accessor: true } }
 const want = { a: 1, count: { $accessor: true }, nested: held, list: [held], map: { $map: [['k', held]] } }
-const got = JSON.stringify(enc(withoutAccessors(o)))
+const got = JSON.stringify(snapshot(o))
 assert(got === JSON.stringify(want), got)
 assert(reads === 0, 'a getter ran')
+const self = {}
+self.link = self
+const literal = { link: { $cycle: true } }
+assert(same(snapshot(self), literal), 'snapshot lost its cycle')
+assert(!same(snapshot(self), snapshot(literal)), 'literal cycle marker in a snapshot')
+const root = { child: {} }
+const child = root.child
+child.refs = new Map([[root, 'first'], [child, 'second']])
+child.members = new Set([root, child])
+const saved = snapshot(root).child
+const cycle = { $cycle: true }
+assert(same(saved.refs, { $map: [[cycle, 'first'], [cycle, 'second']] }), 'lost an ancestor key')
+assert(same(saved.members, { $set: [cycle, cycle] }), 'lost an ancestor member')
+const shared = { n: 1 }
+const list = [shared, shared]
+list.push(list)
+Object.defineProperty(shared, '__proto__', { value: 'data', enumerable: true })
+const item = { n: 1, ['__proto__']: 'data' }
+assert(same(snapshot({ list, skip: 1 }, ['skip']), { list: [item, item, cycle] }), 'shared fields or array cycle')
+const array = []
+Object.defineProperty(array, '0', { value: 7 })
+Object.defineProperty(array, '1', { get: () => ++reads })
+assert(same(snapshot(array), [7, { $accessor: true }]) && reads === 0, 'array descriptors')
+const proto = Object.create(Array.prototype)
+Object.defineProperty(proto, '0', { value: 7 })
+Object.defineProperty(proto, '1', { get: () => ++reads })
+Object.defineProperty(proto, '2', { value: 9 })
+const inherited = new Array(4)
+inherited[2] = 3
+Object.setPrototypeOf(inherited, proto)
+const items = withoutAccessors(inherited)
+assert(items[0] === 7 && items[2] === 3 && !(3 in items), 'inherited indices and holes')
+assert(same(items[1], { $accessor: true }) && reads === 0, 'inherited array getter')
 assert(enc(o).count === 1 && reads === 4, 'answers still read getters')
 "#
         );
@@ -9606,6 +10267,45 @@ def unrelated():
     }
 
     #[test]
+    fn each_watched_copy_is_transformed_into_its_own_file() {
+        let scratch = Scratch(crate::app::temp_dir("ts-transforms-watched").unwrap());
+        let dir = scratch.path().canonical().unwrap();
+        let (a, b) = (dir.join("a.ts"), dir.join("b.ts"));
+        std::fs::write(
+            &a,
+            "import './b.ts'\nenum A { One }\nexport const a = A.One\n",
+        )
+        .unwrap();
+        std::fs::write(&b, "enum B { Two }\nexport const b = B.Two\n").unwrap();
+        let reach = dir.join("reach.json");
+        let copies = BTreeMap::from([
+            (&a, "enum A { One }\nexport const watchedA = A.One\n"),
+            (&b, "enum B { Two }\nexport const watchedB = B.Two\n"),
+        ]);
+        std::fs::write(&reach, serde_json::to_string(&copies).unwrap()).unwrap();
+        let mut function = f(&[]);
+        function.file = "a.ts".into();
+        let m: Manifest = serde_json::from_value(serde_json::json!({
+            "schema": crate::bridge::SCHEMA,
+            "root": dir,
+            "unit": "a.ts",
+            "kind": "napi",
+            "crate_name": "a-rs",
+            "exports": [function],
+            "js_only": [],
+        }))
+        .unwrap();
+        let (map, failed) = prepare_ts_transforms(&dir, &m, vec![a.clone()], Some(&reach)).unwrap();
+        assert!(failed.is_empty(), "{failed:?}");
+        let map: BTreeMap<PathBuf, PathBuf> =
+            serde_json::from_str(&std::fs::read_to_string(map).unwrap()).unwrap();
+        for (file, name) in [(&a, "watchedA"), (&b, "watchedB")] {
+            let text = std::fs::read_to_string(&map[file]).unwrap();
+            assert!(text.contains(name), "{}: {text}", file.display());
+        }
+    }
+
+    #[test]
     fn generating_cases_keeps_regex_traps_for_utf16_powershell() {
         let scratch = Scratch(crate::app::temp_dir("powershell-utf16-traps").unwrap());
         let dir = scratch.path();
@@ -9751,6 +10451,33 @@ mod unknown_name_tests {
             .unwrap_err()
         );
         assert!(err.contains("unknown field `cals`"), "{err}");
+    }
+
+    #[test]
+    fn an_input_line_for_a_go_class_names_a_ported_method() {
+        let source = "package counter\n\ntype Counter struct{ n int }\n\n\
+             func NewCounter(step int) *Counter { return &Counter{n: step} }\n\n\
+             func (c *Counter) Add(by int) int { return c.n }\n\n\
+             func (c *Counter) Size() int { return c.n }\n";
+        let mut m = unit(&[], &[], &[]);
+        m.language = crate::lang::Lang::Go;
+        m.classes = crate::lang::go::file_exports("counter.go", source, &[]).1;
+        let opts = RecordOptions {
+            crate_dir: Path::new("."),
+            count: 0,
+            inputs: None,
+            module: None,
+            resolve_from: None,
+            node_args: &[],
+            sandbox: false,
+        };
+        let read = |line: &str| parse_inputs(&opts, &m, line, |n| format!("in.jsonl:{n}"));
+        let good = r#"{"class":"Counter","ctor":[1],"calls":[{"method":"Add","args":[1]}]}"#;
+        assert_eq!(read(good).unwrap().len(), 1);
+        assert_eq!(
+            read(&good.replace("Add", "Drop")).unwrap_err().to_string(),
+            "in.jsonl:1: `Counter` has no ported method `Drop` (methods: Add, Size)"
+        );
     }
 
     #[test]
@@ -10300,7 +11027,7 @@ fn oversized_input_integer<'a>(line: &'a str, case: &Value) -> Result<Option<&'a
 
 /// The first integer on a JSON line that neither `i64` nor `u64` holds: serde_json reads one as
 /// the nearest `f64` without a word.
-fn oversized_integer(line: &str) -> Option<&str> {
+pub(crate) fn oversized_integer(line: &str) -> Option<&str> {
     static TOKEN: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     // A whole string is one token, so the digits inside it are never taken for a number.
     let token =
@@ -10456,5 +11183,38 @@ mod stamp_tests {
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(stamped.is_err(), "the stamp could not be written");
         assert_eq!(kept, old, "the previous recording is back");
+    }
+
+    #[test]
+    fn filtering_to_one_function_keeps_only_its_empty_writes() {
+        let text = "{\"fn\":\"alpha\",\"args\":[],\"ok\":1}\n\
+                    {\"fn\":\"beta\",\"args\":[],\"ok\":1,\"post\":true,\"stdout\":\"\",\"stdout_empty\":true}\n";
+        let outcome = super::DiffOutcome {
+            total: 2,
+            passed: 2,
+            empty_writes: 1,
+            ..Default::default()
+        };
+        let opts = super::DiffOptions {
+            crate_dir: std::path::Path::new("."),
+            module: None,
+            ignore_key_order: false,
+            node_args: &[],
+            float_tolerance: None,
+        };
+        let chosen = super::only_functions(outcome, text, &["alpha".to_string()]).unwrap();
+        assert_eq!(chosen.empty_writes, 0);
+        let chosen = super::settle_replay(&opts, chosen, &[], None).unwrap();
+        assert!(chosen.notes.iter().all(|n| !n.contains("sys.stdout.write")));
+        let outcome = super::DiffOutcome {
+            total: 2,
+            passed: 2,
+            empty_writes: 1,
+            ..Default::default()
+        };
+        let chosen = super::only_functions(outcome, text, &["beta".to_string()]).unwrap();
+        assert_eq!(chosen.empty_writes, 1);
+        let chosen = super::settle_replay(&opts, chosen, &[], None).unwrap();
+        assert!(chosen.notes.iter().any(|n| n.contains("1 case called")));
     }
 }

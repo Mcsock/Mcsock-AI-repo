@@ -541,10 +541,22 @@ const DRIVER_PHP: &str = r#"namespace {
         return \json_encode($sort($v), Codec::FLAGS);
     }
 
+    function rust_anything_strip_bom(string $text): string
+    {
+        return \str_starts_with($text, "\xEF\xBB\xBF") ? \substr($text, 3) : $text;
+    }
+
     function rust_anything_lines(string $path): array
     {
+        $lines = \file($path, \FILE_IGNORE_NEW_LINES | \FILE_SKIP_EMPTY_LINES);
+        if ($lines !== false && $lines !== [] && \str_starts_with($lines[0], "\xEF\xBB\xBF")) {
+            $lines[0] = \substr($lines[0], 3);
+        }
         $out = [];
-        foreach (\file($path, \FILE_IGNORE_NEW_LINES | \FILE_SKIP_EMPTY_LINES) as $line) {
+        foreach ($lines === false ? [] : $lines as $line) {
+            if (\trim($line) === '') {
+                continue;
+            }
             $out[] = \json_decode($line, true, Codec::DEPTH, \JSON_THROW_ON_ERROR);
         }
         return $out;
@@ -569,7 +581,7 @@ const DRIVER_PHP: &str = r#"namespace {
         case 'record':
             $progress = \getenv('RUST_ANYTHING_PROGRESS');
             $out = \fopen($outPath, 'w');
-            $cases = \json_decode(\file_get_contents($casesPath), true, Codec::DEPTH, \JSON_THROW_ON_ERROR);
+            $cases = \json_decode(rust_anything_strip_bom((string) \file_get_contents($casesPath)), true, Codec::DEPTH, \JSON_THROW_ON_ERROR);
             foreach ($cases as $index => $c) {
                 if ($progress !== false && $progress !== '') {
                     \file_put_contents($progress, "$index\n", \FILE_APPEND);
@@ -716,6 +728,7 @@ mod tests {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         }
     }
 
@@ -1111,6 +1124,7 @@ mod tests {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let api = crate::codegen::PortApi {
             functions: vec![crate::codegen::PortFn {
@@ -1206,6 +1220,7 @@ mod tests {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let php = wrapper(&m, &Default::default());
         assert!(php.contains("} catch (\\FFI\\Exception $e) {"), "{php}");
@@ -1304,5 +1319,17 @@ mod tests {
         let targets = targets(&m);
         assert_eq!(targets["First::fill"], r"Acme\Clash\First::fill");
         assert_eq!(targets["Second::fill"], r"Acme\Clash\Second::fill");
+    }
+    #[test]
+    fn the_driver_reads_cases_saved_with_a_utf8_bom() {
+        let d = driver();
+        assert!(
+            d.contains("function rust_anything_strip_bom"),
+            "no BOM helper in the PHP driver"
+        );
+        assert!(
+            d.contains("rust_anything_strip_bom((string) \\file_get_contents($casesPath))"),
+            "record path does not strip the BOM"
+        );
     }
 }

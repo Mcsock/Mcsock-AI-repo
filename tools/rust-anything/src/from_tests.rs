@@ -729,18 +729,28 @@ __CODEC__
       const state = globalThis.expect?.getState?.()
       if (state && typeof state.currentTestName === 'string' && state.currentTestName) from.test = state.currentTestName
       const cwd = globalThis.process?.cwd?.() ?? ''
+      const path = globalThis.process.getBuiltinModule('node:path')
+      const url = globalThis.process.getBuiltinModule('node:url')
       let self = null
       let fallback = null
       for (const frame of globalThis.String(new globalThis.Error().stack ?? '').split('\n')) {
-        const m = /((?:file:\/\/)?(?:\/|[A-Za-z]:[\\/])[^():]*):(\d+):\d+\)?\s*$/.exec(frame)
+        // Consume the function name first: even "/test" can name a method.
+        // The location itself can contain a drive letter and parentheses.
+        const m = /^\s*(?:at )?(?:.*? \(|async )?((?:file:\/\/|[A-Za-z]:[\\/]|\/|\\\\).+):(\d+):\d+\)?\s*$/.exec(frame)
         if (!m) continue
-        const file = m[1].replace(/^file:\/\//, '')
+        let file = m[1]
+        // ESM frames use file URLs. A CommonJS path can contain a literal %20.
+        if (file.startsWith('file://')) {
+          try { file = url.fileURLToPath(file) } catch { continue }
+        }
         if (self === null) {
           self = file
           continue
         }
         if (file === self || file.includes('node_modules')) continue
-        const rel = cwd && file.startsWith(cwd + '/') ? file.slice(cwd.length + 1) : file
+        const relative = path.relative(cwd, file)
+        const outside = relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)
+        const rel = outside ? file : relative.split(path.sep).join('/')
         const at = { file: rel, line: globalThis.Number(m[2]) }
         if (/(^|[\\/._-])(test|spec)s?([\\/._-]|$)|__tests__/.test(rel)) {
           fallback = at
@@ -800,18 +810,16 @@ __WRAPS__}
 /// object `dec` would rebuild as a plain one although it is not (a `URL`, an `ArrayBuffer`, a
 /// boxed string, anything with `toJSON`, or a RegExp, Error, Map, Set or Date from another
 /// realm), and a typed array keeps its built-in kind (a subclass is not a global `dec` can find).
-/// Array holes stay `undefined`, as `JSON.stringify` saw them before. A class instance is still
-/// captured as its own fields, as before.
+/// A class instance is still captured as its own fields, as before.
 const JS_CAPTURE_ENC: &[(&str, &str)] = &[
     ("return { $function: v.name }", NOT_DATA),
-    ("'$function' in plain", "false"),
+    (
+        "includeResults && ['$function', '$symbol', '$cycle', '$error'].includes(keys[0])",
+        "false",
+    ),
     ("return { $symbol: String(v.description) }", NOT_DATA),
     ("return { $cycle: true }", NOT_DATA),
     ("return { $error: v.message }", NOT_DATA),
-    (
-        "if (Array.isArray(v)) return v.map(x => enc(x, next))",
-        "if (Array.isArray(v)) return Array.from(v, x => enc(x, next))",
-    ),
     ("kind: v.constructor.name,", "kind: __raTypedName.call(v),"),
     (
         "const plain = Object.fromEntries(",
@@ -1022,6 +1030,13 @@ end
 const GO_HOOK_FILE: &str = "rust_anything_capture.go";
 
 fn go_overlay(m: &Manifest, hook: &Path, skipped: &mut Vec<String>) -> Result<PathBuf> {
+    skipped.extend(m.classes.iter().map(|c| {
+        format!(
+            "{} ({}): calls on a type with methods. Write them as `class` lines in a file for \
+             `--inputs`",
+            c.name, c.file
+        )
+    }));
     let mut by_file: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for f in &m.exports {
         by_file
@@ -1344,7 +1359,24 @@ def _close():
 atexit.register(_close)
 
 
-_SELF = {_realpath(__file__)} | {_realpath(p) for p in _WANT}
+def _path_key(path):
+    # Resolve first so long paths still work.
+    return _without_prefix(_realpath(path))
+
+
+def _without_prefix(path):
+    # Windows realpath can keep an extended prefix, and relpath treats
+    # prefixed and ordinary spellings of a drive as different mounts.
+    if sys.platform == "win32" and isinstance(path, str) and path.startswith("\\\\?\\"):
+        if path[4:8].upper() == "UNC\\":
+            return "\\\\" + path[8:]
+        if path[5:7] == ":\\":
+            return path[4:]
+    return path
+
+
+_WANT = {_path_key(p): names for p, names in _WANT.items()}
+_SELF = {_path_key(__file__)} | set(_WANT)
 
 
 def _from():
@@ -1353,27 +1385,37 @@ def _from():
         current = os.environ.get("PYTEST_CURRENT_TEST")
         if current:
             frm["test"] = current.rsplit(" (", 1)[0]
-        cwd = os.getcwd()
+        cwd = _without_prefix(os.getcwd())
         fallback = None
         f = sys._getframe(1)
         while f is not None:
-            path = f.f_code.co_filename
+            filename = f.f_code.co_filename
+            path = _without_prefix(filename)
             if (
                 path.startswith("<")
                 or "site-packages" in path
-                or _realpath(path) in _SELF
+                or _path_key(filename) in _SELF
             ):
                 f = f.f_back
                 continue
-            rel = os.path.relpath(path, cwd) if os.path.isabs(path) else path
+            try:
+                rel = os.path.relpath(path, cwd) if os.path.isabs(path) else path
+            except ValueError:
+                # Windows cannot make a relative path across drives. Keep
+                # looking for the test that called this helper.
+                rel = path
+            rel = rel.replace(os.sep, "/")
             base = os.path.basename(path)
-            if base.startswith("test") or base.endswith("_test.py") or "tests" in rel.split(os.sep)[:-1]:
-                frm["file"], frm["line"] = rel, f.f_lineno
+            # Use the full path to recognize a tests directory, but never
+            # write an absolute checkout path into the recording.
+            location = (base if os.path.isabs(rel) else rel, f.f_lineno)
+            if base.startswith("test") or base.endswith("_test.py") or "tests" in rel.split("/")[:-1]:
+                frm["file"], frm["line"] = location
                 if "test" not in frm and f.f_code.co_name.startswith("test"):
                     frm["test"] = getattr(f.f_code, "co_qualname", f.f_code.co_name)
                 return frm
             if fallback is None:
-                fallback = (rel, f.f_lineno)
+                fallback = location
             f = f.f_back
         if fallback is not None:
             frm["file"], frm["line"] = fallback
@@ -1471,7 +1513,7 @@ class _Finder(importlib.abc.MetaPathFinder):
         spec = importlib.machinery.PathFinder.find_spec(fullname, path)
         if spec is None or spec.origin is None or spec.loader is None:
             return None
-        names = _WANT.get(_realpath(spec.origin))
+        names = _WANT.get(_path_key(spec.origin))
         if not names:
             return None
         spec.loader = _Loader(spec.loader, names)
@@ -1486,7 +1528,7 @@ if _OUT and _WANT:
     for _module in list(sys.modules.values()):
         try:
             _origin = object.__getattribute__(_module, "__dict__").get("__file__")
-            _names = _WANT.get(_realpath(_origin)) if isinstance(_origin, str) else None
+            _names = _WANT.get(_path_key(_origin)) if isinstance(_origin, str) else None
         except Exception:
             continue
         if _names:
@@ -1586,6 +1628,50 @@ mod tests {
     }
 
     #[test]
+    fn python_hook_matches_an_import_from_a_canonical_directory() {
+        let Some(python) = find_python() else {
+            return;
+        };
+        let dir = crate::app::temp_dir("from-tests-import").unwrap();
+        std::fs::write(dir.join("hook.py"), python_hook()).unwrap();
+        let unit = dir.join("test_unit.py");
+        std::fs::write(
+            &unit,
+            "def bump(x):\n    return x + 1\n\ndef run():\n    return bump(41)\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("test_run.py"),
+            "import hook, sys\nsys.path.insert(0, sys.argv[1])\nimport test_unit\ntest_unit.run()\n",
+        )
+        .unwrap();
+        // On Windows both the test script and the import directory have the
+        // extended prefix, while capture uses canonical() for the unit.
+        let unit = unit.canonical().unwrap();
+        let import_dir = dir.canonicalize().unwrap();
+        let want = serde_json::json!({ unit.to_string_lossy(): ["bump"] });
+        let capture = dir.join("capture.jsonl");
+        let output = Command::new(python)
+            .current_dir(&dir)
+            .arg(import_dir.join("test_run.py"))
+            .arg(import_dir)
+            .env("RUST_ANYTHING_CAPTURE", &capture)
+            .env("RUST_ANYTHING_CAPTURE_FUNCS", want.to_string())
+            .env_remove(MAX_BYTES_ENV)
+            .output()
+            .unwrap();
+        let calls = std::fs::read_to_string(capture).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(calls.lines().count(), 1, "{calls}");
+        let case: Value = serde_json::from_str(&calls).unwrap();
+        assert_eq!(case["fn"], "bump");
+        assert_eq!(case["args"], serde_json::json!([41]));
+        assert_eq!(case["from"]["file"], "test_run.py");
+        assert_eq!(case["from"]["line"], 4);
+    }
+
+    #[test]
     fn the_python_hook_captures_an_enum_member_argument_as_its_value() {
         let Some(python) = find_python() else {
             return;
@@ -1622,6 +1708,28 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
+    }
+
+    #[test]
+    fn go_capture_says_that_it_does_not_see_calls_on_a_type() {
+        let hook = crate::app::temp_dir("from-tests-go-type").unwrap();
+        let m: Manifest = serde_json::from_value(serde_json::json!({
+            "schema": crate::bridge::SCHEMA, "root": hook, "unit": "store/", "language": "go",
+            "kind": "ffi", "crate_name": "store-rs", "exports": [],
+            "classes": [{ "name": "Store", "file": "store/store.go", "line": 5,
+                "constructor": [], "methods": [] }],
+        }))
+        .unwrap();
+        let mut skipped = Vec::new();
+        go_overlay(&m, &hook, &mut skipped).unwrap();
+        assert_eq!(
+            skipped,
+            [
+                "Store (store/store.go): calls on a type with methods. Write them as `class` lines \
+                 in a file for `--inputs`"
+            ]
+        );
+        std::fs::remove_dir_all(&hook).unwrap();
     }
 
     #[test]
@@ -1707,6 +1815,7 @@ mod tests {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         (root.join("lib.ts"), manifest)
     }
@@ -2002,6 +2111,45 @@ mod tests {
     }
 
     #[test]
+    fn js_hook_decodes_file_urls_but_keeps_literal_commonjs_paths() {
+        if !have_node() {
+            return;
+        }
+        let (_, m) = unit("js paths", LIB);
+        std::fs::write(m.root.join("package.json"), r#"{"type":"module"}"#).unwrap();
+        std::fs::create_dir(m.root.join("suite (one)")).unwrap();
+        let crate_dir = m.root.join("port");
+        save_manifest(&crate_dir, &m);
+        for (file, source) in [
+            (
+                "suite (one)/add #1.test.ts",
+                "import { add } from '../lib.ts'\nadd(1, 2)\n",
+            ),
+            (
+                "suite (one)/named.test.mjs",
+                "import { add } from '../lib.ts'\n({ '/test'() { add(1, 2) } })['/test']()\n",
+            ),
+            (
+                "suite (one)/add%20.test.cjs",
+                "import('../lib.ts').then(({ add }) => {\n  add(3, 4)\n})\n",
+            ),
+        ] {
+            std::fs::write(m.root.join(file), source).unwrap();
+            let (cap, _) = capture_with_max_bytes(
+                &crate_dir,
+                &["node".into(), file.into()],
+                DEFAULT_MAX_BYTES,
+            )
+            .unwrap();
+            assert!(cap.tests_passed);
+            let input: serde_json::Value = serde_json::from_str(&read(&cap.inputs)).unwrap();
+            assert_eq!(input["from"]["file"], file);
+            assert_eq!(input["from"]["line"], 2);
+        }
+        let _ = std::fs::remove_dir_all(&m.root);
+    }
+
+    #[test]
     fn js_hook_keeps_the_test_file_and_line_of_each_call() {
         if !have_node() {
             return;
@@ -2028,6 +2176,40 @@ mod tests {
             "{\"fn\":\"add\",\"args\":[1,2],\"from\":{\"source\":\"tests\",\"file\":\"add.test.ts\",\"line\":2}}\n\
              {\"fn\":\"add\",\"args\":[3,4],\"from\":{\"source\":\"tests\",\"file\":\"add.test.ts\",\"line\":4}}\n"
         );
+    }
+
+    #[test]
+    fn python_hook_finds_a_test_through_a_helper_on_another_drive() {
+        let Some(py) = find_python() else {
+            return;
+        };
+        let dir = crate::app::temp_dir("from-tests-drives").unwrap();
+        std::fs::write(dir.join("hook.py"), python_hook()).unwrap();
+        // Exercise Windows path rules on any host without needing a second disk.
+        let script = r#"
+import hook, json, ntpath, types
+hook.os = types.SimpleNamespace(path=ntpath, sep=ntpath.sep, getcwd=lambda: "C:/project", environ={})
+exec(compile("def helper(): return hook._from()", "D:/lib/helper.py", "exec"))
+exec(compile("def test_sum():\n    return helper()", "C:/project/tests/calls.py", "exec"))
+exec(compile("def test_remote(): return hook._from()", "D:/tests/remote.py", "exec"))
+print(json.dumps([test_sum(), test_remote(), helper()]))
+"#;
+        let output = Command::new(py)
+            .current_dir(&dir)
+            .args(["-c", script])
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(output.status.success(), "{output:?}");
+        let calls: Vec<Value> = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(calls[0]["file"], "tests/calls.py");
+        assert_eq!(calls[0]["line"], 2);
+        assert_eq!(calls[0]["test"], "test_sum");
+        assert_eq!(calls[1]["file"], "remote.py");
+        assert_eq!(calls[1]["line"], 1);
+        assert_eq!(calls[1]["test"], "test_remote");
+        assert_eq!(calls[2]["file"], "helper.py");
+        assert_eq!(calls[2]["line"], 1);
     }
 
     #[test]
@@ -2076,6 +2258,7 @@ mod tests {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let crate_dir = root.join("port");
         save_manifest(&crate_dir, &m);
@@ -2194,6 +2377,7 @@ mod tests {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let crate_dir = root.join("port");
         save_manifest(&crate_dir, &m);
@@ -2261,6 +2445,7 @@ echo({'$set': {'b': 2}})
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let crate_dir = root.join("port");
         save_manifest(&crate_dir, &m);
@@ -2334,6 +2519,7 @@ echo({'$set': {'b': 2}})
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let crate_dir = root.join("port");
         save_manifest(&crate_dir, &m);
@@ -2425,6 +2611,7 @@ echo({'$set': {'b': 2}})
                 no_messages: false,
                 end_state: None,
                 domain: Default::default(),
+                proved_dependencies: Vec::new(),
             };
             let crate_dir = root.join("port");
             save_manifest(&crate_dir, &m);

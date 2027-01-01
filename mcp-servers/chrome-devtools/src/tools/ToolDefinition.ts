@@ -39,6 +39,7 @@ import type {
   GetPWAStateOptions,
   InstallPWAOptions,
   LaunchPWAOptions,
+  Metrics,
   PWAState,
   ScreenRecording,
   UninstallPWAOptions,
@@ -185,11 +186,13 @@ export interface ImageContentData {
   mimeType: string;
 }
 
-export interface SnapshotParams {
-  selector?: string;
+export type SnapshotScope =
+  {selector?: string; rootUid?: never} | {selector?: never; rootUid?: string};
+
+export type SnapshotParams = SnapshotScope & {
   verbose?: boolean;
   filePath?: string;
-}
+};
 
 export interface LighthouseAuditNode {
   selector?: string;
@@ -246,6 +249,16 @@ export interface DevToolsData {
   cdpBackendNodeId?: number;
 }
 
+export type MemoryMetrics = Pick<
+  Metrics,
+  | 'JSHeapUsedSize'
+  | 'JSHeapTotalSize'
+  | 'Nodes'
+  | 'JSEventListeners'
+  | 'Documents'
+  | 'Frames'
+>;
+
 export interface Response {
   appendResponseLine(value: string): void;
   setHeapSnapshotAggregates(
@@ -293,7 +306,8 @@ export interface Response {
       ContextFilterOptions &
       HeapSnapshotFormatOptions,
   ): void;
-  setIncludePages(value: boolean): void;
+  setPage(page: ContextPage): void;
+  setIncludePages(value: boolean, options?: {onlyPageId?: number}): void;
   setIncludeNetworkRequests(
     value: boolean,
     options?: PaginationOptions & {
@@ -309,6 +323,7 @@ export interface Response {
       types?: string[];
       includePreservedMessages?: boolean;
       includeStackTraces?: boolean;
+      sinceMsgId?: number;
       serviceWorkerId?: string;
     },
   ): void;
@@ -328,6 +343,7 @@ export interface Response {
     options?: {
       requestFilePath?: string;
       responseFilePath?: string;
+      includeAllHeaders?: boolean;
       serviceWorkerId?: string;
     },
   ): void;
@@ -338,6 +354,7 @@ export interface Response {
   attachWebAuthnAuthenticator(
     authenticator: WebAuthnAuthenticatorState | undefined,
   ): void;
+  attachMemoryMetrics(metrics: MemoryMetrics): void;
   // Allows re-using DevTools data queried by some tools.
   attachDevToolsData(data: DevToolsData): void;
   setTabId(tabId: string): void;
@@ -382,6 +399,10 @@ export interface ScreenRecorderData {
 export interface StoppedScreencast {
   filePath: string;
   error?: string;
+}
+
+export interface RunningPerformanceTrace {
+  readonly filePath?: string;
 }
 
 export type Context = Readonly<{
@@ -563,8 +584,8 @@ export type ContextPage = Readonly<{
   isUnloaded(): boolean;
   getScreenRecorder(): ScreenRecorderData | null;
   setScreenRecorder(data: ScreenRecorderData | null): void;
-  isRunningPerformanceTrace(): boolean;
-  setIsRunningPerformanceTrace(x: boolean): void;
+  getRunningPerformanceTrace(): RunningPerformanceTrace | null;
+  setRunningPerformanceTrace(trace: RunningPerformanceTrace | null): void;
   waitForEventsAfterAction(
     action: (signal: AbortSignal) => Promise<unknown>,
     options?: WaitForEventsOptions,
@@ -595,6 +616,13 @@ export type ContextPage = Readonly<{
     text: string[],
     options?: {timeout?: number; visible?: boolean},
   ): Promise<Element>;
+  waitForTextToDisappear(
+    text: string[],
+    options?: {timeout?: number; visible?: boolean},
+  ): Promise<void>;
+  getMemoryMetrics(options?: {
+    collectGarbage?: boolean;
+  }): Promise<MemoryMetrics>;
   getDevToolsPage(): Promise<Page | undefined>;
   openDevTools(): Promise<Page | undefined>;
   ensureDevToolsCommentBridge(

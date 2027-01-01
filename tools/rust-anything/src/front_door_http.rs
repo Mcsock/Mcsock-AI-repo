@@ -8,7 +8,9 @@ use anyhow::{Result, bail, ensure};
 use crate::app;
 use crate::front_door::{KILL_SWITCH_PREFIX, State, ident};
 
-const METHODS: [&str; 7] = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"];
+const METHODS: [&str; 9] = [
+    "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE", "CONNECT",
+];
 
 /// A wired route: `METHOD /path/{param}`, `/path` (any method), or `*` (everything else).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -392,11 +394,14 @@ impl Drop for Running {{
 static STOPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// A port free on both loopback addresses.
+/// A port free on both loopback addresses, other than the one this front door serves on.
 fn free_port() -> u16 {{
     for _ in 0..16 {{
         let v4 = TcpListener::bind(\"127.0.0.1:0\").expect(\"a free port\");
         let port = v4.local_addr().expect(\"a free port\").port();
+        if std::env::var(\"PORT\").is_ok_and(|own| own == port.to_string()) {{
+            continue;
+        }}
         match TcpListener::bind(SocketAddr::from((Ipv6Addr::LOCALHOST, port))) {{
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => continue,
             _ => return port,
@@ -874,6 +879,15 @@ mod tests {
     }
 
     #[test]
+    fn the_original_never_gets_the_port_the_front_door_serves_on() {
+        let run = ["python3".to_string(), "server.py".to_string()];
+        let code = original_rs(&run, true, 60, None);
+        let (_, free_port) = code.split_once("fn free_port()").unwrap();
+        let (pick, _) = free_port.split_once("return port").unwrap();
+        assert!(pick.contains("std::env::var(\"PORT\")"), "{pick}");
+    }
+
+    #[test]
     fn the_original_waits_for_the_saved_ready_request() {
         let run = ["python3".to_string(), "server.py".to_string()];
         let code = original_rs(&run, true, 60, Some("GET /health"));
@@ -938,6 +952,22 @@ mod tests {
         for gone in [".timeout(Duration::from_secs(60))", "answer.bytes()"] {
             assert!(!code.contains(gone), "{gone} still in\n{code}");
         }
+    }
+
+    #[test]
+    fn trace_and_connect_routes_are_accepted() {
+        assert_eq!(
+            Route::parse("TRACE /x").unwrap().method.as_deref(),
+            Some("TRACE")
+        );
+        assert_eq!(
+            Route::parse("CONNECT /tunnel").unwrap().method.as_deref(),
+            Some("CONNECT")
+        );
+        let trace = Route::parse("TRACE /x").unwrap();
+        let connect = Route::parse("CONNECT /tunnel").unwrap();
+        assert_eq!(method_fn(&trace.method), "trace");
+        assert_eq!(method_fn(&connect.method), "connect");
     }
 
     #[test]

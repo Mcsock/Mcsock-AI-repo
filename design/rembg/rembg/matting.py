@@ -18,7 +18,7 @@ trimap are resized in and the alpha is resized back out.
 """
 
 import os
-from typing import Dict, Optional
+from typing import Any
 
 import numpy as np
 import onnxruntime as ort
@@ -40,7 +40,7 @@ BASE_URL = "https://github.com/danielgatis/rembg/releases/download/v0.0.0"
 # base one is 3.5x the download and 2.5x the runtime for a marginal gain.
 DEFAULT_VARIANT = "small-distinctions-646"
 
-VARIANTS: Dict[str, Dict[str, str]] = {
+VARIANTS: dict[str, dict[str, str]] = {
     "small-distinctions-646": {
         "fname": "vitmatte-small-distinctions-646.onnx",
         "sha256": "d232841ac9d9657df3e62f6c92ed425ee25df18d337245cd8b903fc1ba183631",
@@ -59,7 +59,7 @@ VARIANTS: Dict[str, Dict[str, str]] = {
     },
 }
 
-_sessions: Dict[str, ort.InferenceSession] = {}
+_sessions: dict[str, ort.InferenceSession] = {}
 
 
 class _ViTMatteFiles(BaseSession):
@@ -71,15 +71,15 @@ class _ViTMatteFiles(BaseSession):
     everything else instead of inventing a second download path.
     """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         raise NotImplementedError("ViTMatte is a refiner, not a session")
 
     @classmethod
-    def name(cls, *args, **kwargs) -> str:
+    def name(cls, *args: Any, **kwargs: Any) -> str:
         return "vitmatte"
 
     @classmethod
-    def download_models(cls, *args, **kwargs) -> str:
+    def download_models(cls, *args: Any, **kwargs: Any) -> str:
         variant = kwargs.get("variant", DEFAULT_VARIANT)
         spec = VARIANTS[variant]
         fname = spec["fname"]
@@ -99,7 +99,7 @@ class _ViTMatteFiles(BaseSession):
         return os.path.join(cls.model_dir(), fname)
 
 
-def _resolve_variant(variant: Optional[str]) -> str:
+def _resolve_variant(variant: str | None) -> str:
     if variant is None:
         return DEFAULT_VARIANT
 
@@ -137,7 +137,7 @@ def trimap_from_mask(
 
     255 is definite foreground, 0 definite background, and 128 the unknown band
     the network is asked to resolve. Both certain regions are eroded so the band
-    covers the whole soft edge; anything left inside it is what gets refined.
+    covers the whole soft edge. Set erode_size to 0 to use the thresholds alone.
     """
     mask_array = np.asarray(mask.convert("L"))
 
@@ -148,8 +148,11 @@ def trimap_from_mask(
     if erode_size > 0:
         structure = np.ones((erode_size, erode_size), dtype=np.uint8)
 
-    is_foreground = binary_erosion(is_foreground, structure=structure)
-    is_background = binary_erosion(is_background, structure=structure, border_value=1)
+    if erode_size != 0:
+        is_foreground = binary_erosion(is_foreground, structure=structure)
+        is_background = binary_erosion(
+            is_background, structure=structure, border_value=1
+        )
 
     trimap = np.full(mask_array.shape, dtype=np.uint8, fill_value=128)
     trimap[is_foreground] = 255
@@ -161,7 +164,7 @@ def trimap_from_mask(
 def vitmatte_alpha(
     img: PILImage,
     mask: PILImage,
-    variant: Optional[str] = None,
+    variant: str | None = None,
     foreground_threshold: int = 240,
     background_threshold: int = 10,
     erode_size: int = 10,

@@ -8,15 +8,28 @@
 
 <p align="center"><b>Rust портун ал алмаштырган программа менен салыштырып текшериңиз.</b></p>
 
+<p align="center"><a href="https://rustanything.ai/ky"><b>rustanything.ai</b></a> · <a href="https://rustanything.ai/ky/docs/introduction/quick-start"><b>Документация</b></a> · <a href="https://rustanything.ai/blog"><b>Blog</b></a> · <a href="https://rustanything.ai/pro"><b>Pro</b></a> · <a href="https://discord.gg/FXhUEA8eBR"><b>Discord</b></a></p>
+
 <p align="center">
 <a href="https://crates.io/crates/rust-anything"><img src="https://img.shields.io/crates/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=crates.io" alt="crates.io версиясы"></a>
 <a href="https://www.npmjs.com/package/rust-anything"><img src="https://img.shields.io/npm/v/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=npm" alt="npm версиясы"></a>
-<a href="https://github.com/erkamyaman/rust-anything/stargazers"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="GitHub жылдыздары"></a>
+<a href="https://github.com/erkamyaman/rust-anything"><img src="https://img.shields.io/github/stars/erkamyaman/rust-anything?style=flat&colorA=111111&colorB=b34a1a&label=stars" alt="GitHub жылдыздары"></a>
 <a href="#лицензия"><img src="https://img.shields.io/badge/license-MIT-111111?style=flat&colorA=111111&colorB=b34a1a" alt="MIT лицензиясы"></a>
 <a href="../src"><img src="https://img.shields.io/badge/100%25-Rust-b34a1a?style=flat&colorA=111111&colorB=b34a1a" alt="100% Rust"></a>
 </p>
 
 Rust Anything программа эмне кыларын жазып алат, ошол эле киргизүүлөрдү Rust'ка каршы кайра ойнотот жана экөө кайсы жерде айырмаланарын көрсөтөт. Аны коддоо агенти менен же агентсиз жергиликтүү иштетиңиз. Аккаунт да, телеметрия да жок.
+
+<p align="center">
+  <a href="https://rustanything.ai/docs/migrate/port-checker">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/port-checker/ky-dark.svg">
+      <img src="assets/port-checker/ky-light.svg" width="880" alt="Кодуңуз Rust'та да ошол эле жоопту береби? Функцияны чаптаңыз. Python: round(2.5) = 2. Rust: 2.5_f64.round() = 3.">
+    </picture>
+  </a>
+</p>
+
+<p align="center">Булар да акысыз: <a href="https://rustanything.ai/docs/migrate/speedup-calculator"><b>Программаңыз канчалык ылдамдайт?</b></a> · <a href="https://rustanything.ai/docs/migrate/rewritten-in-rust"><b>Rust'та кайра жазылган 244 программа жана жыйынтыгы</b></a></p>
 
 <table>
 <tr>
@@ -29,8 +42,8 @@ Rust Anything программа эмне кыларын жазып алат, о
 <td width="33%" valign="top">
 <img src="assets/pro-mark.svg" width="44" height="44" alt=""><br>
 <b>Rust Anything Pro</b><br>
-Rust'ка өтүүгө татыйбы? Чыныгы ылдамдоо диапазону жана ар бир пландын token баасы, кошумча 52 көчүрүү skill'и.<br>
-<a href="https://rustanything.ai/pro">Pro'ну көрүү</a>
+Кодуңузду Rust'ка көчүрүүгө татыйбы? Баштоодон мурун чыныгы ылдамдоо диапазонун жана token баасын билиңиз, кошумча 52 көчүрүү skill'и. Айына 9 доллар же 90 күнгө бир жолу 27 доллар.<br>
+<a href="https://rustanything.ai/pro">Pro'ну көрүү</a> · <a href="https://rustanything.ai/pro#speed-budget">Акысыз калькулятор</a>
 </td>
 <td width="33%" valign="top">
 <a href="https://github.com/erkamyaman/rustify"><img src="https://raw.githubusercontent.com/erkamyaman/rustify/main/assets/rustify.png" width="44" height="44" alt=""></a><br>
@@ -52,6 +65,10 @@ cargo install rust-anything
 rust-anything doctor
 rust-anything analyze .
 ```
+
+**Claude Code plugin:** `claude plugin install rust-anything --marketplace erkamyaman/rust-anything`
+
+**Codex plugin:** [rustanything.ai/docs/agents/codex](https://rustanything.ai/docs/agents/codex)
 
 `doctor` куралдарыңызды текшерет. Эгер ал агент жөндөөсү гана жок экенин билдирсе, `analyze` буйругун баары бир иштетип, төмөнкү мисалды сынап көрө аласыз. `analyze` [талапкерлерди иштөө убагындагы көз карандылык боюнча иреттейт](how-it-works.md#reading-a-recommendation) жана модель колдонбостон, кодуңузду өзгөртпөстөн тобокелдиктерди белгилейт.
 
@@ -133,6 +150,7 @@ Gate passed.
 | Сурооңуз | Биринчи кадам |
 | --- | --- |
 | Менин долбоорум үчүн Rust'ка өтүүгө татыйбы? | `rust-anything worth-it . -- <your workload>` иштетиңиз. Ал бир чыныгы иштетүүнү өлчөп, түп нусканы качан калтыруу керектигин айтат. |
+| Rust'та кайсы саптар башкача жооп берет? | [Функцияны чаптаңыз](https://rustanything.ai/docs/migrate/port-checker), ошондо аларды айырманы көрсөткөн киргизүү менен көрөсүз. Эч нерсе орнотуунун кереги жок, кодуңуз браузериңизде калат. |
 | Адегенде кайсы модулду көчүрүү керек? | `rust-anything analyze .` берген [көчүрүү планын окуңуз](how-it-works.md#reading-a-recommendation). |
 | Rust жазуудан мурун баштасам болобу? | [Жергиликтүү HTTP трафигин жазып алыңыз](#бүтүн-колдонмолор). Толук сурамдарды жана жоопторду синтетикалык маалыматтар менен гана сактаңыз. |
 | Эки сервер тең 200 кайтарды. Жооп өзгөрдүбү? | [Өзгөртүлгөн аталыш кайра ойнотууну кантип кулатарын караңыз](https://rustanything.ai/verify#replay), андан кийин [ошол эле текшерүүнү иштетиңиз](../demo/real-world/json-server-rs/README.md#check-the-verifier). |
@@ -300,7 +318,7 @@ rust-anything сиздин компьютериңизде иштейт. CLI, а�
 <p align="center">
   Türkiye 🇹🇷 өлкөсүндө <a href="https://github.com/erkamyaman">erKam Yaman</a> жасаган<br>
   X: <a href="https://x.com/RustAnything">@RustAnything</a> · <a href="https://x.com/erkamyaman_ng">@erkamyaman_ng</a><br>
-  Дагы бир долбоорум: <a href="https://github.com/erkamyaman/blood-native">Blood Native</a>, Blood тилиндеги iOS жана Android колдонмолору<br>
+  Башка долбоорлорум: <a href="https://github.com/erkamyaman/unslop-anything">Unslop</a> (AI жасагандай көрүнгөн интерфейстерди оңдойт), <a href="https://github.com/erkamyaman/sleepytoken">sleepytoken</a> (калган AI токендериңизди сиз уктап жатканда жумшайт), <a href="https://github.com/erkamyaman/safe-anything">safe-anything</a> (коопсуздуктагы кемчиликтерди табат) жана <a href="https://github.com/erkamyaman/blood-native">Blood Native</a> (Blood тилиндеги iOS жана Android колдонмолору)<br>
   Rust Anything акысыз жана ачык булактуу. Ишиңизге жардам берсе, демөөрчүлүгүңүз аны алга жылдырат.
 </p>
 
@@ -308,32 +326,15 @@ rust-anything сиздин компьютериңизде иштейт. CLI, а�
 
 <p align="center"><sub><b>Rust Anything'дин эч кандай coin же token'и жок.</b> Аны сунуштаган же саткан ар бир адамдын бул долбоорго да, мага да тиешеси жок, ошондуктан бул аттарды колдонгон шектүү эч нерсеге ишенбеңиз.</sub></p>
 
-<p align="center">
-  <a href="https://coderabbit.link/er-kam">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/company-dark.svg">
-      <img src="assets/sponsors/company-light.svg" width="800" alt="Компания демөөрчүсү: CodeRabbit">
-    </picture>
-  </a>
-</p>
+<!-- sponsors:start, made by scripts/sponsors.mjs -->
+
+<p align="center"><b>Платина демөөрчү</b></p>
 
 <p align="center">
-  <a href="https://www.hydralabs.ai/pricing" rel="sponsored">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/hydralabs-dark.svg">
-      <img src="assets/sponsors/hydralabs-light.svg" width="800" alt="Компания демөөрчүсү: HydraLabs">
-    </picture>
-  </a>
+  <a href="https://coderabbit.link/er-kam" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/coderabbit-dark.svg"><img src="assets/sponsors/wall/coderabbit-light.svg" width="360" alt="CodeRabbit"></picture></a>
 </p>
 
-<p align="center">
-  <a href="https://neon.com" rel="sponsored">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/neon-dark.svg">
-      <img src="assets/sponsors/neon-light.svg" width="800" alt="Компания демөөрчүсү: Neon">
-    </picture>
-  </a>
-</p>
+<p align="center"><b>Алтын демөөрчүлөр</b></p>
 
 <div align="center">
 
@@ -344,31 +345,35 @@ Sponsored by **Exa**, the search engine for AI. [Try Exa Search →](<https://ex
 </div>
 
 <p align="center">
-  <a href="https://contextmode.ai">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/partner-dark.svg">
-      <img src="assets/sponsors/partner-light.svg" width="800" alt="Partner: Context Mode">
-    </picture>
-  </a>
+  <a href="https://www.hydralabs.ai/pricing" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/hydralabs-dark.svg"><img src="assets/sponsors/wall/hydralabs-light.svg" width="190" alt="HydraLabs"></picture></a>
+  <a href="https://neon.com" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/neon-dark.svg"><img src="assets/sponsors/wall/neon-light.svg" width="190" alt="Neon"></picture></a>
 </p>
 
-<p align="center">
-  <a href="https://www.atakdomain.com/">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/domain-dark.svg">
-      <img src="assets/sponsors/domain-light.svg" width="800" alt="Domain sponsor: Atak Domain">
-    </picture>
-  </a>
-</p>
+<p align="center"><b>Өнөктөш</b></p>
 
 <p align="center">
-  <a href="https://github.com/sponsors/erkamyaman">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/sponsors-dark.svg">
-      <img src="assets/sponsors/sponsors-light.svg" width="800" alt="Демөөрчүлөр: Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Ashley Hunter, Fatih Uzuntaş, bugrcvi, starwish.ing, omerrgoren, Azazel">
-    </picture>
-  </a>
+  <a href="https://contextmode.ai" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/context-mode-dark.svg"><img src="assets/sponsors/wall/context-mode-light.svg" width="190" alt="Context Mode"></picture></a>
 </p>
+
+<p align="center"><b>Домен демөөрчүсү</b></p>
+
+<p align="center">
+  <a href="https://www.atakdomain.com/" rel="sponsored"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/atak-domain-dark.svg"><img src="assets/sponsors/wall/atak-domain-light.svg" width="190" alt="Atak Domain"></picture></a>
+</p>
+
+<p align="center"><b>Демөөрчүлөр</b></p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/people-dark.svg"><img src="assets/sponsors/wall/people-light.svg" width="800" alt="Santosh Yadav, Hakan Soytürk, Ali Yilmaz, Fatih Uzuntaş, bugrcvi, Azazel, Poyraz Avsever, HyunJI"></picture></a>
+</p>
+
+<p align="center"><b>Мурунку демөөрчүлөр</b></p>
+
+<p align="center">
+  <a href="https://github.com/sponsors/erkamyaman"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/sponsors/wall/past-dark.svg"><img src="assets/sponsors/wall/past-light.svg" width="800" alt="Ashley Hunter, starwish.ing, omerrgoren"></picture></a>
+</p>
+
+<!-- sponsors:end -->
 
 <p align="center">
   <a href="https://github.com/sponsors/erkamyaman"><img src="https://img.shields.io/badge/%D0%94%D0%B5%D0%BC%D3%A9%D3%A9%D1%80%D1%87%D2%AF_%D0%B1%D0%BE%D0%BB%D1%83%D1%83-%E2%9D%A4-db61a2?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Демөөрчү болуу"></a>

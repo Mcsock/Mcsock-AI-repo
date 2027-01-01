@@ -213,6 +213,25 @@ pub struct Manifest {
     pub end_state: Option<EndState>,
     #[serde(default, skip_serializing_if = "Domain::is_empty")]
     pub domain: Domain,
+    /// Path dependencies proved independently of this bridge. The source id pins the named
+    /// evidence to the dependency inputs it covered; `gate` checks the dependency normally when
+    /// the pin is stale.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proved_dependencies: Vec<ProvedDependency>,
+}
+
+/// Independent evidence for a path dependency that cannot be bridged itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProvedDependency {
+    /// The Cargo dependency name, including a renamed dependency's local name.
+    pub name: String,
+    /// The test of the port that proves this dependency, `tests/<file>.rs::<test>`: `gate` runs it
+    /// with the port's other tests.
+    pub evidence: String,
+    /// The complete dependency input fingerprint the evidence proved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -550,6 +569,7 @@ pub fn class_reason(class: &ExportedClass, types: &[LocalType], ts: bool) -> Opt
     class.blocker.clone().or_else(|| {
         constructor
             .iter()
+            .chain(&class.made_by)
             .chain(&class.methods)
             .find_map(|m| signature_reason(m, types).map(|r| format!("`{}`: {r}", m.name)))
     })
@@ -918,6 +938,24 @@ fn without_literals(t: &str) -> String {
 
 /// Why every default export of a unit with several stays in TS.
 pub(crate) const MULTI_DEFAULT_REASON: &str = "the unit has more than one default export";
+const NOT_HOT: &str = "not hot in the profiled run; `go` ports one function";
+
+fn environment_advice(kept: &[JsOnly]) -> Option<String> {
+    let (names, count) = backticked(
+        kept.iter()
+            .filter(|j| crate::lang::reads_environment(&j.reason))
+            .map(|j| &j.name),
+    );
+    let reads = match count {
+        0 => return None,
+        1 => "reads",
+        _ => "read",
+    };
+    Some(format!(
+        "{names} {reads} the environment. To port that code, export a function that takes the \
+         values as parameters, and let the code that reads them call it."
+    ))
+}
 
 /// Types a bridge carries as data though they are not declared in the project.
 const DATA_TYPES: &[&str] = &[
@@ -1225,6 +1263,39 @@ impl Manifest {
             };
             anyhow::anyhow!("parsing {}: {e}{hint}", path.display())
         })?;
+        let mut proved = std::collections::BTreeSet::new();
+        for proof in &manifest.proved_dependencies {
+            anyhow::ensure!(
+                !proof.name.trim().is_empty(),
+                "parsing {}: a proved dependency needs a non-empty name",
+                path.display()
+            );
+            anyhow::ensure!(
+                proved.insert(&proof.name),
+                "parsing {}: proved dependency `{}` is listed more than once; proof names select \
+                 Cargo dependency edges, so distinct dependencies that reuse one Cargo name \
+                 cannot both be proved yet",
+                path.display(),
+                proof.name
+            );
+            anyhow::ensure!(
+                !proof.evidence.trim().is_empty(),
+                "parsing {}: proved dependency `{}` needs named evidence",
+                path.display(),
+                proof.name
+            );
+            if let Some(source_id) = &proof.source_id {
+                anyhow::ensure!(
+                    source_id.len() == 64
+                        && source_id
+                            .bytes()
+                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+                    "parsing {}: proved dependency `{}` needs a 64-character lowercase hexadecimal source_id",
+                    path.display(),
+                    proof.name
+                );
+            }
+        }
         // The crate name names files inside the crate (`include/<lib>.h`, and
         // `python/<lib>/__init__.py`): `bridge` refuses a `--name` that would put one of them
         // outside the folder, so a manifest read from a repository is judged by the same rule.
@@ -2722,6 +2793,34 @@ pub fn match_export_names(m: &Manifest, api: &mut codegen::PortApi) {
             f.js_name = rust.to_string();
         }
     }
+    for (class, port) in go_classes(m, api) {
+        for (f, _) in &mut port.methods {
+            if class.methods.iter().any(|e| e.name == f.js_name) {
+                continue;
+            }
+            let rust = f.rust_name.trim_start_matches("r#");
+            if let Some(e) = class
+                .methods
+                .iter()
+                .find(|e| snake_case(&e.name).trim_start_matches("r#") == rust)
+            {
+                f.js_name = e.name.clone();
+            }
+        }
+    }
+}
+
+fn go_classes<'m, 'a>(
+    m: &'m Manifest,
+    api: &'a mut codegen::PortApi,
+) -> impl Iterator<Item = (&'m ExportedClass, &'a mut codegen::PortClass)> {
+    let classes: &[ExportedClass] = match m.language {
+        crate::lang::Lang::Go => &m.classes,
+        _ => &[],
+    };
+    api.classes
+        .iter_mut()
+        .filter_map(move |port| Some((classes.iter().find(|c| c.name == port.js_name)?, port)))
 }
 
 /// The Rust names of the port functions that match no export of the original.
@@ -2761,6 +2860,19 @@ pub fn refresh(crate_dir: &Path) -> Result<Refreshed> {
     Ok(refreshed)
 }
 
+pub(crate) fn ffi_port(crate_dir: &Path, manifest: &Manifest) -> Result<codegen::PortApi> {
+    let port =
+        std::fs::read_to_string(crate_dir.join("src/port.rs")).context("reading src/port.rs")?;
+    let mut api = codegen::parse_port(&port);
+    match_export_names(manifest, &mut api);
+    if manifest.language == crate::lang::Lang::Go {
+        crate::codegen_go::check_ported_types(manifest, &api)
+            .and_then(|()| crate::codegen_go::check_string_types(manifest, &api))
+            .map_err(anyhow::Error::msg)?;
+    }
+    Ok(api)
+}
+
 fn refresh_crate(crate_dir: &Path) -> Result<Refreshed> {
     let manifest = Manifest::load(crate_dir)?;
     if manifest.kind == Kind::CAbi {
@@ -2784,10 +2896,7 @@ fn refresh_crate(crate_dir: &Path) -> Result<Refreshed> {
         });
     }
     if manifest.kind == Kind::Ffi {
-        let port = std::fs::read_to_string(crate_dir.join("src/port.rs"))
-            .context("reading src/port.rs")?;
-        let mut api = codegen::parse_port(&port);
-        match_export_names(&manifest, &mut api);
+        let api = ffi_port(crate_dir, &manifest)?;
         let files = ffi_bindings(&manifest, &api)?;
         let cargo =
             std::fs::read_to_string(crate_dir.join("Cargo.toml")).context("reading Cargo.toml")?;
@@ -2804,7 +2913,12 @@ fn refresh_crate(crate_dir: &Path) -> Result<Refreshed> {
         format_rust(crate_dir);
         format_wrapper(crate_dir);
         return Ok(Refreshed {
-            functions: api.functions.iter().map(|f| f.js_name.clone()).collect(),
+            functions: api
+                .functions
+                .iter()
+                .map(|f| f.js_name.clone())
+                .chain(manifest.classes.iter().map(|c| format!("class {}", c.name)))
+                .collect(),
             files: files.into_iter().map(|(p, _)| p).collect(),
             not_exports: not_exports(&manifest, &api),
             allocator: None,
@@ -2931,11 +3045,11 @@ fn validate_names(m: &Manifest) -> Result<()> {
         Ok(())
     };
     path("unit", &m.unit)?;
-    for f in m
-        .exports
-        .iter()
-        .chain(m.classes.iter().flat_map(|c| &c.methods))
-    {
+    for f in m.exports.iter().chain(
+        m.classes
+            .iter()
+            .flat_map(|c| c.made_by.iter().chain(&c.methods)),
+    ) {
         name("export", &f.name)?;
         path("source", &f.file)?;
         for p in &f.params {
@@ -3233,7 +3347,7 @@ fn bridge_selected(
                     Vec::new(),
                 )
             } else if lang == crate::lang::Lang::Go {
-                (go_exports.remove(file).unwrap_or_default(), Vec::new())
+                go_exports.remove(file).unwrap_or_default()
             } else {
                 crate::lang::project_exports(&root, lang, file, &text)
             };
@@ -3243,8 +3357,11 @@ fn bridge_selected(
                 foreign.extend(functions);
             }
             for class in foreign_classes {
+                let made_by = class.made_by.as_ref();
                 match keep_reason(&opts.keep, &class.name)
+                    .or_else(|| keep_reason(&opts.keep, &made_by?.name))
                     .or_else(|| class_reason(&class, &[], false))
+                    .or_else(|| function.map(|_| NOT_HOT.into()))
                 {
                     Some(reason) => js_only.push(JsOnly {
                         name: class.name,
@@ -3297,6 +3414,7 @@ fn bridge_selected(
             }
         }
     }
+    crate::lang::go::settle_functions(&mut foreign, &classes);
     // Java's nested methods can share a wire name with a top-level export in
     // another file. Resolve all receivers before deciding which methods stay.
     if lang == crate::lang::Lang::Java {
@@ -3371,7 +3489,7 @@ fn bridge_selected(
                 name: f.name,
                 file: f.file,
                 line: f.line,
-                reason: "not hot in the profiled run; `go` ports one function".into(),
+                reason: NOT_HOT.into(),
             });
         }
     }
@@ -3403,6 +3521,21 @@ fn bridge_selected(
         .chain(js_only.iter().map(|j| (j.file.as_str(), j.name.as_str())))
         .collect();
     let mut gaps = crate::export_gaps::account(&root, lang, &named, &unit.files);
+    let go_aliases: std::collections::HashMap<String, String> = go_package_texts
+        .values()
+        .flat_map(|text| crate::lang::go::alias_names(text))
+        .collect();
+    for (file, text) in &go_package_texts {
+        gaps.go_methods.extend(
+            crate::lang::go::exported_methods(text)
+                .into_iter()
+                .filter(|m| {
+                    let owner = go_aliases.get(&m.owner).unwrap_or(&m.owner);
+                    !named.iter().any(|(_, name)| name == owner)
+                })
+                .map(|m| format!("`{}` ({file}:{})", m.name, m.line)),
+        );
+    }
     let mut defined: Vec<(&str, String)> = exports
         .iter()
         .map(|f| (f.name.as_str(), format!("{}:{}", f.file, f.line)))
@@ -3511,15 +3644,21 @@ fn bridge_selected(
         );
     }
     if exports.is_empty() && classes.is_empty() && !js_only.is_empty() {
+        let kept = js_only
+            .iter()
+            .map(|j| format!("{} ({})", j.name, j.reason))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let advice: Vec<String> = [environment_advice(&js_only), gaps.go_methods_note()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let end = if advice.is_empty() { "" } else { ". " };
         bail!(
-            "every export of `{}` must stay in {}: {}",
+            "every export of `{}` must stay in {}: {kept}{end}{}",
             unit.id,
             lang.name(),
-            js_only
-                .iter()
-                .map(|j| format!("{} ({})", j.name, j.reason))
-                .collect::<Vec<_>>()
-                .join(", ")
+            advice.join(" ")
         );
     }
     if exports.is_empty() && classes.is_empty() {
@@ -3577,6 +3716,7 @@ fn bridge_selected(
         no_messages: false,
         end_state: None,
         domain: Default::default(),
+        proved_dependencies: Vec::new(),
     };
     validate_names(&manifest)?;
     // A crate inside its repository names the root relatively, so the committed manifest is
@@ -3596,12 +3736,14 @@ fn bridge_selected(
     }
     if kind == Kind::CAbi {
         return bridge_c(&manifest, &on_disk, &crate_dir, &js_only).map(|mut outcome| {
+            outcome.notes.extend(environment_advice(&js_only));
             outcome.notes.extend(gaps.notes(lang));
             with_parse_warning(outcome, unit.parse_errors)
         });
     }
     if kind == Kind::Ffi {
         let mut outcome = bridge_ffi(&manifest, &on_disk, &crate_dir, &js_only)?;
+        outcome.notes.extend(environment_advice(&js_only));
         outcome.notes.extend(gaps.notes(lang));
         outcome.notes.extend(skipped_go);
         return Ok(with_parse_warning(outcome, unit.parse_errors));
@@ -3679,6 +3821,7 @@ fn bridge_selected(
             j.reason
         ));
     }
+    notes.extend(environment_advice(&js_only));
     notes.extend(gaps.notes(lang));
     for f in &exports {
         notes.extend(
@@ -4090,7 +4233,12 @@ fn bridge_ffi(
         kind: Kind::Ffi,
         language: manifest.language,
         files: files.into_iter().map(|(p, _)| p).collect(),
-        exports: manifest.exports.iter().map(|f| f.name.clone()).collect(),
+        exports: manifest
+            .exports
+            .iter()
+            .map(|f| f.name.clone())
+            .chain(manifest.classes.iter().map(|c| format!("class {}", c.name)))
+            .collect(),
         kept: kept.to_vec(),
         left_out: Vec::new(),
         notes,
@@ -4466,6 +4614,69 @@ mod tests {
             "{out}"
         );
         assert_eq!(with_rayon(&manifest, out.clone()).unwrap(), out);
+    }
+
+    #[test]
+    fn proved_dependencies_require_named_evidence_and_validate_a_present_source_pin() {
+        let dir = Path::new("crate");
+        let base = r#"{"schema":"rust-anything/bridge@1","root":".","unit":"f.py","language":"python","kind":"pyo3","crate_name":"f-rs","exports":[]"#;
+        let source_id = "a".repeat(64);
+        let valid = format!(
+            r#"{base},"proved_dependencies":[{{"name":"core-lib","evidence":"tests/golden.rs::matches_go","source_id":"{source_id}"}}]}}"#
+        );
+        let manifest = Manifest::parse(&valid, dir).unwrap();
+        assert_eq!(
+            manifest.proved_dependencies,
+            [ProvedDependency {
+                name: "core-lib".into(),
+                evidence: "tests/golden.rs::matches_go".into(),
+                source_id: Some(source_id.clone()),
+            }]
+        );
+        assert!(
+            serde_json::to_string(&manifest)
+                .unwrap()
+                .contains("proved_dependencies")
+        );
+
+        let missing_pin = format!(
+            r#"{base},"proved_dependencies":[{{"name":"core-lib","evidence":"tests/golden.rs::matches_go"}}]}}"#
+        );
+        assert_eq!(
+            Manifest::parse(&missing_pin, dir)
+                .unwrap()
+                .proved_dependencies[0]
+                .source_id,
+            None
+        );
+        let short_pin = format!(
+            r#"{base},"proved_dependencies":[{{"name":"core-lib","evidence":"tests/golden.rs::matches_go","source_id":"abc"}}]}}"#
+        );
+        assert!(
+            Manifest::parse(&short_pin, dir)
+                .unwrap_err()
+                .to_string()
+                .contains("64-character lowercase hexadecimal source_id")
+        );
+        let blank_evidence = format!(
+            r#"{base},"proved_dependencies":[{{"name":"core-lib","evidence":" ","source_id":"{source_id}"}}]}}"#
+        );
+        assert!(
+            Manifest::parse(&blank_evidence, dir)
+                .unwrap_err()
+                .to_string()
+                .contains("needs named evidence")
+        );
+        let duplicate = format!(
+            r#"{base},"proved_dependencies":[{{"name":"shared","evidence":"first","source_id":"{source_id}"}},{{"name":"shared","evidence":"second","source_id":"{source_id}"}}]}}"#
+        );
+        let error = Manifest::parse(&duplicate, dir).unwrap_err().to_string();
+        assert!(
+            error.contains(
+                "distinct dependencies that reuse one Cargo name cannot both be proved yet"
+            ),
+            "{error}"
+        );
     }
 
     #[test]
@@ -5406,6 +5617,133 @@ mod tests {
             assert_eq!(written["root"], vec![".."; depth].join("/"), "{unit}");
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn refresh_and_build_name_a_port_type_that_cannot_hold_a_go_string() {
+        let dir = crate::app::temp_dir("bridge-go-string-types").unwrap();
+        std::fs::write(dir.join("go.mod"), "module example.com/pkg\n\ngo 1.22\n").unwrap();
+        std::fs::write(
+            dir.join("text.go"),
+            "package text\n\ntype Words []string\n\n\
+             func Prefix(s string, n int) string { return s[:n] }\n\
+             func Join(parts Words, sep string) (string, error) { return parts[0] + sep, nil }\n\
+             func Split(s string) []string { return []string{s} }\n",
+        )
+        .unwrap();
+        let out = dir.join("rust/text-rs");
+        bridge(&Options {
+            root: &dir,
+            unit: "text.go",
+            kind: None,
+            out: Some(out.clone()),
+            name: None,
+            force: false,
+            lang: None,
+            keep: vec![],
+            batch: vec![],
+            allocator: Allocator::default(),
+            as_json: vec![],
+        })
+        .unwrap();
+        refresh(&out).unwrap();
+        let port = out.join("src/port.rs");
+        let read = |file: &str| std::fs::read_to_string(out.join(file)).unwrap();
+        let bindings = read("src/lib.rs");
+        std::fs::write(
+            &port,
+            "pub fn prefix(s: Vec<i64>, n: i64) -> Result<Vec<i64>, String> { let _ = n; Ok(s) }\n\
+             pub fn join(parts: Vec<Vec<i64>>, sep: Vec<u8>) -> Result<Vec<u8>, String> {\n    \
+             let _ = parts;\n    Ok(sep)\n}\n\
+             pub fn split(s: String) -> Result<Vec<Vec<i64>>, String> { let _ = s; Ok(vec![]) }\n",
+        )
+        .unwrap();
+        let expected = "src/port.rs has types that cannot hold a Go string:\n\
+             `Prefix`: parameter `s` (Go `string`) is `Vec<i64>`: use `String`, or `Vec<u8>` for the exact bytes\n\
+             `Prefix`: the result (Go `string`) is `Vec<i64>`: use `String`, or `Vec<u8>` for the exact bytes\n\
+             `Join`: parameter `parts` (Go `Words`) is `Vec<Vec<i64>>`: use `Vec<String>`, or `Vec<Vec<u8>>` for the exact bytes\n\
+             `Split`: the result (Go `[]string`) is `Vec<Vec<i64>>`: use `Vec<String>`, or `Vec<Vec<u8>>` for the exact bytes";
+        assert_eq!(refresh(&out).unwrap_err().to_string(), expected);
+        assert_eq!(read("src/lib.rs"), bindings);
+        assert_eq!(
+            crate::harness::build(&out).unwrap_err().to_string(),
+            expected
+        );
+        std::fs::write(
+            &port,
+            "pub fn prefix(s: Vec<u8>, n: i64) -> Result<Vec<u8>, String> { let _ = n; Ok(s) }\n\
+             pub fn join(parts: Vec<Vec<u8>>, sep: String) -> Result<String, String> {\n    \
+             let _ = parts;\n    Ok(sep)\n}\n\
+             pub fn split(s: String) -> Result<Vec<String>, String> { Ok(vec![s]) }\n",
+        )
+        .unwrap();
+        refresh(&out).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn refresh_and_build_say_what_does_not_fit_in_the_port_of_a_go_type() {
+        let dir = crate::app::temp_dir("bridge-go-type-parts").unwrap();
+        std::fs::write(dir.join("go.mod"), "module example.com/pkg\n\ngo 1.22\n").unwrap();
+        std::fs::write(
+            dir.join("store.go"),
+            "package store\n\ntype Store struct{ n int }\n\n\
+             func NewStore(n int) *Store { return &Store{n} }\n\n\
+             func (s *Store) Take(n int) int { s.n -= n; return s.n }\n\n\
+             func (s *Store) ItemsLeft() int { return s.n }\n",
+        )
+        .unwrap();
+        let out = dir.join("rust/store-rs");
+        bridge(&Options {
+            root: &dir,
+            unit: "store.go",
+            kind: None,
+            out: Some(out.clone()),
+            name: None,
+            force: false,
+            lang: None,
+            keep: vec![],
+            batch: vec![],
+            allocator: Allocator::default(),
+            as_json: vec![],
+        })
+        .unwrap();
+        assert_eq!(refresh(&out).unwrap().functions, ["class Store"]);
+        let port = out.join("src/port.rs");
+        let write = |doc: &str, methods: &str| {
+            let text = format!(
+                "{doc}pub struct Store {{\n    n: i64,\n}}\n\nimpl Store {{\n    \
+                 pub fn new(n: i64) -> Self {{\n        Self {{ n }}\n    }}\n{methods}}}\n"
+            );
+            std::fs::write(&port, text).unwrap();
+        };
+        let doc = "/// Port of class `Store`.\n";
+        let take = "\n    pub fn take(&mut self, n: i64) -> i64 {\n        self.n -= n;\n        self.n\n    }\n";
+        let left = "\n    pub fn items_left(&self) -> i64 {\n        self.n\n    }\n";
+        for (doc, methods, problem) in [
+            (
+                "",
+                format!("{take}{left}"),
+                "`Store`: no `pub struct` with the line \"/// Port of class `Store`.\" above it and a `pub fn new`",
+            ),
+            (doc, take.into(), "`Store`: no `pub fn items_left`"),
+            (
+                doc,
+                format!("{}{left}", take.replace("n: i64", "n: &mut i64")),
+                "`Store`: `take` cannot take `&mut`, only its result goes back to Go",
+            ),
+        ] {
+            write(doc, &methods);
+            let expected = format!("src/port.rs does not fit the Go types it ports:\n{problem}");
+            assert_eq!(refresh(&out).unwrap_err().to_string(), expected);
+            assert_eq!(
+                crate::harness::build(&out).unwrap_err().to_string(),
+                expected
+            );
+        }
+        write(doc, &format!("{take}{left}"));
+        refresh(&out).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

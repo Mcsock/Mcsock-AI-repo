@@ -1305,8 +1305,14 @@ fn journal_inputs(
             continue;
         }
         let mut input = serde_json::json!({ "fn": name, "args": entry["args"] });
-        if let Some(kwargs) = non_empty_kwargs(&entry) {
-            input["kwargs"] = kwargs.clone();
+        match &entry["kwargs"] {
+            Value::Null => {}
+            Value::Object(kwargs) if kwargs.is_empty() => {}
+            Value::Object(_) => input["kwargs"] = entry["kwargs"].clone(),
+            _ => bail!(
+                "{}: \"kwargs\" must be an object of argument names to values",
+                at()
+            ),
         }
         input[crate::recording::FROM] = serde_json::json!({
             "source": "shadow",
@@ -1418,7 +1424,13 @@ fn from_journal(
         point.restore()?;
     }
     outcome.journal = Some(counts);
-    append_kept(&recording, original, &keep, harness::unicode_env())?;
+    append_kept(
+        &recording,
+        original,
+        &keep,
+        opts.sandbox,
+        harness::unicode_env(),
+    )?;
     Ok(outcome)
 }
 
@@ -1426,7 +1438,7 @@ fn from_journal(
 fn nothing_recorded(crate_dir: &Path, generated: usize, seed: u64) -> anyhow::Error {
     let timed_out = std::fs::read_to_string(crate_dir.join(WORK_DIR).join(harness::TIMED_OUT))
         .ok()
-        .and_then(|t| serde_json::from_str::<Vec<Value>>(&t).ok())
+        .and_then(|t| serde_json::from_str::<Vec<Value>>(crate::lang::without_bom(&t)).ok())
         .map_or(0, |t| t.len());
     let dropped = harness::last_dropped(crate_dir);
     anyhow::anyhow!(
@@ -1617,7 +1629,13 @@ pub fn fuzz(opts: &FuzzOptions) -> Result<FuzzOutcome> {
         if outcome.kept == 0 {
             return Err(e);
         }
-        append_kept(&recording, original, &keep, harness::unicode_env())?;
+        append_kept(
+            &recording,
+            original,
+            &keep,
+            opts.sandbox,
+            harness::unicode_env(),
+        )?;
         return Err(e.context(format!(
             "round {} failed; the {} case{} kept from the rounds before it {} appended to {}",
             outcome.rounds,
@@ -1647,7 +1665,13 @@ pub fn fuzz(opts: &FuzzOptions) -> Result<FuzzOutcome> {
             crate::report::count(outcome.nondeterministic, "input"),
         );
     }
-    append_kept(&recording, original, &keep, harness::unicode_env())?;
+    append_kept(
+        &recording,
+        original,
+        &keep,
+        opts.sandbox,
+        harness::unicode_env(),
+    )?;
     Ok(outcome)
 }
 
@@ -2279,7 +2303,13 @@ pub(crate) fn held_out_reviewed(
     let mut seen: HashSet<String> = lines(&original)
         .map(|(_, c)| case_id_for_language(&c, manifest.language))
         .collect();
-    let (record_opts, diff_opts) = drivers(&crate_dir, opts.cases, None, opts.node_args, false);
+    let (record_opts, diff_opts) = drivers(
+        &crate_dir,
+        opts.cases,
+        None,
+        opts.node_args,
+        harness::diff_sandboxed(),
+    );
     let mut outcome = HeldOutOutcome {
         seed,
         ..HeldOutOutcome::default()
@@ -2516,6 +2546,7 @@ fn append_kept(
     recording: &Path,
     original: String,
     keep: &str,
+    sandbox: bool,
     environment: impl IntoIterator<Item = (String, String)>,
 ) -> Result<()> {
     if keep.is_empty() {
@@ -2542,6 +2573,10 @@ fn append_kept(
         text.push_str(if text.ends_with('\r') { "\r\n" } else { "\n" });
     }
     text.push_str(keep);
+    let crate_dir = recording.parent().unwrap_or(Path::new("."));
+    if !sandbox && crate::recording::sandboxed(crate_dir) {
+        crate::recording::forget(crate_dir, crate::recording::SANDBOX)?;
+    }
     std::fs::write(recording, text)?;
     Ok(())
 }
@@ -2661,6 +2696,27 @@ mod tests {
         assert_eq!(
             bad.to_string(),
             "j.jsonl:2: \"args\" must be an array of arguments"
+        );
+    }
+
+    #[test]
+    fn a_journal_refuses_kwargs_that_are_not_an_object() {
+        let manifest: Manifest = serde_json::from_value(json!({
+            "schema": "x", "root": "/", "unit": "a.py", "language": "python", "kind": "pyo3",
+            "crate_name": "a-rs",
+            "exports": [{ "name": "f", "file": "a.py", "line": 1, "params": [], "returns": "str", "is_async": false }],
+        }))
+        .unwrap();
+        let error = journal_inputs(
+            Path::new("j.jsonl"),
+            r#"{"fn":"f","args":[],"kwargs":[["k",1]]}"#,
+            &manifest,
+            &mut HashSet::new(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "j.jsonl:1: \"kwargs\" must be an object of argument names to values"
         );
     }
 
@@ -2904,7 +2960,7 @@ mod tests {
         let copy = restore_dir(&dir);
         std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o555)).unwrap();
         point.restore().unwrap();
-        append_kept(&recording, original.to_string(), kept, Vec::new()).unwrap();
+        append_kept(&recording, original.to_string(), kept, false, Vec::new()).unwrap();
         let survived = copy.exists();
         if survived {
             assert!(RestorePoint::save(&dir).is_err());
@@ -2949,7 +3005,7 @@ mod tests {
              {{\"class\":\"Vault\",\"ctor\":[],\"calls\":[],\"results\":[\"{canary}\"]}}\n"
         );
         let env = vec![("MY_API_TOKEN".to_string(), canary.to_string())];
-        let err = append_kept(&recording, original.to_string(), &kept, env)
+        let err = append_kept(&recording, original.to_string(), &kept, false, env)
             .unwrap_err()
             .to_string();
         assert!(err.contains("MY_API_TOKEN"), "{err}");
@@ -2966,6 +3022,7 @@ mod tests {
             &recording,
             original.trim_end().to_string(),
             clean,
+            false,
             vec![("MY_API_TOKEN".to_string(), canary.to_string())],
         )
         .unwrap();
@@ -2976,7 +3033,7 @@ mod tests {
 
         // A lone trailing CR is JSON whitespace and part of the recorded hash.
         let prior = format!("\u{feff}{}\r", original.trim_end());
-        append_kept(&recording, prior.clone(), clean, Vec::new()).unwrap();
+        append_kept(&recording, prior.clone(), clean, false, Vec::new()).unwrap();
         let after = std::fs::read_to_string(&recording).unwrap();
         assert_eq!(
             crate::recording::cases_hash(&after, 1),
@@ -2984,6 +3041,27 @@ mod tests {
         );
         assert_eq!(lines(&after).count(), 2);
 
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_case_kept_outside_the_sandbox_takes_the_mark_off_the_recording() {
+        let dir = crate::app::temp_dir("fuzz-keep-mark").unwrap();
+        let recording = dir.join(CASES);
+        let saved = json!({ "sandbox": true, "cases": 1 });
+        std::fs::write(dir.join(crate::recording::RECORDED_FROM), saved.to_string()).unwrap();
+        let case = "{\"fn\":\"f\",\"args\":[],\"ok\":1}\n";
+        let marked = |keep: &str, sandbox: bool| {
+            append_kept(&recording, case.into(), keep, sandbox, Vec::new()).unwrap();
+            crate::recording::sandboxed(&dir)
+        };
+        assert!(marked("", false), "nothing was kept");
+        assert!(marked(case, true), "the original answered in the sandbox");
+        assert!(!marked(case, false));
+        assert_eq!(
+            crate::recording::saved_from(&dir),
+            Some(json!({ "cases": 1 }))
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -3572,5 +3650,23 @@ mod tests {
                 );
             }
         }
+    }
+    #[test]
+    fn a_timeout_list_saved_with_a_bom_still_says_how_many_timed_out() {
+        let dir = crate::app::temp_dir("nothing-recorded-bom").unwrap();
+        let work = dir.join(WORK_DIR);
+        std::fs::create_dir_all(&work).unwrap();
+        let timed_out = json!([
+            { "fn": "f", "args": [1] },
+            { "fn": "f", "args": [2] },
+        ]);
+        std::fs::write(
+            work.join(harness::TIMED_OUT),
+            format!("\u{feff}{timed_out}"),
+        )
+        .unwrap();
+        let message = nothing_recorded(&dir, 2, 7).to_string();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(message.contains("2 timed out in the original"), "{message}");
     }
 }

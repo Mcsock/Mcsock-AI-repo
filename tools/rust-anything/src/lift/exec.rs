@@ -16,6 +16,7 @@ use syn::visit::Visit;
 
 const CONFIG: &str = r#"disallowed-methods = [
     { path = "std::process::Command::new", reason = "lift-command" },
+    { path = "std::env::current_exe", reason = "lift-self" },
     { path = "std::os::unix::process::CommandExt::exec", reason = "lift-exec" },
     { path = "std::os::unix::process::CommandExt::process_group", reason = "lift-builder" },
     { path = "std::os::unix::process::CommandExt::uid", reason = "lift-builder" },
@@ -35,7 +36,21 @@ const CONFIG: &str = r#"disallowed-methods = [
 ]
 "#;
 
-pub(super) type Spawns = BTreeSet<(PathBuf, usize, Option<String>)>;
+/// How a process start names its program.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Program {
+    /// A string literal: the scan can compare it with the original's interpreters and entry.
+    Literal(String),
+    /// What `current_exe` returned: the binary starts itself. Holds where that call ends, for
+    /// Clippy's answer whether it is the one of `std::env`.
+    SelfExe(usize),
+    /// A path that ends in the name of one of the binaries the lift ships.
+    Product,
+    /// Anything else: the lift cannot tell whether it is the original.
+    Unknown,
+}
+
+pub(super) type Spawns = BTreeSet<(PathBuf, usize, Program)>;
 
 type Features = BTreeSet<String>;
 
@@ -52,7 +67,13 @@ impl HostGraph {
         self.dependencies.keys()
     }
 
-    pub(super) fn scan(&mut self, dir: &Path, target: &Path, app: bool) -> Result<Spawns> {
+    pub(super) fn scan(
+        &mut self,
+        dir: &Path,
+        target: &Path,
+        app: bool,
+        products: &BTreeSet<String>,
+    ) -> Result<Spawns> {
         let manifest = dir.join("Cargo.toml").canonicalize()?;
         let tools = match &self.tools {
             Some(tools) => tools,
@@ -62,6 +83,7 @@ impl HostGraph {
             manifest: &manifest,
             target,
             tools,
+            products,
         };
         let mut spawns = Spawns::new();
         let defaults = probe.run(None, app.then_some(&mut self.dependencies), &mut spawns)?;
@@ -120,6 +142,8 @@ struct Probe<'a> {
     manifest: &'a Path,
     target: &'a Path,
     tools: &'a ProbeTools,
+    /// Binary names the lifted app and its staged crates ship (`bridge`, `bb-cli`, ...).
+    products: &'a BTreeSet<String>,
 }
 
 impl Probe<'_> {
@@ -246,6 +270,7 @@ impl Probe<'_> {
                         .iter()
                         .find_map(|note| match note["message"].as_str()? {
                             "lift-command" => Some(Kind::New),
+                            "lift-self" => Some(Kind::CurrentExe),
                             "lift-exec" => Some(Kind::Exec),
                             "lift-builder" => Some(Kind::Builder),
                             _ => None,
@@ -304,7 +329,7 @@ impl Probe<'_> {
             let tokens = source
                 .parse::<TokenStream>()
                 .map_err(|_| anyhow::anyhow!("cannot inspect {}", path.display()))?;
-            let syntax = Syntax::parse(tokens);
+            let syntax = Syntax::parse(tokens, self.products);
             for sites in groups.values() {
                 syntax.classify(path, sites, spawns);
             }
@@ -346,7 +371,32 @@ enum Kind {
     New,
     Builder,
     Exec,
+    CurrentExe,
 }
+
+/// Methods that hand on the path they are called on, or the result it is in.
+const KEEPS_PATH: [&str; 20] = [
+    "unwrap",
+    "expect",
+    "ok",
+    "map_err",
+    "context",
+    "with_context",
+    "clone",
+    "into",
+    "as_ref",
+    "as_path",
+    "as_os_str",
+    "to_path_buf",
+    "to_owned",
+    "into_os_string",
+    "canonicalize",
+    "display",
+    "to_str",
+    "to_string",
+    "to_string_lossy",
+    "into_owned",
+];
 
 type Sites = BTreeMap<usize, (usize, Kind)>;
 
@@ -354,13 +404,21 @@ type Sites = BTreeMap<usize, (usize, Kind)>;
 // Record only syntactic relationships; never infer a method's identity by name.
 #[derive(Default)]
 struct Syntax {
-    literals: BTreeMap<usize, String>,
+    programs: BTreeMap<usize, Program>,
     receivers: BTreeMap<usize, usize>,
+    /// What the names bound in each open block hold, the innermost block last. An item inside a
+    /// function sees none of them.
+    locals: Vec<BTreeMap<String, Program>>,
+    /// Binary names the lift ships (`bridge`, `bb-cli`, ...).
+    products: BTreeSet<String>,
 }
 
 impl Syntax {
-    fn parse(tokens: TokenStream) -> Self {
-        let mut syntax = Self::default();
+    fn parse(tokens: TokenStream, products: &BTreeSet<String>) -> Self {
+        let mut syntax = Self {
+            products: products.clone(),
+            ..Self::default()
+        };
         if let Ok(file) = syn::parse2::<syn::File>(tokens.clone()) {
             syntax.visit_file(&file);
         } else if let Ok(stmts) = syn::Block::parse_within.parse2(tokens) {
@@ -374,13 +432,22 @@ impl Syntax {
     fn classify(&self, path: &Path, sites: &Sites, spawns: &mut Spawns) {
         for (&end, &(line, kind)) in sites {
             match kind {
-                Kind::Builder => continue,
+                Kind::Builder | Kind::CurrentExe => continue,
                 Kind::Exec if self.fresh(end, sites) => continue,
                 Kind::Exec => {
-                    spawns.insert((path.to_owned(), line, None));
+                    spawns.insert((path.to_owned(), line, Program::Unknown));
                 }
                 Kind::New => {
-                    spawns.insert((path.to_owned(), line, self.literals.get(&end).cloned()));
+                    let program = match self.programs.get(&end) {
+                        Some(Program::SelfExe(call))
+                            if !matches!(sites.get(call), Some((_, Kind::CurrentExe))) =>
+                        {
+                            Program::Unknown
+                        }
+                        Some(program) => program.clone(),
+                        None => Program::Unknown,
+                    };
+                    spawns.insert((path.to_owned(), line, program));
                 }
             }
         }
@@ -419,9 +486,38 @@ impl<'ast> Visit<'ast> for Syntax {
         let end = call.func.span().byte_range().end;
         if let Some(arg) = call.args.first() {
             self.receiver(end, arg);
-            self.literal(end, arg);
+            self.argument(end, arg);
         }
         syn::visit::visit_expr_call(self, call);
+    }
+
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        let outside = std::mem::take(&mut self.locals);
+        syn::visit::visit_item(self, item);
+        self.locals = outside;
+    }
+
+    fn visit_block(&mut self, block: &'ast syn::Block) {
+        self.locals.push(BTreeMap::new());
+        syn::visit::visit_block(self, block);
+        self.locals.pop();
+    }
+
+    fn visit_pat_ident(&mut self, pat: &'ast syn::PatIdent) {
+        self.bind(&pat.ident, Program::Unknown);
+        syn::visit::visit_pat_ident(self, pat);
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        let mut held = Program::Unknown;
+        if let Some(init) = &local.init {
+            held = self.path(&init.expr);
+            self.visit_local_init(init);
+        }
+        self.visit_pat(&local.pat);
+        if let Some(name) = sole_name(&local.pat) {
+            self.bind(name, held);
+        }
     }
 
     fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
@@ -448,14 +544,63 @@ impl<'ast> Visit<'ast> for Syntax {
 }
 
 impl Syntax {
-    fn literal(&mut self, end: usize, mut arg: &Expr) {
-        while let Expr::Reference(r) = arg {
-            arg = &r.expr;
+    fn argument(&mut self, end: usize, arg: &Expr) {
+        let program = self.program(arg);
+        self.programs.insert(end, program);
+    }
+
+    /// What an expression says about the program it names: a string literal keeps its text, and a
+    /// path or a local is known when it holds the running binary or one the lift ships. Anything
+    /// else stays unknown, so the lift still refuses it.
+    fn program(&self, expr: &Expr) -> Program {
+        match expr {
+            Expr::Reference(shared) if shared.mutability.is_none() => self.program(&shared.expr),
+            Expr::Paren(paren) => self.program(&paren.expr),
+            Expr::Try(result) => self.program(&result.expr),
+            Expr::Lit(lit) => match &lit.lit {
+                syn::Lit::Str(text) => Program::Literal(text.value()),
+                _ => Program::Unknown,
+            },
+            Expr::Path(path) => path
+                .path
+                .get_ident()
+                .map(ToString::to_string)
+                .and_then(|name| self.locals.iter().rev().find_map(|held| held.get(&name)))
+                .cloned()
+                .unwrap_or(Program::Unknown),
+            Expr::Call(call) => match (&*call.func, call.args.first()) {
+                (func, None) => Program::SelfExe(func.span().byte_range().end),
+                (Expr::Path(func), Some(arg)) if makes_path(&func.path) => self.path(arg),
+                _ => Program::Unknown,
+            },
+            Expr::MethodCall(call) => match (call.method.to_string().as_str(), call.args.first()) {
+                ("join" | "with_file_name", Some(name)) => self.path(name),
+                (method, _) if KEEPS_PATH.contains(&method) => self.path(&call.receiver),
+                _ => Program::Unknown,
+            },
+            _ => Program::Unknown,
         }
-        if let Expr::Lit(lit) = arg
-            && let syn::Lit::Str(s) = &lit.lit
-        {
-            self.literals.insert(end, s.value());
+    }
+
+    /// `program` for a path, where a literal says something only as the name of a binary the lift
+    /// ships (`bridge`, `bridge.exe`).
+    fn path(&self, expr: &Expr) -> Program {
+        match self.program(expr) {
+            Program::Literal(name)
+                if self
+                    .products
+                    .contains(name.strip_suffix(".exe").unwrap_or(&name)) =>
+            {
+                Program::Product
+            }
+            Program::Literal(_) => Program::Unknown,
+            known => known,
+        }
+    }
+
+    fn bind(&mut self, name: &syn::Ident, held: Program) {
+        if let Some(block) = self.locals.last_mut() {
+            block.insert(name.to_string(), held);
         }
     }
 
@@ -472,7 +617,7 @@ impl Syntax {
                     && group.delimiter() == proc_macro2::Delimiter::Parenthesis
                     && let Ok(arg) = syn::parse2::<Expr>(group.stream())
                 {
-                    self.literal(end, &arg);
+                    self.argument(end, &arg);
                 } else if statement_start && group.delimiter() == proc_macro2::Delimiter::Brace {
                     // Descend only into standalone blocks. A metavariable or
                     // repetition can supply the `!` before an invocation group.
@@ -485,6 +630,31 @@ impl Syntax {
                 _ => None,
             };
         }
+    }
+}
+
+/// `Path::new` and `PathBuf::from`.
+fn makes_path(function: &syn::Path) -> bool {
+    let mut names = function.segments.iter().rev().map(|s| s.ident.to_string());
+    let (function, of) = (names.next(), names.next());
+    matches!(
+        (of.as_deref(), function.as_deref()),
+        (Some("Path"), Some("new")) | (Some("PathBuf"), Some("from"))
+    )
+}
+
+/// The name a `let` gives the value itself to: `x`, `x: T`, `Ok(x)` or `Some(x)`. One that is
+/// `mut` may hold something else later.
+fn sole_name(pat: &syn::Pat) -> Option<&syn::Ident> {
+    match pat {
+        syn::Pat::Ident(name) if name.mutability.is_none() => Some(&name.ident),
+        syn::Pat::Type(typed) => sole_name(&typed.pat),
+        syn::Pat::TupleStruct(result)
+            if result.path.is_ident("Ok") || result.path.is_ident("Some") =>
+        {
+            result.elems.first().and_then(sole_name)
+        }
+        _ => None,
     }
 }
 
@@ -504,7 +674,7 @@ fn transcriber(tokens: TokenStream) -> TokenStream {
                 && let Some(TokenTree::Ident(arg)) = inner.next()
                 && inner.next().is_none()
             {
-                TokenStream::from(TokenTree::Ident(arg))
+                TokenStream::from(TokenTree::Ident(proc_macro2::Ident::new("_", arg.span())))
             } else {
                 transcriber(g.stream())
             };

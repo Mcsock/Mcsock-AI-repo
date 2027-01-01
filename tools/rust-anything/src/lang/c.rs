@@ -220,11 +220,13 @@ pub fn scan(source: &str) -> FileFacts {
         }
         "cast_expression" => {
             add(&mut facts, Risk::IntegerSemantics, node);
-            let value = node.child_by_field_name("value");
-            let ty = node
+            if node
                 .child_by_field_name("type")
-                .map_or("", |t| text(t, source));
-            if ty.contains('*') && value.is_some_and(|v| v.kind() == "number_literal") {
+                .is_some_and(|ty| is_pointer_type_descriptor(ty, source))
+                && node
+                    .child_by_field_name("value")
+                    .is_some_and(is_number_literal_expr)
+            {
                 add(&mut facts, Risk::PlatformSpecific, node);
             }
         }
@@ -234,17 +236,10 @@ pub fn scan(source: &str) -> FileFacts {
         "type_qualifier" if text(node, source) == "volatile" => {
             add(&mut facts, Risk::PlatformSpecific, node)
         }
-        "attribute_specifier" | "attribute_declaration"
-            if ["packed", "aligned", "section", "interrupt", "naked"]
-                .iter()
-                .any(|a| text(node, source).contains(a)) =>
-        {
+        "attribute_specifier" | "attribute_declaration" if has_platform_attribute(node, source) => {
             add(&mut facts, Risk::PlatformSpecific, node)
         }
-        "preproc_call"
-            if text(node, source).trim_start().starts_with("#pragma")
-                && text(node, source).contains("pack") =>
-        {
+        "preproc_call" if is_pragma_pack(node, source) => {
             add(&mut facts, Risk::PlatformSpecific, node)
         }
         "null" => add(&mut facts, Risk::NullReferences, node),
@@ -253,6 +248,161 @@ pub fn scan(source: &str) -> FileFacts {
         _ => {}
     });
     facts
+}
+
+fn is_typeof_name(node: Node<'_>, source: &str) -> bool {
+    matches!(
+        text(node, source),
+        "typeof" | "__typeof" | "__typeof__" | "typeof_unqual" | "__typeof_unqual__"
+    )
+}
+
+fn is_pointer_type_descriptor(ty: Node<'_>, source: &str) -> bool {
+    let Some(mut current) = ty.child_by_field_name("declarator") else {
+        return ty
+            .child_by_field_name("type")
+            .filter(|inner| {
+                inner.kind() == "macro_type_specifier"
+                    && inner
+                        .child_by_field_name("name")
+                        .is_some_and(|n| is_typeof_name(n, source))
+            })
+            .and_then(|inner| inner.child_by_field_name("type"))
+            .is_some_and(|inner_ty| is_pointer_type_descriptor(inner_ty, source));
+    };
+    if current.kind() == "abstract_function_declarator"
+        && current.child_by_field_name("declarator").is_none()
+        && ty
+            .child_by_field_name("type")
+            .is_some_and(|t| t.kind() == "type_identifier" && is_typeof_name(t, source))
+    {
+        let Some(params) = current.child_by_field_name("parameters") else {
+            return false;
+        };
+        let params: Vec<_> = named_children(params)
+            .into_iter()
+            .filter(|c| !syntax::is_comment(*c))
+            .collect();
+        return matches!(params.as_slice(), [param] if param.kind() == "parameter_declaration"
+            && is_pointer_type_descriptor(*param, source));
+    }
+    loop {
+        match current.kind() {
+            "abstract_pointer_declarator" => return true,
+            "abstract_parenthesized_declarator" => {
+                let Some(inner) = named_children(current)
+                    .into_iter()
+                    .find(|c| !syntax::is_comment(*c))
+                else {
+                    return false;
+                };
+                current = inner;
+            }
+            "abstract_function_declarator" | "abstract_array_declarator" => {
+                let Some(inner) = current.child_by_field_name("declarator") else {
+                    return false;
+                };
+                current = inner;
+            }
+            _ => return false,
+        }
+    }
+}
+
+fn is_number_literal_expr(mut expr: Node<'_>) -> bool {
+    loop {
+        match expr.kind() {
+            "number_literal" => return true,
+            "parenthesized_expression" => {
+                let Some(inner) = named_children(expr)
+                    .into_iter()
+                    .find(|c| !syntax::is_comment(*c))
+                else {
+                    return false;
+                };
+                expr = inner;
+            }
+            _ => return false,
+        }
+    }
+}
+
+fn is_pragma_pack(node: Node<'_>, source: &str) -> bool {
+    let Some(dir) = node.child_by_field_name("directive") else {
+        return false;
+    };
+    if text(dir, source)
+        .trim_start()
+        .strip_prefix('#')
+        .map(str::trim)
+        != Some("pragma")
+    {
+        return false;
+    }
+    let Some(arg) = node.child_by_field_name("argument") else {
+        return false;
+    };
+    let mut rest = text(arg, source).trim_start();
+    while let Some(after_open) = rest.strip_prefix("/*") {
+        let Some(end) = after_open.find("*/") else {
+            return false;
+        };
+        rest = after_open[end + 2..].trim_start();
+    }
+    rest.strip_prefix("pack").is_some_and(|after| {
+        after
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_')
+    })
+}
+
+fn is_platform_attr_name(name: &str) -> bool {
+    let bare = name
+        .strip_prefix("__")
+        .and_then(|s| s.strip_suffix("__"))
+        .unwrap_or(name);
+    matches!(
+        bare,
+        "packed" | "aligned" | "section" | "interrupt" | "naked"
+    )
+}
+
+fn has_platform_attribute(node: Node<'_>, source: &str) -> bool {
+    match node.kind() {
+        "attribute_declaration" => named_children(node).into_iter().any(|child| {
+            child.kind() == "attribute"
+                && child
+                    .child_by_field_name("name")
+                    .is_some_and(|n| is_platform_attr_name(text(n, source)))
+        }),
+        "attribute_specifier" => {
+            let mut stack: Vec<Node<'_>> = named_children(node)
+                .into_iter()
+                .filter(|c| c.kind() == "argument_list")
+                .flat_map(named_children)
+                .collect();
+            while let Some(item) = stack.pop() {
+                match item.kind() {
+                    "comment" => {}
+                    "parenthesized_expression" | "comma_expression" => {
+                        stack.extend(named_children(item));
+                    }
+                    "identifier" if is_platform_attr_name(text(item, source)) => return true,
+                    "call_expression"
+                        if item.child_by_field_name("function").is_some_and(|f| {
+                            f.kind() == "identifier" && is_platform_attr_name(text(f, source))
+                        }) =>
+                    {
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+            false
+        }
+        _ => false,
+    }
 }
 
 /// `#include "x.h"`: the header relative to the including file or the project's include folders,
@@ -1944,9 +2094,11 @@ fn collect_function_definitions<'t>(
     out: &mut Vec<(Node<'t>, bool)>,
 ) {
     let alternative = node.child_by_field_name("alternative");
-    let condition = node
-        .child_by_field_name("condition")
-        .map(|c| text(c, source).trim());
+    // `#if (1)` and `#if ((0))` are the same conditions as the bare forms, as `declares_type`
+    // and `pragma_pack_ranges` already read them.
+    let condition = node.child_by_field_name("condition").map(|c| {
+        text(c, source).trim_matches(|c: char| c.is_whitespace() || matches!(c, '(' | ')'))
+    });
     let (skip_body, skip_alternative) = match node.kind() {
         "preproc_if" | "preproc_elif" => (condition == Some("0"), condition == Some("1")),
         _ => (false, false),
@@ -3330,6 +3482,28 @@ int same(struct T p) { struct T { int x; }; return p.x; }
     }
 
     #[test]
+    fn parenthesized_if_conditions_are_read_like_the_bare_forms() {
+        // `#if (1)` compiles its branch and `#if ((0))` leaves its branch out.
+        let src = "#if (1)\n\
+                   int picked(int x) { return x + 1; }\n\
+                   #else\n\
+                   int picked(int x) { return x + 2; }\n\
+                   #endif\n\
+                   #if ((0))\n\
+                   int absent(int x) { return x; }\n\
+                   #endif\n";
+        let fns = exports("cond.c", src);
+        let summary: Vec<(&str, bool)> = fns
+            .iter()
+            .map(|f| (f.name.as_str(), f.blocker.is_none()))
+            .collect();
+        assert_eq!(summary, [("picked", true)]);
+        assert!(defines_main(
+            "#if (1)\nint main(void) { return 0; }\n#endif\n"
+        ));
+    }
+
+    #[test]
     fn a_project_header_in_angle_brackets_is_followed() {
         let index = HashMap::from([
             ("include/shop/cart.h", 0),
@@ -3451,5 +3625,81 @@ __attribute__((noinline)) int quoted(int x) { return x + ("visibility(\"hidden\"
             !ranges.iter().any(|&(a, b)| a <= t_pos && t_pos < b),
             "expected struct T at {t_pos} to be outside packed range, got {ranges:?}"
         );
+    }
+
+    #[test]
+    fn platform_attributes_match_ast_attribute_names_only() {
+        for src in [
+            r#"void f(void) __attribute__((deprecated("use aligned_alloc instead")));"#,
+            r#"[[deprecated("packed format removed")]] void f(void);"#,
+            "void f(void) __attribute__((/* aligned */ unused));",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::PlatformSpecific), "{src}");
+        }
+
+        for src in [
+            "struct __attribute__((packed)) S { char a; int b; };",
+            "struct __attribute__((__packed__)) S { char a; int b; };",
+            "[[gnu::packed]] int x;",
+            "__attribute__((aligned(16))) int buf;",
+            r#"__attribute__((section(".rodata"))) const int x = 1;"#,
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::PlatformSpecific), "{src}");
+        }
+    }
+
+    #[test]
+    fn pragma_pack_matches_directive_token_not_substring() {
+        for src in [
+            "#pragma comment(lib, \"msgpack.lib\")\n",
+            "#pragma message(\"repack buffers\")\n",
+            "#pragma region package\n#pragma endregion\n",
+            "#pragma once // pack structs\n",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::PlatformSpecific), "{src}");
+        }
+
+        for src in [
+            "#pragma pack(1)\n",
+            "# pragma pack(push, 1)\n",
+            "#pragma /* align */ pack(pop)\n",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::PlatformSpecific), "{src}");
+        }
+    }
+
+    #[test]
+    fn pointer_cast_uses_ast_declarator_and_unwraps_parenthesized_literals() {
+        for src in [
+            "int f(void) { return (int /* * */) 0; }",
+            "long f(void) { return (long /* 8 * 8 */) 42; }",
+            "int f(int x, int y) { return (typeof(x * y)) 0; }",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(!facts.risks.contains_key(&Risk::PlatformSpecific), "{src}");
+        }
+
+        for src in [
+            "void *f(void) { return (void *)0x40000000; }",
+            "void *f(void) { return (void *)(0x40000000); }",
+            "void *f(void) { return (typeof(int *))0x1000; }",
+            "void *f(void) { return (__typeof__(int *))0x1000; }",
+            "void *f(void) { return (typeof(typeof(int *)))0x1000; }",
+            "void f(void) { int (*fn)(int) = (int (*)(int))(0x1000); (void)fn; }",
+            "void f(void) { int (*arr)[4] = (int (*)[4])(0x1000); (void)arr; }",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(facts.risks.contains_key(&Risk::PlatformSpecific), "{src}");
+        }
     }
 }

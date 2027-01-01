@@ -26,6 +26,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableSet;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -205,6 +208,15 @@ public final class RustAnythingJson {
             out.append(v.toString());
         } else if (v instanceof Optional) {
             write(out, ((Optional<?>) v).orElse(null));
+        } else if (v instanceof OptionalInt) {
+            OptionalInt o = (OptionalInt) v;
+            write(out, o.isPresent() ? (Object) o.getAsInt() : null);
+        } else if (v instanceof OptionalLong) {
+            OptionalLong o = (OptionalLong) v;
+            write(out, o.isPresent() ? (Object) o.getAsLong() : null);
+        } else if (v instanceof OptionalDouble) {
+            OptionalDouble o = (OptionalDouble) v;
+            write(out, o.isPresent() ? (Object) o.getAsDouble() : null);
         } else if (v instanceof Map) {
             out.append('{');
             boolean first = true;
@@ -423,6 +435,17 @@ public final class RustAnythingJson {
             return array(v, ((GenericArrayType) type).getGenericComponentType());
         }
         Class<?> c = (Class<?>) type;
+        if (c == OptionalInt.class) {
+            return v == null ? OptionalInt.empty()
+                : OptionalInt.of((int) integer(v, Integer.MIN_VALUE, Integer.MAX_VALUE));
+        }
+        if (c == OptionalLong.class) {
+            return v == null ? OptionalLong.empty()
+                : OptionalLong.of(integer(v, Long.MIN_VALUE, Long.MAX_VALUE));
+        }
+        if (c == OptionalDouble.class) {
+            return v == null ? OptionalDouble.empty() : OptionalDouble.of(number(v));
+        }
         if (c.isArray()) {
             return array(v, c.getComponentType());
         }
@@ -1017,7 +1040,16 @@ public final class RustAnythingDriver {
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> lines(String path) throws Exception {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (String line : Files.readAllLines(Paths.get(path), StandardCharsets.UTF_8)) {
+        byte[] bytes = Files.readAllBytes(Paths.get(path));
+        if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF && (bytes[1] & 0xFF) == 0xBB
+            && (bytes[2] & 0xFF) == 0xBF) {
+            bytes = java.util.Arrays.copyOfRange(bytes, 3, bytes.length);
+        }
+        String text = StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+            .decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+        for (String line : text.split("\r\n|\r|\n", -1)) {
             if (!line.isBlank()) {
                 out.add((Map<String, Object>) RustAnythingJson.parse(line));
             }
@@ -2147,11 +2179,19 @@ fn java_dec(t: &Ty, used: &mut BTreeSet<String>) -> Option<String> {
             let method = match type_name(native) {
                 "SortedSet" | "NavigableSet" | "TreeSet" => "treeSet",
                 "LinkedHashSet" => "linkedHashSet",
+                "LinkedList" => "linkedList",
                 _ => "list",
             };
             format!("r.{method}(() -> {})", java_dec(item, used)?)
         }
-        Ty::Map { value, .. } => format!("r.map(() -> {})", java_dec(value, used)?),
+        Ty::Map { value, native } => {
+            let method = if type_name(native) == "TreeMap" {
+                "treeMap"
+            } else {
+                "map"
+            };
+            format!("r.{method}(() -> {})", java_dec(value, used)?)
+        }
         _ => return None,
     })
 }
@@ -2517,6 +2557,16 @@ public final class RustAnythingWire {
             return out;
         }
 
+        public <T> java.util.LinkedList<T> linkedList(Supplier<T> item) {
+            ArrayList<T> items = list(item);
+            return items == null ? null : new java.util.LinkedList<>(items);
+        }
+
+        public <T> java.util.TreeMap<String, T> treeMap(Supplier<T> item) {
+            LinkedHashMap<String, T> items = map(item);
+            return items == null ? null : new java.util.TreeMap<>(items);
+        }
+
         public int[] ints() {
             if (tag() == 0) {
                 return null;
@@ -2804,6 +2854,7 @@ public class Wildcards {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let mut api = crate::codegen::parse_port(&crate::codegen::port_rs(&manifest));
         crate::bridge::match_export_names(&manifest, &mut api);
@@ -2849,6 +2900,7 @@ public class Wildcards {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let native = native_class(&m, &crate::codegen::PortApi::default());
         assert!(native.contains("throw RustAnythingError.from(message);"));
@@ -2888,6 +2940,7 @@ public class Config {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let mut api = crate::codegen::parse_port(&crate::codegen::port_rs(&manifest));
         crate::bridge::match_export_names(&manifest, &mut api);
@@ -2947,6 +3000,7 @@ public class Collide {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let mut api = crate::codegen::parse_port(
             "pub fn append(raFx: &mut Vec<String>, raAfter: Vec<String>, raExpected: String, raOrigErr: String, raActual: String, raWant: String, raErr: String, raCopy0: String) -> Result<Vec<String>, String> { Ok(Vec::new()) }\n",
@@ -3032,6 +3086,7 @@ public class Sets {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let mut api = crate::codegen::parse_port(&crate::codegen::port_rs(&manifest));
         crate::bridge::match_export_names(&manifest, &mut api);
@@ -3096,6 +3151,7 @@ public class Sets {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let imports = imports_of(&manifest);
         assert_eq!(
@@ -3153,6 +3209,7 @@ public class Sets {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let mut api = crate::codegen::parse_port(&crate::codegen::port_rs(&manifest));
         crate::bridge::match_export_names(&manifest, &mut api);
@@ -3213,6 +3270,138 @@ public class Sets {
     }
 
     #[test]
+    fn concrete_list_and_tree_map_returns_decode_to_their_declared_types() {
+        let src = r#"package acme;
+import java.util.LinkedList;
+import java.util.TreeMap;
+public class Shapes {
+    public static LinkedList<String> chain(LinkedList<String> xs) { return xs; }
+    public static TreeMap<String, Integer> counts(String word) { return new TreeMap<>(); }
+}
+"#;
+        let exports = crate::lang::java::exports("acme/Shapes.java", src);
+        assert!(exports.iter().all(|f| f.blocker.is_none()), "{exports:?}");
+        let manifest = Manifest {
+            schema: String::new(),
+            root: std::path::PathBuf::new(),
+            root_written: None,
+            unit: "acme/Shapes.java".into(),
+            language: crate::lang::Lang::Java,
+            kind: crate::bridge::Kind::Ffi,
+            crate_name: "shapes-rs".into(),
+            exports,
+            classes: vec![],
+            js_only: vec![],
+            batches: vec![],
+            allocator: Default::default(),
+            float_tolerance: None,
+            ignore_key_order: false,
+            messages: false,
+            no_messages: false,
+            end_state: None,
+            domain: Default::default(),
+            proved_dependencies: Vec::new(),
+        };
+        let mut api = crate::codegen::parse_port(
+            "pub fn chain(xs: Vec<String>) -> Result<Vec<String>, String> { Ok(xs) }\n\
+             pub fn counts(word: String) -> Result<std::collections::HashMap<String, i64>, String> { Ok(Default::default()) }\n",
+        );
+        crate::bridge::match_export_names(&manifest, &mut api);
+        let native = native_class(&manifest, &api);
+        assert!(native.contains("w_chain"), "{native}");
+        assert!(
+            native.contains("public static LinkedList<String> call_chain("),
+            "{native}"
+        );
+        assert!(
+            native.contains("public static TreeMap<String, Integer> call_counts("),
+            "{native}"
+        );
+        let wrapper = wrappers(&manifest, &api)
+            .into_iter()
+            .find(|(path, _)| path == "java/acme/Shapes.java")
+            .unwrap()
+            .1;
+        if !std::process::Command::new("javac")
+            .arg("-version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "rust-anything-java-concrete-returns-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pkg = dir.join("rustanything");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(pkg.join("ShapesRsNative.java"), &native).unwrap();
+        std::fs::write(pkg.join("RustAnythingWire.java"), WIRE_JAVA).unwrap();
+        std::fs::write(pkg.join("RustAnythingError.java"), ERROR_JAVA).unwrap();
+        std::fs::write(pkg.join("RustAnythingJson.java"), JSON_JAVA).unwrap();
+        let acme = dir.join("acme");
+        std::fs::create_dir_all(&acme).unwrap();
+        std::fs::write(acme.join("Shapes.java"), &wrapper).unwrap();
+        std::fs::write(
+            pkg.join("ConcreteProbe.java"),
+            r#"package rustanything;
+import java.util.LinkedList;
+import java.util.TreeMap;
+public class ConcreteProbe {
+    public static void main(String[] args) {
+        RustAnythingWire.Writer w = new RustAnythingWire.Writer(); w.tag(0);
+        RustAnythingWire.Reader r1 = new RustAnythingWire.Reader(w.bytes());
+        if (r1.linkedList(() -> r1.str()) != null) throw new AssertionError("null list");
+        RustAnythingWire.Writer w2 = new RustAnythingWire.Writer(); w2.tag(1); w2.len(0);
+        RustAnythingWire.Reader r2 = new RustAnythingWire.Reader(w2.bytes());
+        LinkedList<String> l = r2.linkedList(() -> r2.str());
+        if (l == null || !l.isEmpty()) throw new AssertionError("empty list");
+        RustAnythingWire.Writer w3 = new RustAnythingWire.Writer(); w3.tag(0);
+        RustAnythingWire.Reader r3 = new RustAnythingWire.Reader(w3.bytes());
+        if (r3.treeMap(() -> r3.str()) != null) throw new AssertionError("null map");
+        RustAnythingWire.Writer w4 = new RustAnythingWire.Writer(); w4.tag(1); w4.len(0);
+        RustAnythingWire.Reader r4 = new RustAnythingWire.Reader(w4.bytes());
+        TreeMap<String, String> m = r4.treeMap(() -> r4.str());
+        if (m == null || !m.isEmpty()) throw new AssertionError("empty map");
+        System.out.println("ok");
+    }
+}
+"#,
+        )
+        .unwrap();
+        let out = std::process::Command::new("javac")
+            .current_dir(&dir)
+            .args(["-d", "out"])
+            .args([
+                "rustanything/ShapesRsNative.java",
+                "rustanything/RustAnythingWire.java",
+                "rustanything/RustAnythingError.java",
+                "rustanything/RustAnythingJson.java",
+                "rustanything/ConcreteProbe.java",
+                "acme/Shapes.java",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let ran = std::process::Command::new("java")
+            .current_dir(&dir)
+            .args(["-cp", "out", "rustanything.ConcreteProbe"])
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+
+    #[test]
     fn typed_rs_avoids_redundant_closure_for_zero_arg_fallible_functions() {
         let src = r#"package acme;
 public class Ping {
@@ -3241,6 +3430,7 @@ public class Ping {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let mut api = crate::codegen::parse_port(
             "pub fn pong() -> Result<String, String> { Ok(\"pong\".into()) }\n\
@@ -3285,6 +3475,7 @@ public class Ping {
             messages: false,
             no_messages: false,
             end_state: None,
+            proved_dependencies: Vec::new(),
             domain: Default::default(),
         };
         let mut api = crate::codegen::parse_port(
@@ -3353,6 +3544,7 @@ public class Parser {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let mut api = crate::codegen::parse_port(
             "pub fn parse_int(s: String) -> Result<i64, String> { Ok(0) }\n\
@@ -3442,6 +3634,7 @@ public class Parser {
             no_messages: false,
             end_state: None,
             domain: Default::default(),
+            proved_dependencies: Vec::new(),
         };
         let custom = make(
             "package acme;\npublic class Foo {\n    public static My_List f(Foo$Set s, Custom_Optional o) { return null; }\n}\n",
@@ -3451,5 +3644,199 @@ public class Parser {
             "package acme;\npublic class Foo {\n    public static List<My_Set> f() { return null; }\n}\n",
         );
         assert_eq!(imports_of(&list_of_custom), "import java.util.List;\n\n");
+    }
+    #[test]
+    fn driver_records_and_converts_primitive_optional_values() {
+        if !(crate::setup::on_path("javac") && crate::setup::on_path("java")) {
+            return;
+        }
+        let src = r#"package acme;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
+public class Opts {
+    public static OptionalInt first(int[] xs) { return xs.length == 0 ? OptionalInt.empty() : OptionalInt.of(xs[0]); }
+    public static int pick(OptionalInt v) { return v.isPresent() ? v.getAsInt() : -1; }
+    public static OptionalLong wide(boolean present) { return present ? OptionalLong.of(9007199254740993L) : OptionalLong.empty(); }
+    public static double ratio(OptionalDouble v) { return v.isPresent() ? v.getAsDouble() : -1.5; }
+    public static OptionalDouble scale(double x) { return x > 0 ? OptionalDouble.of(x * 2) : OptionalDouble.empty(); }
+}
+"#;
+        let exports = crate::lang::java::exports("acme/Opts.java", src);
+        assert!(exports.iter().all(|f| f.blocker.is_none()), "{exports:?}");
+        let manifest = Manifest {
+            schema: String::new(),
+            root: std::path::PathBuf::new(),
+            root_written: None,
+            unit: "acme/Opts.java".into(),
+            language: crate::lang::Lang::Java,
+            kind: crate::bridge::Kind::Ffi,
+            crate_name: "opts-rs".into(),
+            exports,
+            classes: vec![],
+            js_only: vec![],
+            batches: vec![],
+            allocator: Default::default(),
+            float_tolerance: None,
+            ignore_key_order: false,
+            messages: false,
+            no_messages: false,
+            end_state: None,
+            domain: Default::default(),
+            proved_dependencies: Vec::new(),
+        };
+        let mut api = crate::codegen::parse_port(&crate::codegen::port_rs(&manifest));
+        crate::bridge::match_export_names(&manifest, &mut api);
+        assert_eq!(api.functions.len(), 5);
+
+        let dir = crate::app::temp_dir("java-primitive-optionals").unwrap();
+        std::fs::create_dir_all(dir.join("rustanything")).unwrap();
+        std::fs::create_dir_all(dir.join("acme")).unwrap();
+        std::fs::write(dir.join("rustanything/RustAnythingJson.java"), JSON_JAVA).unwrap();
+        std::fs::write(
+            dir.join("rustanything/RustAnythingDriver.java"),
+            DRIVER_JAVA,
+        )
+        .unwrap();
+        std::fs::write(dir.join("acme/Opts.java"), src).unwrap();
+        std::fs::write(
+            dir.join("targets.json"),
+            r#"{"first":["acme.Opts","first"],"pick":["acme.Opts","pick"],"wide":["acme.Opts","wide"],"ratio":["acme.Opts","ratio"],"scale":["acme.Opts","scale"]}"#,
+        )
+        .unwrap();
+        let cases = r#"[{"fn":"first","args":[[7]]},{"fn":"first","args":[[]]},{"fn":"pick","args":[7]},{"fn":"pick","args":[null]},{"fn":"wide","args":[true]},{"fn":"wide","args":[false]},{"fn":"ratio","args":[3.5]},{"fn":"ratio","args":[null]},{"fn":"scale","args":[1.5]},{"fn":"scale","args":[-1.0]}]"#;
+        std::fs::write(dir.join("cases.json"), cases).unwrap();
+        let out = std::process::Command::new("javac")
+            .current_dir(&dir)
+            .args([
+                "-d",
+                "out",
+                "rustanything/RustAnythingJson.java",
+                "rustanything/RustAnythingDriver.java",
+                "acme/Opts.java",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let ran = std::process::Command::new("java")
+            .current_dir(&dir)
+            .args([
+                "-cp",
+                "out",
+                "rustanything.RustAnythingDriver",
+                "record",
+                "targets.json",
+                "cases.json",
+                "out.jsonl",
+                "0",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        let lines: Vec<serde_json::Value> = std::fs::read_to_string(dir.join("out.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let _ = std::fs::remove_dir_all(&dir);
+        let want: [Option<f64>; 10] = [
+            Some(7.0),
+            None,
+            Some(7.0),
+            Some(-1.0),
+            Some(9007199254740993.0),
+            None,
+            Some(3.5),
+            Some(-1.5),
+            Some(3.0),
+            None,
+        ];
+        assert_eq!(lines.len(), want.len(), "{lines:?}");
+        for (case, value) in lines.iter().zip(want) {
+            match value {
+                None => assert!(case["ok"].is_null(), "{case}"),
+                Some(n) => assert_eq!(case["ok"].as_f64(), Some(n), "{case}"),
+            }
+        }
+        assert_eq!(lines[4]["ok"].as_i64(), Some(9_007_199_254_740_993));
+    }
+
+    #[test]
+    fn bench_cases_saved_with_a_utf8_bom_are_read() {
+        if !(crate::setup::on_path("javac") && crate::setup::on_path("java")) {
+            return;
+        }
+        let dir = crate::app::temp_dir("java-bench-bom").unwrap();
+        std::fs::create_dir_all(dir.join("rustanything")).unwrap();
+        std::fs::create_dir_all(dir.join("acme")).unwrap();
+        std::fs::write(dir.join("rustanything/RustAnythingJson.java"), JSON_JAVA).unwrap();
+        std::fs::write(
+            dir.join("rustanything/RustAnythingDriver.java"),
+            DRIVER_JAVA,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("acme/Calc.java"),
+            "package acme;\npublic class Calc { public static int twice(int x) { return x * 2; } }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("targets.json"),
+            r#"{"twice":["acme.Calc","twice"]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("cases.jsonl"),
+            "\u{feff}{\"fn\":\"twice\",\"args\":[2],\"ok\":4}\r{\"fn\":\"twice\",\"args\":[3],\"ok\":6}\n",
+        )
+        .unwrap();
+        let out = std::process::Command::new("javac")
+            .current_dir(&dir)
+            .args([
+                "-d",
+                "out",
+                "rustanything/RustAnythingJson.java",
+                "rustanything/RustAnythingDriver.java",
+                "acme/Calc.java",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let ran = std::process::Command::new("java")
+            .current_dir(&dir)
+            .args([
+                "-cp",
+                "out",
+                "rustanything.RustAnythingDriver",
+                "bench",
+                "targets.json",
+                "cases.jsonl",
+                "bench.json",
+                "1",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        let report: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("bench.json")).unwrap())
+                .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(report["twice"]["cases"].as_u64(), Some(2), "{report}");
     }
 }

@@ -22,9 +22,17 @@ to read `src/harness.rs` or `src/fuzz.rs` to learn them.
    are recorded instead. `--count 0` adds none.
 4. **Your inputs**: `--inputs` lines and `--from-tests` calls. A string argument of an `--inputs`
    line that holds JSON (or base64 JSON) also gets calls with its inner values changed.
+   For TypeScript and JavaScript, `--from-tests` saves the test file and line in `from` when
+   the stack provides them. Files under the test process's working directory use relative paths
+   with forward slashes, such as `tests/add numbers.test.ts`, including on Windows.
 5. **Classes**: every state the class reaches (`explore`).
 6. **Inputs for the conditions nobody reached** (TS/JS and Python): see
    [below](#inputs-for-conditions-no-input-reached).
+
+For Python, `record --from-tests` saves the call site in `from` so `diff` can point to the test.
+Paths use forward slashes and are relative to the test process's working directory. On Windows
+the search continues past a helper on another drive. If the call site itself is on another
+drive, `from.file` holds only the filename.
 
 What a type draws (TypeScript names; `explain types <lang>` maps another language's types):
 
@@ -161,6 +169,11 @@ one-key objects (markers), in arguments and results alike:
 | results only: a function, symbol, cycle, `RegExp`, `Error` | `{"$function": name}`, `{"$symbol": ..}`, `{"$cycle": true}`, `{"$regexp": "/a/g"}`, `{"$error": message}` |
 | Python and Ruby integers beyond 64 bits | `{"$int": "digits"}` |
 | a Python `pathlib` path | `{"$path": "..."}` |
+
+In JavaScript and TypeScript, returning `new Error("bad")` records `{"$error":"bad"}`.
+Returning the plain object `{ $error: "bad" }` records `{"$object":{"$error":"bad"}}`.
+The same distinction applies to `$function`, `$symbol` and `$cycle`. A second key makes the
+object unambiguous, so it needs no wrapper.
 
 Object keys keep their order. A typed port parameter gets a plain Rust value (`undefined` is
 `None`, `NaN` is `f64::NAN`); a `serde_json::Value` parameter or result carries the markers as

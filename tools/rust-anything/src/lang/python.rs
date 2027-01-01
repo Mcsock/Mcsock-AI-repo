@@ -119,6 +119,17 @@ pub fn discover(root: &Path) -> Result<Workspace> {
     Ok(Workspace { packages, files })
 }
 
+/// Files of a `requirements/` folder that name what the app runs with.
+const RUNTIME_REQUIREMENTS: [&str; 7] = [
+    "base",
+    "common",
+    "default",
+    "main",
+    "prod",
+    "production",
+    "requirements",
+];
+
 fn read_package(root: &Path, dir: &str) -> Package {
     let join = |name: &str| {
         if dir.is_empty() {
@@ -155,6 +166,37 @@ fn read_package(root: &Path, dir: &str) -> Package {
                 list.iter()
                     .filter_map(|d| d.as_str())
                     .filter_map(requirement_name),
+            );
+        }
+        // an extra like `web = ["flask"]` holds what some of the code imports
+        if let Some(extras) = doc
+            .get("project")
+            .and_then(|p| p.get("optional-dependencies"))
+            .and_then(|d| d.as_table_like())
+        {
+            deps.extend(
+                extras
+                    .iter()
+                    .filter(|(extra, _)| !is_tool_group(extra))
+                    .filter_map(|(_, list)| list.as_array())
+                    .flat_map(|list| list.iter().filter_map(|d| d.as_str()))
+                    .filter_map(requirement_name)
+                    // `all = ["shop[web]"]` names the project itself
+                    .filter(|dep| Some(dep) != name.as_ref()),
+            );
+        }
+        if let Some(groups) = doc
+            .get("tool")
+            .and_then(|t| t.get("poetry"))
+            .and_then(|p| p.get("group"))
+            .and_then(|g| g.as_table_like())
+        {
+            deps.extend(
+                groups
+                    .iter()
+                    .filter(|(group, _)| !is_tool_group(group))
+                    .filter_map(|(_, group)| group.get("dependencies")?.as_table_like())
+                    .flat_map(|list| list.iter().map(|(k, _)| normalized_name(k))),
             );
         }
         if doc
@@ -211,12 +253,24 @@ fn read_package(root: &Path, dir: &str) -> Package {
         deps.extend(pipfile_packages(&text));
     }
     let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    requirements_from(
-        &root_canon,
-        &root.join(join("requirements.txt")),
-        &mut deps,
-        &mut BTreeSet::new(),
-    );
+    let mut seen = BTreeSet::new();
+    let requirements = root.join(join("requirements.txt"));
+    requirements_from(&root_canon, &requirements, &mut deps, &mut seen);
+    if deps.is_empty() {
+        // `requirements/base.txt` and `requirements/production.txt`; `local.txt`, `dev.txt` and
+        // `test.txt` hold tools.
+        for name in RUNTIME_REQUIREMENTS {
+            let file = root.join(join(&format!("requirements/{name}.txt")));
+            requirements_from(&root_canon, &file, &mut deps, &mut seen);
+        }
+    }
+    if deps.is_empty() {
+        for file in ["environment.yml", "environment.yaml"] {
+            if let Ok(text) = std::fs::read_to_string(root.join(join(file))) {
+                deps.extend(conda_packages(&text));
+            }
+        }
+    }
     let mut unique_deps = Vec::with_capacity(deps.len());
     for dep in deps {
         if !unique_deps.contains(&dep) {
@@ -243,6 +297,27 @@ fn read_package(root: &Path, dir: &str) -> Package {
         dev_deps: Vec::new(),
         namespaces: Vec::new(),
     }
+}
+
+/// The `dependencies` of a conda `environment.yml`, and those pip installs under them.
+fn conda_packages(text: &str) -> Vec<String> {
+    let lines = super::without_bom(text)
+        .lines()
+        .map(|line| line.split(" #").next().unwrap_or(line))
+        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'));
+
+    lines
+        .skip_while(|line| line.trim_end() != "dependencies:")
+        .skip(1)
+        .take_while(|line| line.starts_with([' ', '-']))
+        .filter_map(|line| line.trim_start().strip_prefix("- "))
+        .map(|item| item.trim().trim_matches(['"', '\'']))
+        .filter(|item| !item.ends_with(':'))
+        // `conda-forge::numpy=1.26`
+        .map(|item| item.rsplit("::").next().unwrap_or(item))
+        .filter_map(requirement_name)
+        .filter(|name| !matches!(name.as_str(), "python" | "pip" | "setuptools" | "wheel"))
+        .collect()
 }
 
 /// `[packages]` of a Pipfile; `[dev-packages]` are tools.
@@ -622,6 +697,48 @@ fn requirements_from(
     }
 }
 
+/// Extras and groups that hold tools: `dev`, `test-extras`, `docs`.
+fn is_tool_group(name: &str) -> bool {
+    if normalized_name(name) == "pre-commit" {
+        return true;
+    }
+
+    let first = name.split(['-', '_', '.']).next().unwrap_or(name);
+
+    matches!(
+        first.to_ascii_lowercase().as_str(),
+        "dev"
+            | "develop"
+            | "development"
+            | "test"
+            | "tests"
+            | "testing"
+            | "doc"
+            | "docs"
+            | "lint"
+            | "linting"
+            | "typing"
+            | "types"
+            | "mypy"
+            | "ci"
+            | "build"
+            | "release"
+            | "benchmark"
+            | "bench"
+            | "style"
+            | "format"
+            | "benchmarks"
+            | "check"
+            | "cover"
+            | "coverage"
+            | "devel"
+            | "documentation"
+            | "qa"
+            | "quality"
+            | "type"
+    )
+}
+
 /// A distribution name as pip compares it (PEP 503): `Core_Lib.x` -> `core-lib-x`.
 fn normalized_name(name: &str) -> String {
     name.split(['-', '_', '.'])
@@ -632,6 +749,183 @@ fn normalized_name(name: &str) -> String {
 }
 
 // ---- scanning --------------------------------------------------------------------------------
+
+/// The pattern expression of a `re.*` call: the first positional argument or `pattern=...`,
+/// skipping comments and line continuations. Returns `None` for `*args` or missing patterns.
+fn regex_pattern_arg<'t>(call: Node<'t>, source: &str) -> Option<Node<'t>> {
+    let args = call.child_by_field_name("arguments")?;
+    let mut keyword_pattern = None;
+    let mut seen_arg = false;
+    for arg in named_children(args) {
+        if matches!(arg.kind(), "comment" | "line_continuation") {
+            continue;
+        }
+        match arg.kind() {
+            "keyword_argument" => {
+                seen_arg = true;
+                if arg
+                    .child_by_field_name("name")
+                    .is_some_and(|name| text(name, source) == "pattern")
+                {
+                    keyword_pattern = arg.child_by_field_name("value");
+                }
+            }
+            "list_splat" if !seen_arg => return None,
+            "dictionary_splat" => seen_arg = true,
+            _ if !seen_arg => return Some(arg),
+            _ => {}
+        }
+    }
+    keyword_pattern
+}
+
+/// Decode a static Python string (or bytes) literal, unwrapping parentheses and joining
+/// implicitly concatenated literals. Returns `None` for dynamic expressions or interpolations.
+fn decode_python_regex_literal(node: Node, source: &str) -> Option<String> {
+    let node = unwrap_parens(node);
+    match node.kind() {
+        "concatenated_string" => {
+            let mut out = String::new();
+            let mut count = 0;
+            for child in named_children(node) {
+                if matches!(child.kind(), "comment" | "line_continuation") {
+                    continue;
+                }
+                out.push_str(&decode_python_regex_literal(child, source)?);
+                count += 1;
+            }
+            (count > 0).then_some(out)
+        }
+        "string" => {
+            let children = named_children(node);
+            if children
+                .iter()
+                .any(|c| matches!(c.kind(), "interpolation" | "escape_interpolation"))
+            {
+                return None;
+            }
+            let start = children.iter().find(|c| c.kind() == "string_start")?;
+            let end = children.iter().rev().find(|c| c.kind() == "string_end")?;
+            let prefix = text(*start, source);
+            if prefix.contains(['t', 'T']) {
+                return None;
+            }
+            let raw = source.get(start.end_byte()..end.start_byte())?;
+            if prefix.contains(['r', 'R']) {
+                Some(raw.to_string())
+            } else {
+                unescape_python_string(raw, prefix.contains(['b', 'B']))
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Decode Python string escape sequences so regex scanners inspect the runtime pattern text.
+fn unescape_python_string(raw: &str, is_bytes: bool) -> Option<String> {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    let take_hex =
+        |chars: &mut std::iter::Peekable<std::str::Chars<'_>>, n: usize| -> Option<u32> {
+            let mut copy = chars.clone();
+            let mut val = 0u32;
+            for _ in 0..n {
+                let d = copy.next()?.to_digit(16)?;
+                val = (val << 4) | d;
+            }
+            *chars = copy;
+            Some(val)
+        };
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('\\') => out.push('\\'),
+            Some('\'') => out.push('\''),
+            Some('"') => out.push('"'),
+            Some('a') => out.push('\x07'),
+            Some('b') => out.push('\x08'),
+            Some('f') => out.push('\x0c'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('t') => out.push('\t'),
+            Some('v') => out.push('\x0b'),
+            Some('\n') => {}
+            Some('\r') => {
+                let _ = chars.next_if_eq(&'\n');
+            }
+            Some(d @ '0'..='7') => {
+                let mut val = d.to_digit(8).unwrap_or(0);
+                for _ in 0..2 {
+                    if let Some(next) = chars.next_if(|c| ('0'..='7').contains(c)) {
+                        val = (val << 3) | next.to_digit(8).unwrap_or(0);
+                    } else {
+                        break;
+                    }
+                }
+                if is_bytes {
+                    out.push(char::from((val & 0xff) as u8));
+                } else if let Some(ch) = char::from_u32(val) {
+                    out.push(ch);
+                }
+            }
+            Some('x') => {
+                if let Some(val) = take_hex(&mut chars, 2) {
+                    out.push(char::from(val as u8));
+                } else {
+                    out.push('\\');
+                    out.push('x');
+                }
+            }
+            Some('u') if !is_bytes => {
+                if let Some(val) = take_hex(&mut chars, 4) {
+                    out.push(char::from_u32(val).unwrap_or('\u{FFFD}'));
+                } else {
+                    out.push('\\');
+                    out.push('u');
+                }
+            }
+            Some('U') if !is_bytes => {
+                if let Some(val) = take_hex(&mut chars, 8) {
+                    out.push(char::from_u32(val).unwrap_or('\u{FFFD}'));
+                } else {
+                    out.push('\\');
+                    out.push('U');
+                }
+            }
+            Some('N') if !is_bytes && chars.peek() == Some(&'{') => {
+                let mut copy = chars.clone();
+                copy.next();
+                if copy.any(|ch| ch == '}') {
+                    return None;
+                }
+                out.push('\\');
+                out.push('N');
+            }
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    Some(out)
+}
+
+/// The module of `import_module("a.b")`, or of `import_module(".b", __package__)`.
+fn literal_module(call: Node, source: &str) -> Option<String> {
+    let args = named_children(call.child_by_field_name("arguments")?);
+    let name = plain_string_literal(*args.first()?, source).filter(|name| !name.is_empty())?;
+    let anchor = args.get(1).map(|arg| {
+        let value = arg.child_by_field_name("value").unwrap_or(*arg);
+        text(value, source)
+    });
+    let is_known = !name.starts_with('.') || anchor == Some("__package__");
+
+    is_known.then_some(name)
+}
 
 /// The names `from module import *` binds that `scan` reads the environment or the machine by, and
 /// those that mark a signature as an overload.
@@ -1027,9 +1321,15 @@ pub fn scan_in(source: &str, tree: Option<&tree_sitter::Tree>) -> FileFacts {
                 }
             };
             let mut record = |callee: &str| match callee {
-                "eval" | "exec" | "compile" | "__import__" | "importlib.import_module" => {
-                    add(&mut facts, Risk::DynamicCode, node)
-                }
+                "eval" | "exec" | "compile" => add(&mut facts, Risk::DynamicCode, node),
+                "__import__" | "importlib.import_module" => match literal_module(node, source) {
+                    Some(specifier) => facts.imports.push(Import {
+                        specifier,
+                        type_only: false,
+                        dynamic: true,
+                    }),
+                    None => add(&mut facts, Risk::DynamicCode, node),
+                },
                 "getattr" | "setattr" | "hasattr" | "delattr" | "isinstance" | "type" => {
                     add(&mut facts, Risk::DynamicTyping, node);
                 }
@@ -1049,20 +1349,12 @@ pub fn scan_in(source: &str, tree: Option<&tree_sitter::Tree>) -> FileFacts {
                 }
                 "re.compile" | "re.match" | "re.search" | "re.fullmatch" | "re.sub" | "re.subn"
                 | "re.split" | "re.findall" | "re.finditer" => {
-                    let pattern = node
-                        .child_by_field_name("arguments")
-                        .and_then(|a| named_children(a).into_iter().next())
-                        // An f-string builds its pattern at runtime.
-                        .filter(|a| {
-                            a.kind() == "string"
-                                && !named_children(*a)
-                                    .iter()
-                                    .any(|c| c.kind() == "interpolation")
-                        });
+                    let pattern = regex_pattern_arg(node, source)
+                        .and_then(|arg| decode_python_regex_literal(arg, source));
                     match pattern {
                         Some(p)
-                            if regex_needs_fancy(text(p, source), "")
-                                || crate::risks::regex_classes_differ(text(p, source)) =>
+                            if regex_needs_fancy(&p, "")
+                                || crate::risks::regex_classes_differ(&p) =>
                         {
                             add(&mut facts, Risk::RegexSyntax, node)
                         }
@@ -1195,20 +1487,53 @@ pub fn scan_in(source: &str, tree: Option<&tree_sitter::Tree>) -> FileFacts {
             }
             // Keep the existing monkeypatching diagnostic independent.
             if node.kind() == "assignment"
+                && node.child_by_field_name("right").is_some()
                 && let Some(left) = node.child_by_field_name("left")
+                && is_monkeypatch_target(left, source)
             {
-                let written = text(left, source);
-                if written.contains('.')
-                    && !written.starts_with("self.")
-                    && written.chars().next().is_some_and(char::is_uppercase)
-                {
-                    add(&mut facts, Risk::Monkeypatching, node);
-                }
+                add(&mut facts, Risk::Monkeypatching, node);
             }
         }
         _ => {}
     });
     facts
+}
+
+fn is_monkeypatch_target(node: Node, source: &str) -> bool {
+    let mut stack = vec![node];
+    'work: while let Some(curr) = stack.pop() {
+        let curr = unwrap_parens(curr);
+        match curr.kind() {
+            "pattern_list" | "tuple_pattern" | "list_pattern" | "list_splat_pattern"
+            | "list_splat" => {
+                stack.extend(named_children(curr));
+            }
+            "attribute" => {
+                let mut root = curr;
+                while root.kind() == "attribute" {
+                    let Some(obj) = root.child_by_field_name("object") else {
+                        continue 'work;
+                    };
+                    root = unwrap_parens(obj);
+                }
+                if root.kind() == "list_splat"
+                    && let Some(inner) = named_expr(root)
+                {
+                    root = unwrap_parens(inner);
+                }
+                if root.kind() == "identifier"
+                    && text(root, source)
+                        .chars()
+                        .next()
+                        .is_some_and(char::is_uppercase)
+                {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Direct module bindings initialized with mutable containers.
@@ -1689,6 +2014,8 @@ pub struct PathIndex<'a> {
     dir_names: std::collections::HashSet<&'a str>,
     /// The `<module>.py` files by module name: the path and its place in the index.
     modules: HashMap<&'a str, Vec<(&'a str, usize)>>,
+    /// The distributions the manifests declare.
+    declared: std::collections::HashSet<&'a str>,
 }
 
 impl<'a> PathIndex<'a> {
@@ -1713,9 +2040,66 @@ impl<'a> PathIndex<'a> {
             roots: roots.into_iter().collect(),
             dir_names,
             modules,
+            declared: ws
+                .packages
+                .iter()
+                .flat_map(|p| &p.deps)
+                .map(String::as_str)
+                .collect(),
         }
     }
+
+    /// The declared distribution of a module that goes by another name: `rest_framework` is in
+    /// `djangorestframework`, and `ruamel.yaml` in `ruamel-yaml`.
+    fn distribution(&self, segments: &[&str]) -> Option<String> {
+        let dotted = (2..=segments.len())
+            .rev()
+            .map(|k| normalized_name(&segments[..k].join("-")));
+        let known = DISTRIBUTIONS
+            .iter()
+            .filter(|(module, _)| *module == segments[0])
+            .map(|(_, name)| name.to_string());
+
+        dotted
+            .chain(known)
+            .find(|name| self.declared.contains(name.as_str()))
+    }
 }
+
+/// Modules whose distribution on PyPI has another name.
+const DISTRIBUTIONS: &[(&str, &str)] = &[
+    ("allauth", "django-allauth"),
+    ("corsheaders", "django-cors-headers"),
+    ("crispy_forms", "django-crispy-forms"),
+    ("debug_toolbar", "django-debug-toolbar"),
+    ("discord", "discord-py"),
+    ("django_filters", "django-filter"),
+    ("docx", "python-docx"),
+    ("environ", "django-environ"),
+    ("faiss", "faiss-cpu"),
+    ("faiss", "faiss-gpu"),
+    ("fitz", "pymupdf"),
+    ("github", "pygithub"),
+    ("jose", "python-jose"),
+    ("ldap", "python-ldap"),
+    ("magic", "python-magic"),
+    ("multipart", "python-multipart"),
+    ("nacl", "pynacl"),
+    ("OpenSSL", "pyopenssl"),
+    ("pptx", "python-pptx"),
+    ("rest_framework", "djangorestframework"),
+    ("skimage", "scikit-image"),
+    ("slugify", "python-slugify"),
+    ("social_django", "social-auth-app-django"),
+    ("socketio", "python-socketio"),
+    ("storages", "django-storages"),
+    ("telebot", "pytelegrambotapi"),
+    ("telegram", "python-telegram-bot"),
+    ("umap", "umap-learn"),
+    ("win32api", "pywin32"),
+    ("win32con", "pywin32"),
+    ("win32gui", "pywin32"),
+];
 
 /// Resolves `pkg.mod`, `.mod` and `..mod` against the files of the workspace.
 pub fn resolve(from: &str, spec: &str, index: &HashMap<&str, usize>, ws: &Workspace) -> Resolution {
@@ -1731,7 +2115,8 @@ pub fn resolve_with(
 ) -> Resolution {
     let try_module = |base: &str| -> Option<usize> {
         let base = base.trim_matches('/');
-        [format!("{base}.py"), format!("{base}/__init__.py")]
+        // In one folder CPython finds the package `name/` before the module `name.py`.
+        [format!("{base}/__init__.py"), format!("{base}.py")]
             .iter()
             .find_map(|c| index.get(c.as_str()).copied())
     };
@@ -1793,14 +2178,17 @@ pub fn resolve_with(
         // A module in a folder the code puts on `sys.path` itself.
         module
     } else {
-        Resolution::External(top.to_lowercase().replace('_', "-"))
+        let own = normalized_name(top);
+        let is_known = paths.declared.contains(own.as_str()) && lookup(&own).is_some();
+        let name = paths.distribution(&segments).filter(|_| !is_known);
+        Resolution::External(name.unwrap_or_else(|| top.to_lowercase().replace('_', "-")))
     }
 }
 
 /// Modules compiled into CPython on Linux, macOS and Windows (`sys.builtin_module_names`): the
 /// import system finds them before it looks at `sys.path`, so no file can stand in for them.
 /// Other standard-library modules are files, and a script's sibling of the same name wins.
-const BUILT_IN: &[&str] = &[
+pub(crate) const BUILT_IN: &[&str] = &[
     "sys",
     "builtins",
     "marshal",
@@ -2413,6 +2801,117 @@ fn unwrap_grouped_target(mut node: Node) -> Node {
             _ => return node,
         }
     }
+}
+
+/// The imports and the attributes of a package must agree on which branch runs.
+/// None leaves all paths possible, including a handler that can skip a deletion.
+fn import_statements<'t>(node: Node<'t>, source: &str) -> Option<Vec<Node<'t>>> {
+    if node.kind() == "try_statement" {
+        // Only step through a straight-line initialization of local names. A call
+        // or a lookup could raise before a later del, leaving an attribute bound.
+        let body = node.child_by_field_name("body")?;
+        let mut assigned = HashSet::new();
+        for stmt in named_children(body) {
+            match stmt.kind() {
+                "comment" | "pass_statement" => {}
+                "expression_statement" => {
+                    let assign = assignment(stmt)?;
+                    let name = assign.child_by_field_name("left")?;
+                    let rhs = assign.child_by_field_name("right")?;
+                    if name.kind() != "identifier"
+                        || assign.child_by_field_name("type").is_some()
+                        || !matches!(
+                            rhs.kind(),
+                            "true"
+                                | "false"
+                                | "none"
+                                | "integer"
+                                | "float"
+                                | "list"
+                                | "tuple"
+                                | "dictionary"
+                        )
+                        || rhs.named_child_count() != 0
+                    {
+                        return None;
+                    }
+                    assigned.insert(text(name, source));
+                }
+                "delete_statement" if assigned.remove(text(named_expr(stmt)?, source)) => {}
+                _ => return None,
+            }
+        }
+        let mut statements = named_children(body);
+        for clause in named_children(node) {
+            if matches!(clause.kind(), "else_clause" | "finally_clause") {
+                let block = named_children(clause)
+                    .into_iter()
+                    .find(|n| n.kind() == "block")?;
+                statements.extend(named_children(block));
+            }
+        }
+        return Some(statements);
+    }
+    if !matches!(node.kind(), "if_statement" | "while_statement") {
+        return None;
+    }
+    let mut cursor = node.walk();
+    for arm in std::iter::once(node).chain(node.children_by_field_name("alternative", &mut cursor))
+    {
+        let block = match arm.child_by_field_name("condition").map(unwrap_parens) {
+            Some(test) if matches!(test.kind(), "false" | "none") || is_main_guard(arm, source) => {
+                continue;
+            }
+            Some(test) if test.kind() == "true" => arm.child_by_field_name("consequence")?,
+            None => arm.child_by_field_name("body")?,
+            _ => return None,
+        };
+        return Some(named_children(block));
+    }
+    Some(Vec::new())
+}
+
+pub(crate) fn walk_value_imports<'t>(
+    root: Node<'t>,
+    source: &str,
+    mut visit: impl FnMut(Node<'t>),
+) {
+    let mut todo = vec![root];
+    while let Some(node) = todo.pop() {
+        if matches!(node.kind(), "import_statement" | "import_from_statement") {
+            visit(node);
+        } else if node.named_child_count() != 0 {
+            todo.extend(import_statements(node, source).unwrap_or_else(|| named_children(node)));
+        }
+    }
+}
+
+/// A package's attributes after initialization and its explicit wildcard exports.
+pub(crate) fn package_names(source: &str) -> (Vec<String>, Vec<String>) {
+    let Some(tree) = parse(source) else {
+        return Default::default();
+    };
+    let root = tree.root_node();
+    let mut names: Vec<String> = Vec::new();
+    let mut todo: Vec<_> = named_children(root).into_iter().rev().collect();
+    while let Some(statement) = todo.pop() {
+        if let Some(statements) = import_statements(statement, source) {
+            todo.extend(statements.into_iter().rev());
+            continue;
+        }
+        if statement.kind() == "delete_statement" {
+            names.retain(|name| !binding_target_contains(statement, name, source));
+            continue;
+        }
+        // A bare annotation adds to __annotations__ without binding the name.
+        if statement.kind() == "expression_statement"
+            && assignment(statement).is_some_and(|a| a.child_by_field_name("right").is_none())
+        {
+            continue;
+        }
+        bindings(statement, source, &mut names);
+    }
+    (names, dunder_all(root, source).unwrap_or_default())
 }
 
 fn bindings(root: Node<'_>, source: &str, out: &mut Vec<String>) {
@@ -5908,6 +6407,7 @@ fn class(
         constructor,
         methods,
         blocker: (!blockers.is_empty()).then(|| blockers.join(", ")),
+        made_by: None,
     })
 }
 
@@ -7094,6 +7594,27 @@ def first[
     }
 
     #[test]
+    fn optional_dependencies_are_declared_but_tools_are_not() {
+        let root = std::env::temp_dir().join(format!("ra-py-extras-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        for (text, expected) in [
+            (
+                "[project]\nname = \"shop\"\ndependencies = [\"attrs\"]\n[project.optional-dependencies]\nweb = [\"flask>=2\", \"redis\"]\ntest = [\"pytest\"]\ndev-tools = [\"ruff\"]\npre-processing = [\"numpy\"]\npre-commit = [\"black\"]\ndocumentation = [\"sphinx\"]\nall = [\"shop[web]\"]\n",
+                vec!["attrs", "flask", "redis", "numpy"],
+            ),
+            (
+                "[tool.poetry]\nname = \"shop\"\n[tool.poetry.dependencies]\npython = \"^3.11\"\n[tool.poetry.group.web.dependencies]\nFlask = \"^3\"\n[tool.poetry.group.dev.dependencies]\npytest = \"^8\"\n",
+                vec!["flask"],
+            ),
+        ] {
+            std::fs::write(root.join("pyproject.toml"), text).unwrap();
+            assert_eq!(discover(&root).unwrap().packages[0].deps, expected);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn mapped_method_return_names_do_not_block_classes() {
         let src = r#"from typing import Literal
 
@@ -7926,12 +8447,79 @@ def total(xs: collections.abc.Sequence[int], m: collections.abc.Mapping[str, int
     }
 
     #[test]
+    fn conda_environments_list_packages() {
+        let environment = "name: shop\nchannels:\n  - defaults\ndependencies:\n  - python=3.11\n  - numpy=1.26.4=py311h\n  - conda-forge::Polars>=1 # fast\n  # - old\n  - \"pandas\"\n  - pip\n  - pip:\n    - -r more.txt\n    - flask_cors==4\nprefix: /opt/shop\n";
+        assert_eq!(
+            conda_packages(environment),
+            ["numpy", "polars", "pandas", "flask-cors"]
+        );
+        assert_eq!(
+            conda_packages("dependencies:\n- scipy\nvariables:\n- A: b\n"),
+            ["scipy"]
+        );
+        assert!(conda_packages("name: x\nchannels:\n  - defaults\n").is_empty());
+
+        let root = std::env::temp_dir().join(format!("ra-py-conda-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("environment.yml"),
+            "dependencies:\n  - numpy\n  - sphinx\n",
+        )
+        .unwrap();
+        let deps = || discover(&root).unwrap().packages[0].deps.clone();
+        assert_eq!(deps(), ["numpy", "sphinx"]);
+        std::fs::write(root.join("requirements.txt"), "numpy\n").unwrap();
+        assert_eq!(deps(), ["numpy"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn normalized_name_is_the_pep_503_form() {
         assert_eq!(normalized_name("Core_Lib.x"), "core-lib-x");
         assert_eq!(normalized_name("Requests"), "requests");
         assert_eq!(normalized_name("my_package"), "my-package");
         assert_eq!(normalized_name("my.package"), "my-package");
         assert_eq!(normalized_name("a__b..c"), "a-b-c");
+    }
+
+    #[test]
+    fn a_module_names_the_distribution_that_is_declared() {
+        let ws = Workspace {
+            packages: vec![Package {
+                name: "shop".into(),
+                dir: "".into(),
+                src_root: "".into(),
+                deps: [
+                    "acme-text",
+                    "discord-py",
+                    "djangorestframework",
+                    "faiss-gpu",
+                    "flask",
+                    "flask-testing",
+                ]
+                .map(String::from)
+                .to_vec(),
+                dev_deps: Vec::new(),
+                namespaces: Vec::new(),
+            }],
+            files: Vec::new(),
+        };
+        for (module, expected) in [
+            ("rest_framework.views", "djangorestframework"),
+            ("discord", "discord-py"),
+            ("faiss", "faiss-gpu"),
+            ("acme.text.slug", "acme-text"),
+            ("acme.other", "acme"),
+            ("flask.testing", "flask"),
+            // nothing declares it
+            ("telegram", "telegram"),
+        ] {
+            match resolve("app.py", module, &HashMap::new(), &ws) {
+                Resolution::External(name) => assert_eq!(name, expected),
+                _ => panic!("{module}: not external"),
+            }
+        }
     }
 
     #[test]
@@ -8082,6 +8670,69 @@ def total(xs: collections.abc.Sequence[int], m: collections.abc.Mapping[str, int
         match resolve("hooks/stop_guard.py", "yaml", &index, &ws) {
             Resolution::External(name) => assert_eq!(name, "yaml"),
             _ => panic!("yaml: not external"),
+        }
+    }
+
+    #[test]
+    fn a_package_takes_precedence_over_a_module_of_its_name() {
+        let ws = Workspace {
+            packages: vec![Package {
+                name: "lib".into(),
+                dir: String::new(),
+                src_root: "src".into(),
+                deps: vec![],
+                dev_deps: vec![],
+                namespaces: vec![],
+            }],
+            files: vec![],
+        };
+        let index = HashMap::from([
+            ("choice.py", 0),
+            ("choice/__init__.py", 1),
+            ("src/lib.py", 2),
+            ("src/lib/__init__.py", 3),
+            ("src/lib/choice.py", 4),
+            ("src/lib/choice/__init__.py", 5),
+            ("tools/choice2.py", 6),
+            ("tools/choice2/__init__.py", 7),
+            // Without an `__init__.py` the folder is a namespace package, and the module wins.
+            ("plain.py", 8),
+            ("plain/part.py", 9),
+        ]);
+        for (from, spec, file) in [
+            ("main.py", "choice", 1),
+            ("main.py", "lib", 3),
+            ("main.py", "lib.choice", 5),
+            ("src/lib/main.py", ".choice", 5),
+            ("src/lib/main.py", ".", 3),
+            ("src/lib/choice/part.py", "..choice", 5),
+            ("tools/run.py", "choice2", 7),
+            ("main.py", "plain", 8),
+        ] {
+            assert!(
+                matches!(resolve(from, spec, &index, &ws), Resolution::File(i) if i == file),
+                "{from}: {spec}"
+            );
+        }
+    }
+
+    #[test]
+    fn import_module_with_a_literal_name_is_an_import() {
+        let facts = scan(
+            "import importlib\nfrom importlib import import_module\na = importlib.import_module('shop.price')\nb = import_module('.tax', package=__package__)\nc = __import__('json')\n",
+        );
+        let imports: Vec<_> = facts.imports.iter().map(|i| &i.specifier[..]).collect();
+        for module in ["shop.price", ".tax", "json"] {
+            assert!(imports.contains(&module), "{module}: {imports:?}");
+        }
+        assert!(!facts.risks.contains_key(&Risk::DynamicCode));
+        for computed in [
+            "importlib.import_module(name)",
+            "importlib.import_module(f'shop.{name}')",
+            "importlib.import_module('.tax', root)",
+        ] {
+            let facts = scan(&format!("import importlib\nm = {computed}\n"));
+            assert!(facts.risks.contains_key(&Risk::DynamicCode), "{computed}");
         }
     }
 
@@ -8331,6 +8982,33 @@ def total(xs: collections.abc.Sequence[int], m: collections.abc.Mapping[str, int
                 "{files} imports of unknown libraries scanned {n} paths of {files}"
             );
         }
+    }
+
+    #[test]
+    fn a_requirements_folder_names_the_runtime_packages() {
+        let root = std::env::temp_dir().join(format!("ra-py-req-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("requirements")).unwrap();
+        for (name, text) in [
+            ("base", "django==5.0\nredis\n"),
+            ("production", "-r base.txt\ngunicorn\n"),
+            ("local", "-r base.txt\npytest\n"),
+        ] {
+            std::fs::write(root.join(format!("requirements/{name}.txt")), text).unwrap();
+        }
+        let deps = || discover(&root).unwrap().packages[0].deps.clone();
+        assert_eq!(deps(), ["django", "redis", "gunicorn"]);
+
+        std::fs::write(root.join("requirements.txt"), "flask\n").unwrap();
+        assert_eq!(deps(), ["flask"]);
+        std::fs::remove_file(root.join("requirements.txt")).unwrap();
+        std::fs::write(
+            root.join("pyproject.toml"),
+            "[project]\nname = \"shop\"\ndependencies = [\"attrs\"]\n",
+        )
+        .unwrap();
+        assert_eq!(deps(), ["attrs"]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -11173,6 +11851,147 @@ def nested_shadow() -> str:
     }
 
     #[test]
+    fn regex_risk_scan_handles_comments_kwargs_concat_and_escapes() {
+        for (src, expected) in [
+            // Leading comments must not hide static literals.
+            (
+                "import re\nre.compile(\n    # lookahead\n    r'(?=\\d{4})',\n)\n",
+                Some(Risk::RegexSyntax),
+            ),
+            (
+                "import re\nre.compile(\n    # plain\n    r'abc',\n)\n",
+                None,
+            ),
+            // Keyword argument `pattern=...` in any position.
+            (
+                "import re\nre.compile(pattern=r'(?=a)')\n",
+                Some(Risk::RegexSyntax),
+            ),
+            (
+                "import re\ndef f(s):\n    return re.sub(repl='', string=s, pattern=r'\\1')\n",
+                Some(Risk::RegexSyntax),
+            ),
+            ("import re\nre.compile(pattern=r'abc')\n", None),
+            // Parenthesized and implicitly concatenated literals.
+            (
+                "import re\nre.compile((r'(?=a)'))\n",
+                Some(Risk::RegexSyntax),
+            ),
+            ("import re\nre.compile(((r'abc')))\n", None),
+            (
+                "import re\nre.compile(\n    (\n        # note\n        r'(?=a)'\n    )\n)\n",
+                Some(Risk::RegexSyntax),
+            ),
+            (
+                "import re\nre.compile(r'(?P<w>\\w+)'\n    # separator\n    r'\\s+'\n    r'(?P=w)')\n",
+                Some(Risk::RegexSyntax),
+            ),
+            (
+                "import re\ndef f(p):\n    return re.compile(r'a' f'{p}')\n",
+                Some(Risk::DynamicRegex),
+            ),
+            // Python named backreference `(?P=name)`.
+            (
+                "import re\nre.compile(r'(?P<w>[a-z]+)(?P=w)')\n",
+                Some(Risk::RegexSyntax),
+            ),
+            // Non-raw escape decoding vs raw strings.
+            ("import re\nre.compile('\\\\d+')\n", Some(Risk::RegexSyntax)),
+            ("import re\nre.compile('\\\\1')\n", Some(Risk::RegexSyntax)),
+            ("import re\nre.compile('\\1')\n", None),
+            ("import re\nre.compile('\\\\\\\\1')\n", None),
+            ("import re\nre.compile('a\\\\(?!b)')\n", None),
+            (
+                "import re\nre.compile('a\\x28?!b)')\n",
+                Some(Risk::RegexSyntax),
+            ),
+            (
+                "import re\nre.compile('a\\u0028?!b)')\n",
+                Some(Risk::RegexSyntax),
+            ),
+            ("import re\nre.compile(b'a\\u0028?!b)')\n", None),
+            (
+                "import re\nre.compile('\\N{SPACE}(?=a)')\n",
+                Some(Risk::DynamicRegex),
+            ),
+            (
+                "import re\nre.compile('\\\\bword\\\\b')\n",
+                Some(Risk::RegexSyntax),
+            ),
+            // `\b` in a non-raw string is ASCII backspace (0x08), not a regex word boundary.
+            ("import re\nre.compile('\\bword')\n", None),
+            (
+                "import re\nre.compile(rb'(?=\\d)')\n",
+                Some(Risk::RegexSyntax),
+            ),
+            ("import re\nre.compile(b'abc')\n", None),
+            (
+                "import re\nre.compile('a\\\n\\\\d')\n",
+                Some(Risk::RegexSyntax),
+            ),
+            (
+                "import re\nre.compile('\\n' r'(?=a)')\n",
+                Some(Risk::RegexSyntax),
+            ),
+            // Truly dynamic calls stay DynamicRegex.
+            (
+                "import re\ndef f(pat):\n    return re.compile(pat)\n",
+                Some(Risk::DynamicRegex),
+            ),
+            (
+                "import re\ndef f(args):\n    return re.compile(*args)\n",
+                Some(Risk::DynamicRegex),
+            ),
+            (
+                "import re\ndef f(kw):\n    return re.compile(**kw)\n",
+                Some(Risk::DynamicRegex),
+            ),
+            (
+                "import re\ndef f(p):\n    return re.compile(r'a' + p)\n",
+                Some(Risk::DynamicRegex),
+            ),
+            ("import re\nre.compile()\n", Some(Risk::DynamicRegex)),
+        ] {
+            let facts = scan(src);
+            let actual: Vec<Risk> = [Risk::RegexSyntax, Risk::DynamicRegex]
+                .into_iter()
+                .filter(|r| facts.risks.contains_key(r))
+                .collect();
+            let expected: Vec<Risk> = expected.into_iter().collect();
+            assert_eq!(actual, expected, "unexpected regex risk for:\n{src}");
+        }
+    }
+
+    #[test]
+    fn str_octal_escape_preserves_unicode_and_bytes_truncates() {
+        let regex_risks = |src: &str| -> Vec<Risk> {
+            let facts = scan(src);
+            [Risk::RegexSyntax, Risk::DynamicRegex]
+                .into_iter()
+                .filter(|r| facts.risks.contains_key(r))
+                .collect()
+        };
+        assert_eq!(
+            regex_risks("import re\nre.compile('\\533(?=a)]')\n"),
+            vec![Risk::RegexSyntax],
+        );
+        assert_eq!(
+            regex_risks("import re\nre.compile(b'\\533(?=a)]')\n"),
+            Vec::<Risk>::new(),
+        );
+    }
+
+    #[test]
+    fn named_unicode_escape_stays_dynamic_regex() {
+        let facts = scan("import re\nre.compile(pattern='\\N{LEFT PARENTHESIS}?=a)')\n");
+        let actual: Vec<Risk> = [Risk::RegexSyntax, Risk::DynamicRegex]
+            .into_iter()
+            .filter(|r| facts.risks.contains_key(r))
+            .collect();
+        assert_eq!(actual, vec![Risk::DynamicRegex]);
+    }
+
+    #[test]
     fn a_format_string_is_not_typed_as_a_number() {
         let src = "def show(fmt):\n    return fmt % 3\n\n\
                    def rem(n):\n    return 10 % n\n";
@@ -11958,6 +12777,49 @@ def nested_shadow() -> str:
             ("xs: list[int]", "def g(xs):\n        xs += [1]"),
         ] {
             assert!(mutates(signature, body).is_empty(), "{signature}: {body}");
+        }
+    }
+
+    #[test]
+    fn monkeypatching_matches_ast_attribute_targets() {
+        for src in [
+            "Foo.bar = 1\n",
+            "Foo.Bar.baz = 1\n",
+            "(Foo).bar = 1\n",
+            "(Foo.bar) = 1\n",
+            "a, Foo.bar = 1, 2\n",
+            "[a, Foo.bar] = [1, 2]\n",
+            "(a, Foo.bar) = (1, 2)\n",
+            "[[(a, Foo.bar)]] = [[(1, 2)]]\n",
+            "*Foo.bar, x = [1, 2]\n",
+            "(Foo.bar): int = 1\n",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(
+                facts.risks.contains_key(&Risk::Monkeypatching),
+                "expected Risk::Monkeypatching for {src}"
+            );
+        }
+
+        for src in [
+            "self.x = 1\n",
+            "cls.x = 1\n",
+            "foo.Bar = 1\n",
+            "CACHE[\"a.b\"] = 1\n",
+            "Foo().bar = 1\n",
+            "ITEMS[0].bar = 1\n",
+            "A, obj.x = 1, 2\n",
+            "CONST = 1\n",
+            "(Foo.bar): int\n",
+            "Foo.bar: int\n",
+        ] {
+            let facts = scan(src);
+            assert_eq!(facts.parse_errors, 0, "{src}");
+            assert!(
+                !facts.risks.contains_key(&Risk::Monkeypatching),
+                "unexpected Risk::Monkeypatching for {src}"
+            );
         }
     }
 }

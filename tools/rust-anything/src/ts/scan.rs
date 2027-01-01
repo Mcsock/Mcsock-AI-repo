@@ -9,9 +9,9 @@ use oxc_ast::ast::{
     ExportFromDeclaration, Expression, ForInStatement, ForOfStatement, ForStatement, Function,
     IdentifierReference, ImportDeclaration, ImportDeclarationSpecifier, ImportExpression,
     NewExpression, Program, RegExpLiteral, SimpleAssignmentTarget, Statement,
-    StaticMemberExpression, TSAnyKeyword, TSFunctionType, TSMethodSignature, ThrowStatement,
-    TryStatement, UnaryExpression, UpdateExpression, VariableDeclarationKind, WhileStatement,
-    YieldExpression,
+    StaticMemberExpression, TSAnyKeyword, TSFunctionType, TSImportEqualsDeclaration,
+    TSMethodSignature, TSModuleReference, ThrowStatement, TryStatement, UnaryExpression,
+    UpdateExpression, VariableDeclarationKind, WhileStatement, YieldExpression,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::{ParseOptions, Parser};
@@ -555,6 +555,25 @@ impl<'a> Visit<'a> for DecodeFinder {
     }
 }
 
+/// The script of `new URL("./job.ts", import.meta.url)`, how a bundler finds a worker.
+fn script_url(it: &NewExpression<'_>) -> Option<String> {
+    let [
+        Argument::StringLiteral(path),
+        Argument::StaticMemberExpression(base),
+    ] = &it.arguments[..]
+    else {
+        return None;
+    };
+    let path = path.value.display().to_string();
+    let is_script = [".ts", ".mts", ".js", ".mjs", ".tsx", ".jsx"]
+        .iter()
+        .any(|ext| path.ends_with(ext));
+    let is_module_url =
+        matches!(base.object, Expression::ImportMeta(_)) && base.property.name == "url";
+
+    (is_script && is_module_url && path.starts_with('.')).then_some(path)
+}
+
 /// The names an expression reads, outside functions nested in it.
 struct Names(Vec<String>);
 
@@ -665,9 +684,25 @@ impl<'a> Visit<'a> for Collector {
         walk::walk_export_all_declaration(self, it);
     }
 
+    /// `import price = require("./price")`, how TypeScript imports a CommonJS module.
+    fn visit_ts_import_equals_declaration(&mut self, it: &TSImportEqualsDeclaration<'a>) {
+        if let TSModuleReference::ExternalModuleReference(module) = &it.module_reference {
+            self.import(
+                module.expression.value.display().to_string(),
+                it.import_kind.is_type(),
+                false,
+            );
+        }
+        walk::walk_ts_import_equals_declaration(self, it);
+    }
+
     fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
         match &it.source {
             Expression::StringLiteral(s) => self.import(s.value.display().to_string(), false, true),
+            // import(`./page.js`) is as fixed as a string
+            Expression::TemplateLiteral(t) if t.expressions.is_empty() && t.quasis.len() == 1 => {
+                self.import(t.quasis[0].value.raw.to_string(), false, true);
+            }
             _ => self.add(Risk::DynamicCode, it.span),
         }
         walk::walk_import_expression(self, it);
@@ -824,6 +859,9 @@ impl<'a> Visit<'a> for Collector {
                 self.add(Risk::DateParsing, it.span);
             }
             Some("URL" | "URLSearchParams" | "TextEncoder" | "TextDecoder") => {
+                if let Some(file) = script_url(it) {
+                    self.import(file, false, true);
+                }
                 self.add(Risk::WebApis, it.span);
             }
             Some("Function") => self.add(Risk::DynamicCode, it.span),
@@ -1111,6 +1149,28 @@ mod tests {
     }
 
     #[test]
+    fn an_import_equals_require_is_an_import() {
+        let facts = scan(
+            "a.ts",
+            "import price = require('./price')\n\
+             import fs = require('node:fs')\n\
+             import type types = require('./types')\n\
+             import Rate = price.Rate\n\
+             export const total = () => price.total(fs, Rate)\n",
+        );
+        let imports: Vec<_> = facts
+            .imports
+            .iter()
+            .map(|i| (i.specifier.as_str(), i.type_only))
+            .collect();
+        assert_eq!(
+            imports,
+            [("./price", false), ("node:fs", false), ("./types", true)]
+        );
+        assert!(facts.platforms.contains(&Platform::Node));
+    }
+
+    #[test]
     fn flags_runtime_apis_a_port_must_reproduce() {
         let facts = scan(
             "t.ts",
@@ -1309,6 +1369,18 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_file_is_an_import() {
+        let facts = scan(
+            "a.ts",
+            "const w = new Worker(new URL('./job.ts', import.meta.url), { type: 'module' })\n\
+             const logo = new URL('./logo.png', import.meta.url)\n\
+             const site = new URL('./page.js', base)\n",
+        );
+        let imports: Vec<_> = facts.imports.iter().map(|i| &i.specifier[..]).collect();
+        assert_eq!(imports, ["./job.ts"]);
+    }
+
+    #[test]
     fn module_state_includes_destructured_bindings() {
         for source in [
             "let { count } = { count: 0 }\nexport function bump() { count++ }\n",
@@ -1414,6 +1486,21 @@ mod tests {
         ] {
             assert!(decoded(code).is_empty(), "{code}: {:?}", decoded(code));
         }
+    }
+
+    #[test]
+    fn a_dynamic_import_of_a_plain_template_is_an_import() {
+        let facts = scan("a.ts", "export const load = () => import(`./page`)\n");
+        assert_eq!(facts.imports.len(), 1);
+        assert_eq!(facts.imports[0].specifier, "./page");
+        assert!(!facts.risks.contains_key(&Risk::DynamicCode));
+
+        let facts = scan(
+            "b.ts",
+            "export const load = (n: string) => import(`./${n}`)\n",
+        );
+        assert!(facts.imports.is_empty());
+        assert!(facts.risks.contains_key(&Risk::DynamicCode));
     }
 
     #[test]

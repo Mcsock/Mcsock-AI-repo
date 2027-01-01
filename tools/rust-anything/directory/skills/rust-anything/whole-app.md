@@ -9,8 +9,6 @@ makes the decisions; you find the facts.
 Everything you write for the port lives in `<repo>/rust/`: `MAP.md`, `DECISIONS.md`,
 `GLOSSARY.md`, `HANDOFF.md`, `RULES.md`, `research/`, `app-cases/`, the unit crates, and the `app/`
 crate.
-Why this shape, with sources:
-https://github.com/erkamyaman/rust-anything/blob/main/docs/research/whole-app-port.md
 
 ## The map
 
@@ -72,9 +70,10 @@ Seed branches (the tree grows from the answers):
 - **Checkpoints**: when you stop for the user's go-ahead (default: after each wave of the plan).
 - **Cutover**: switch at once, or run the Rust app beside the original first.
 
-Done when the frontier is empty and the user confirms you share one understanding. Write every
-decision to `rust/DECISIONS.md` as a short ADR, one section each, numbered in order and never
-renumbered; it is the source of truth for the rest of the port:
+Done when the frontier is empty and the user confirms you share one understanding (when nobody can
+answer, [SKILL.md](SKILL.md) says how to go on). Write every decision to `rust/DECISIONS.md` as a
+short ADR, one section each, numbered in order and never renumbered; it is the source of truth for
+the rest of the port:
 
 ```
 ## ADR-007: Keep the config file format
@@ -149,19 +148,19 @@ Use `--sandbox` to isolate the original. On Linux, `--sandbox` cannot run with `
 - If replay fails only on a SQLite file the CLI writes (`file data/app.db (binary)`) and the dump
   matches, the data is the same and only the file's bytes differ (another SQLite version or page
   size can do that). `--dumped data/app.db` compares the file by the dump instead. It drops a
-  comparison, so ask the user first; over MCP only they can set it.
+  comparison, so ask the user first.
 
 Run `rust-anything app replay <repo>` and confirm the original passes 100% of cases.
 <!-- skillunit:end cli-app-record -->
 
 A PHP server runs as `php -S 127.0.0.1:{port} router.php`; a C# app is recorded built
-(`dotnet out/app.dll`, a server with `--urls http://127.0.0.1:{port}`). Flags are saved in `rust/app-cases/rust-anything.json`; see
-[Saved settings](https://github.com/erkamyaman/rust-anything/blob/main/docs/whole-apps.md#saved-settings-rustapp-casesrust-anythingjson)
-for which settings stick, merge, or clear on re-record.
+(`dotnet out/app.dll`, a server with `--urls http://127.0.0.1:{port}`). Flags are saved in `rust/app-cases/rust-anything.json`.
 
 When later HTTP requests need an ID returned by an earlier one, use the opt-in
-[response bindings](https://github.com/erkamyaman/rust-anything/blob/main/docs/whole-apps.md#requests-that-depend-on-a-previous-response)
-in the inputs file: capture the ID, bind later path segments, and check response references.
+response bindings in the inputs file: capture the ID, bind later path segments, and check
+response references. For example `"flow":{"expect_status":201,"capture":{"order_id":"/id"}}` on the
+request that creates it, then `/orders/{{order_id}}` as a later path with
+`"flow":{"expect_status":200,"response_refs":{"/id":"order_id"}}`.
 Keep business fields in the comparison; do not normalize an entire response to hide the ID.
 
 Then list what the original offers and what no case exercises yet:
