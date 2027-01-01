@@ -80,10 +80,13 @@ function Remove-SkillDir {
         Write-Host "[DRY-RUN] remove $Path" -ForegroundColor Gray
         return $true
     }
-    Remove-Item -LiteralPath $Path -Recurse -Force
-    return $true
+    $kept = Join-Path (Split-Path -Parent (Split-Path -Parent $Path)) "skills-removed\$stamp"
+    $moved = Move-SkillDir -Source $Path -Destination (Join-Path $kept (Split-Path -Leaf $Path))
+    Write-Host "Moved $Path to $kept" -ForegroundColor Gray
+    return $moved
 }
 
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $dropNonWindows = @('agent-desktop-linux', 'agent-desktop-macos')
 
 $catalog = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\personal-config\skills.json') -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -166,11 +169,11 @@ if (-not $SkipAntigravity) {
             }
             $reaNode = $mcpObj.mcpServers.rea
             $packMcpPath = Join-Path $geminiPlugins 'pack-game-re\mcp_config.json'
-            $packMcpObj = [ordered]@{
-                mcpServers = [ordered]@{
-                    rea = $reaNode
-                }
+            $packMcpObj = if (Test-Path -LiteralPath $packMcpPath) { [System.IO.File]::ReadAllText($packMcpPath, $utf8NoBom) | ConvertFrom-Json } else { [pscustomobject]@{} }
+            if ($null -eq $packMcpObj.mcpServers) {
+                $packMcpObj | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{}) -Force
             }
+            $packMcpObj.mcpServers | Add-Member -NotePropertyName rea -NotePropertyValue $reaNode -Force
             Write-Utf8NoBom -Path $packMcpPath -Content (($packMcpObj | ConvertTo-Json -Depth 10) + "`n")
             [void]$mcpObj.mcpServers.PSObject.Properties.Remove('rea')
             Write-Utf8NoBom -Path $geminiMcp -Content (($mcpObj | ConvertTo-Json -Depth 10) + "`n")
@@ -220,8 +223,9 @@ if (-not $SkipCodex) {
             $secBody = $afterText.Substring(0, $secLen)
             $newline = if ($reaMatch.Value.Contains("`r`n")) { "`r`n" } else { "`n" }
 
-            if ($secBody -match '(?m)^\s*enabled\s*=\s*true\s*$') {
-                $secBodyUpdated = [regex]::Replace($secBody, '(?m)^(\s*enabled\s*=\s*)true(\s*)$', '${1}false$2', 1)
+            $isEnabled = [regex]'(?m)^(\s*enabled\s*=\s*)true\b'
+            if ($isEnabled.IsMatch($secBody)) {
+                $secBodyUpdated = $isEnabled.Replace($secBody, '${1}false', 1)
                 $tomlNext = $tomlNext.Substring(0, $afterStart) + $secBodyUpdated + $tomlNext.Substring($afterStart + $secLen)
             }
             elseif ($secBody -notmatch '(?m)^\s*enabled\s*=') {

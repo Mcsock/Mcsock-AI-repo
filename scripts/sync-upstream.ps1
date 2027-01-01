@@ -49,6 +49,8 @@ $repos = @(
 )
 
 $onlyList = @($Only | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+$unknown = @($onlyList | Where-Object { $_ -notin $repos.Name -and $_ -notin @($repos | ForEach-Object { "$($_.Cat)/$($_.Name)" }) })
+if ($unknown.Count) { throw "Unknown repository: $($unknown -join ', ')" }
 $selectedRepos = if ($onlyList.Count -gt 0) {
     $repos | Where-Object { $onlyList -contains $_.Name -or $onlyList -contains "$($_.Cat)/$($_.Name)" }
 } else {

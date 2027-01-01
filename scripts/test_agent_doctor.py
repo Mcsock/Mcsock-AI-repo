@@ -267,6 +267,62 @@ class DoctorTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unexpected REA'):
                 doctor.release_docs(self.home)
 
+    def test_export_keeps_credentials_out_of_the_repo(self):
+        repo, home = self.home / 'repo', self.home / 'user'
+        script = repo / 'scripts/sync-personal-config.ps1'
+        for folder in (script.parent, home / '.codex', home / '.gemini/config'):
+            folder.mkdir(parents=True)
+        shutil.copy(doctor.ROOT / 'scripts/sync-personal-config.ps1', script)
+        toml, mcp = 'personal-config/codex/config.template.toml', 'personal-config/antigravity/mcp_config.template.json'
+        plain = (doctor.ROOT / toml).read_text(encoding='utf-8')
+        secret = '\n'.join(('api_key = "S3CRET"', 'bearer_token = \'S3CRET\'', 'http_headers = { Authorization = "Bearer S3CRET", X-Org = "S3CRET" }', 'env = { GITHUB_TOKEN = "S3CRET", MY_PAT = "S3CRET", GOOD_HOME = \'C:\\tools\' }',
+                            'url = "https://me:S3CRET@x.io/mcp?api_key=S3CRET&b=S3CRET"', 'args = ["-y", "--api-key", "S3CRET", "--token=S3CRET", "--header", "Authorization: Bearer S3CRET", "sk-S3CRETS3CRET"]')) + '\n'
+        source = plain.replace('[mcp_servers.context7]\nurl = "https://mcp.context7.com/mcp"\n', f'[mcp_servers.context7]\n{secret}').replace('[mcp_servers.rea.env]\n', '[mcp_servers.rea.env]\nMY_PAT = "S3CRET"\n')
+        (home / '.codex/config.toml').write_text(source, encoding='utf-8')
+        servers = doctor.json.loads((doctor.ROOT / mcp).read_text(encoding='utf-8'))
+        servers['mcpServers']['x'] = {'env': {'GITHUB_PERSONAL_ACCESS_TOKEN': 'S3CRET', 'MY_PAT': 'S3CRET', 'GOOD_HOME': 'C:\\tools'}, 'headers': {'Authorization': 'Bearer S3CRET', 'X-Org': 'S3CRET'}, 'apiKey': 'S3CRET',
+                                      'serverUrl': 'https://me:S3CRET@x.io/mcp?api_key=S3CRET', 'args': ['-y', '--api-key', 'S3CRET', '--token=S3CRET', 'Authorization: Bearer S3CRET', 'sk-S3CRETS3CRET']}
+        (home / '.gemini/config/mcp_config.json').write_text(doctor.json.dumps(servers), encoding='utf-8')
+        subprocess.run([SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-Mode', 'Export', '-HomeDir', str(home)], capture_output=True, check=True, timeout=40)
+        shown = (repo / toml).read_text(encoding='utf-8')
+        self.assertNotIn('S3CRET', shown)
+        config, old = doctor.tomllib.loads(shown), doctor.tomllib.loads(plain)
+        self.assertEqual(config['mcp_servers']['context7']['env']['GOOD_HOME'], 'C:\\tools')
+        del config['mcp_servers']['rea']['env']['MY_PAT']
+        for name in ('rea', 'chrome-devtools', 'agent-desktop'):
+            self.assertEqual(config['mcp_servers'][name], old['mcp_servers'][name])
+        shown = (repo / mcp).read_text(encoding='utf-8')
+        self.assertNotIn('S3CRET', shown)
+        found = doctor.json.loads(shown)['mcpServers']
+        self.assertEqual(('C:\\tools', '-y'), (found['x']['env']['GOOD_HOME'], found['x']['args'][0]))
+        for name in ('context7', 'chrome-devtools', 'agent-desktop'):
+            self.assertEqual(found[name], servers['mcpServers'][name])
+
+    def test_budget_script_loses_no_file(self):
+        home = self.home / 'small home'
+        roots = ('.gemini/config', '.codex', '.agents')
+        for root in roots:
+            (home / root / 'skills/agent-desktop-linux').mkdir(parents=True)
+            (home / root / 'skills/agent-desktop-linux/mine.txt').write_text(root, encoding='utf-8')
+        pack = home / '.gemini/config/plugins/pack-game-re/mcp_config.json'
+        pack.parent.mkdir(parents=True)
+        pack.write_text('{"mcpServers": {"mine": {"command": "x"}}}', encoding='utf-8')
+        (home / '.gemini/config/mcp_config.json').write_text('{"mcpServers": {"rea": {"command": "rea"}, "other": {"command": "y"}}}', encoding='utf-8')
+        (home / '.codex/config.toml').write_text('[mcp_servers.rea]\nenabled = true # mine\n', encoding='utf-8')
+        script = doctor.ROOT / 'scripts/optimize-agent-budget.ps1'
+        subprocess.run([SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-HomeDir', str(home)], capture_output=True, check=True, timeout=60)
+        for root in roots:
+            self.assertFalse((home / root / 'skills/agent-desktop-linux').exists())
+            self.assertEqual([root], [file.read_text(encoding='utf-8') for file in (home / root).glob('skills-removed/*/agent-desktop-linux/mine.txt')])
+        self.assertEqual({'mine', 'rea'}, set(doctor.json.loads(pack.read_text(encoding='utf-8'))['mcpServers']))
+        self.assertEqual('[mcp_servers.rea]\nenabled = false # mine\n', (home / '.codex/config.toml').read_text(encoding='utf-8'))
+
+    def test_upstream_sync_refuses_an_unknown_name(self):
+        script = doctor.ROOT / 'scripts/sync-upstream.ps1'
+        done = subprocess.run([SHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(script), '-Only', 'no-such-repo'], capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(0, done.returncode)
+        self.assertIn('no-such-repo', done.stdout + done.stderr)
+
     def test_windows_template_restore_preserves_existing_configs(self):
         home = self.home / 'Windows User'
         home.mkdir()

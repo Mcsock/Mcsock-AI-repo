@@ -112,46 +112,98 @@ function Sanitize-PathString {
     return $out
 }
 
+$redacted = '<REDACTED>'
+$secretName = '(?:token|secret|passw(?:or)?d|pwd|(?<!hot)key|auth\w*|bearer|cookie|credentials?|(?<![a-z])pat)'
+$secretFlag = "--?[\w-]*$secretName"
+$valueTable = '^(?:env|headers|http_headers)$'
+$quoted = '(?:"""[^\n]*?"""|''''''[^\n]*?''''''|"(?:\\.|[^"\\])*"|''[^'']*'')'
+
+function Hide-Secret {
+    param([string]$Text)
+    $Text = $Text -replace '(://)[^\s/@"'']+@', "`$1$redacted@"
+    $Text = $Text -replace '(https?://[^\s?"'']*\?)[^\s"'']+', "`$1$redacted"
+    $Text = $Text -replace ('(?i)(' + $secretFlag + '=)[^\s"'',]+'), "`$1$redacted"
+    $Text = $Text -replace ('(?i)([\w-]*' + $secretName + '\s*:\s+)[^"''\n]+'), "`$1$redacted"
+    $Text = $Text -replace '(?i)(\bbearer\s+)[^\s"'',<]+', "`$1$redacted"
+    return $Text -replace '\b(?:sk-|ctx7sk-|gh[opsu]_|github_pat_|xox[a-z]-|glpat-|hf_|npm_|pypi-|AKIA|AIza|eyJ)[\w.-]{8,}', $redacted
+}
+
+function Test-PublicValue {
+    param(
+        [string]$Name,
+        [string]$Value
+    )
+    return ($Name -eq 'REA_ANALYSIS_PROVIDER') -or ($Name -notmatch "(?i)$secretName$" -and $Value -match '^(?:<USERPROFILE>|<MCSOCK_REPO>|[A-Za-z]:[\\/])')
+}
+
+function Hide-TomlSecret {
+    param(
+        [string]$Line,
+        [bool]$Values
+    )
+    $pair = '(?<name>[\w.-]+|"[^"]*"|''[^'']*'')(?<equals>\s*=\s*)(?<value>' + $quoted + ')'
+    $Line = [regex]::Replace($Line, $pair, {
+        param($match)
+        $name = $match.Groups['name'].Value.Trim('"''')
+        $value = $match.Groups['value'].Value.Trim('"''')
+        $hidden = if ($Values) { -not (Test-PublicValue -Name $name -Value $value) } else { $name -match "(?i)$secretName$" }
+        if ($hidden) { return $match.Groups['name'].Value + $match.Groups['equals'].Value + '"' + $redacted + '"' }
+        return $match.Value
+    })
+    $Line = $Line -replace ('(?i)(["'']' + $secretFlag + '["'']\s*,\s*)' + $quoted), ('$1"' + $redacted + '"')
+    return Hide-Secret -Text $Line
+}
+
+function Sanitize-JsonValue {
+    param(
+        [string]$Name,
+        $Value,
+        [string]$UserHome,
+        [bool]$Values
+    )
+    if ($Name -match "(?i)$secretName$") {
+        return $redacted
+    }
+    $clean = Sanitize-JsonNode -Node $Value -UserHome $UserHome -Values ($Name -match $valueTable)
+    if ($Values -and $clean -is [string] -and -not (Test-PublicValue -Name $Name -Value $clean)) {
+        return $redacted
+    }
+    return ,$clean
+}
+
 function Sanitize-JsonNode {
     param(
         $Node,
-        [string]$UserHome
+        [string]$UserHome,
+        [bool]$Values = $false
     )
     if ($null -eq $Node) {
         return $null
     }
     if ($Node -is [string]) {
-        return Sanitize-PathString -Text $Node -UserHome $UserHome
+        return Hide-Secret -Text (Sanitize-PathString -Text $Node -UserHome $UserHome)
     }
     if ($Node -is [System.Collections.IDictionary]) {
         $res = [ordered]@{}
         foreach ($k in $Node.Keys) {
-            if ($k -match '^(?i)(token|secret|password|key|bearer)$') {
-                $res[$k] = '<REDACTED>'
-            }
-            else {
-                $res[$k] = Sanitize-JsonNode -Node $Node[$k] -UserHome $UserHome
-            }
+            $res[$k] = Sanitize-JsonValue -Name $k -Value $Node[$k] -UserHome $UserHome -Values $Values
         }
         return $res
     }
     if ($Node -is [pscustomobject]) {
         $res = [ordered]@{}
         foreach ($prop in $Node.PSObject.Properties) {
-            $k = $prop.Name
-            if ($k -match '^(?i)(token|secret|password|key|bearer)$') {
-                $res[$k] = '<REDACTED>'
-            }
-            else {
-                $res[$k] = Sanitize-JsonNode -Node $prop.Value -UserHome $UserHome
-            }
+            $res[$prop.Name] = Sanitize-JsonValue -Name $prop.Name -Value $prop.Value -UserHome $UserHome -Values $Values
         }
         return $res
     }
     if (($Node -is [System.Collections.IEnumerable]) -and -not ($Node -is [string])) {
         $list = New-Object System.Collections.ArrayList
+        $last = ''
         foreach ($item in $Node) {
-            [void]$list.Add((Sanitize-JsonNode -Node $item -UserHome $UserHome))
+            $clean = if ($last -is [string] -and $last -match "(?i)^$secretFlag$") { $redacted } else { Sanitize-JsonNode -Node $item -UserHome $UserHome }
+            [void]$list.Add($clean)
+            $last = $item
         }
         return ,$list
     }
@@ -281,8 +333,8 @@ function Export-SanitizedCodexConfig {
                 continue
             }
             $san = Sanitize-PathString -Text $line -UserHome $UserHome
-            $san = [regex]::Replace($san, '(?i)^(\s*(?:token|secret|password|bearer)\s*=\s*)"[^"]*"', '$1"<REDACTED>"')
-            $outLines.Add($san)
+            $holdsValues = ($currentSection -split '\.')[-1] -match $valueTable -or ($secKey -split '\.')[0] -match $valueTable
+            $outLines.Add((Hide-TomlSecret -Line $san -Values $holdsValues))
         }
     }
 

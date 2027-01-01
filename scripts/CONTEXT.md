@@ -15,7 +15,7 @@ description: Installers, sync, repo checks and hook code.
 | `agent-doctor.ps1`, `agent_doctor.py`, `probe_tools.py` | Check, install, sync, roll back and probe the agents | [agent-doctor.md](../_shared/agent-doctor.md) |
 | `sync-personal-config.ps1` | Copy rules between this repo and the agents | [personal-config](../personal-config/CONTEXT.md) |
 | `sync-upstream.ps1` | Update the vendored repos | [agent-install.md](../_shared/agent-install.md) |
-| `optimize-agent-budget.ps1` | Move and remove skills in the home folders of the agents. Run it with `-DryRun` first | None |
+| `optimize-agent-budget.ps1` | Move skills in the home folders of the agents. Skills that Windows does not need go to `skills-removed`. Run it with `-DryRun` first | None |
 | `claude_hooks.py`, `rule_hooks.py` | Core of the three hook sets, and the shared checks | [rule-hooks.md](../_shared/rule-hooks.md) |
 | `codex_hooks.py`, `agy_hooks.py` | Code for one agent only | [codex-hooks.md](../_shared/codex-hooks.md), [agy-hooks.md](../_shared/agy-hooks.md) |
 | `dsh_hooks.py` | Code for DeepSeek Harness only | [deepseek.md](../anti-claudex/deepseek.md) |
