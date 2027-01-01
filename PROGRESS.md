@@ -3,6 +3,7 @@
 This file tells the current state of the work. Replace old text. Do not add a history. The history to 2026-12-27 is in Git: `git show 918ac10bb:PROGRESS.md`.
 
 ## Verified
+- All 37 vendored repos were synced on 2027-01-01 (commit `13c64d4e7`), and 23 of them changed. The installed skills are equal to the repo (0 differences). `graphify` on this PC is 0.9.139.
 - A line `Nguồn cũ:` that names only files of the project itself does not count as research now (2026-12-31). Before, the hook accepted such a file if its name was in the output of an earlier search. In 18 real lines, the hook now refuses the 7 lines that name only files of the project.
 - The hooks and their checks are faster ([spec 012](specs/012-faster-checks/spec.md), 2026-12-31). The complete doctor gives 664 passed, 0 failed and 1 that waits for the owner (Codex). The answers for the recorded sessions of Claude Code are equal ([all numbers](specs/012-faster-checks/research.md#results)).
   - The complete doctor takes 319 to 350 seconds in two runs (before: 434 to 454). It shows a defect in a list or a document after 4 seconds and stops.
