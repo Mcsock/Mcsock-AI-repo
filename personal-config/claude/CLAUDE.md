@@ -105,7 +105,7 @@ Reference budgets for each step: 500–1,500 for a question, 2,000–4,000 for a
 - Codex, normal work: no model flag. The default is Astra 6.3 medium.
 - Codex, heavy work (for example, two agents write code for one task): you can use `--model gpt-6.3-astra --effort high`.
 - The three lines above are the model choice of the user. If a request names a model, use that model.
-- Keep Codex fast mode on (`service_tier` in `~/.codex/config.toml`). It has no extra cost through 2026-12-31. From 2027-01-01 it costs 2 times as much. Then ask the user one time whether to keep it.
+- Keep Codex fast mode off (`service_tier = "default"` in `~/.codex/config.toml`). It costs 2 times as much. The user decided this on 2027-01-01. Set it to on only if the user asks.
 - The setup, commands and limits are in `<MCSOCK_REPO>/anti-claudex/CONTEXT.md`. If `codex`, `agy` or a plugin is missing, tell the user and refer to that file.
 
 ## 4. No Comments in Code

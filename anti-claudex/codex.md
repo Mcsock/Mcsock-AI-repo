@@ -34,12 +34,12 @@ If you are not signed in, run `codex login`.
 /codex:setup
 ```
 
-3. Set the defaults at the top of `~/.codex/config.toml`. `priority` means Fast.
+3. Set the defaults at the top of `~/.codex/config.toml`. `default` means the Standard speed. `priority` means Fast. Do not delete the `service_tier` line, because Codex can then use the default speed of the model.
 
 ```toml
 model = "gpt-6.3-astra"
 model_reasoning_effort = "medium"
-service_tier = "priority"
+service_tier = "default"
 ```
 
 Agent Doctor does not install the plugin. It does not replace a `config.toml` that exists.
@@ -52,7 +52,7 @@ Agent Doctor does not install the plugin. It does not replace a `config.toml` th
 | Normal | No flag. The default is Astra 6.3 medium |
 | Heavy, for example two agents write code for one task | You can use `--model gpt-6.3-astra --effort high` |
 
-Claude selects the level when it gives the task. Codex does not change the model for a heavier task. With the ChatGPT Business plan, Fast has the Standard price through 2026-12-31. After that date, it costs 2 times as much for the two models above.
+Claude selects the level when it gives the task. Codex does not change the model for a heavier task. With the ChatGPT Business plan, Fast costs 2 times as much for the two models above. The owner set Fast to off on 2027-01-01.
 
 ## Use
 
