@@ -11,6 +11,7 @@ This file tells the current state of the work. Replace old text. Do not add a hi
   - The export of `sync-personal-config.ps1` now hides secrets by key name, flag, URL, header and token prefix. The export of the current templates did not change.
   - `optimize-agent-budget.ps1` now moves a removed skill folder to `skills-removed`. Before, it deleted the folder.
   - The complete doctor on the final code gives 827 passed, 0 failed, 5 skipped and 1 that waits for the owner (Codex). It takes 458 seconds.
+  - After that run, the new copy for Codex was installed and the owner approved its six hooks. `LIVE-MATCH` and `LIVE-TRUST` pass.
   - The old code and the new code gave the same answer for 4,256 of 4,258 recorded calls. The two differences are changes of only punctuation.
 - All 37 vendored repos were synced on 2027-01-01 (commit `13c64d4e7`), and 23 of them changed. The installed skills are equal to the repo (0 differences). `graphify` on this PC is 0.9.139.
   - After the sync, three programs on this PC were older than the repo. `fast-anything` is now 4.5.0, `ctx7` is 0.13.10 and `rust-anything` is 6.5.0. The skill `fast-profile` is now in `skills.json`.
@@ -126,7 +127,6 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - Agent Doctor and `sync-personal-config.ps1` use only the usual config folders.
 
 ## Next actions
-- The owner approves the six hooks in `/hooks` of Codex. The current copy is installed, but Codex does not run a hook before the approval.
 0. After a pull of spec 010 on another computer, run `scripts/agent-doctor.ps1 -Sync -Install`. It installs the six new skills.
 1. Do the steps "Real session" of [the quickstart](specs/002-load-named-skills/quickstart.md) for each agent.
 2. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.
