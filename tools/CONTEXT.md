@@ -27,6 +27,17 @@ The hooks read the names and the entries from this table. Each vendored repo of 
 | `fast-anything` | [open](fast-anything/skills/fast-anything/SKILL.md) | Find slow code and measure a change |
 | `ast-grep` | [open](ast-grep/ast-grep/skills/ast-grep/SKILL.md) | Find and change code by its structure |
 
+## Fast Anything without its MCP server
+The skill `fast-anything` names MCP tools, for example `fast_diagnose`. Our config does not include that MCP server. Use the CLI in the project folder:
+
+| MCP tool in the skill | Command |
+|---|---|
+| `fast_inspect` | `fast-anything inspect --json` |
+| `fast_diagnose`, `fast_scan` | `fast-anything scan --json --quick -- <command>` |
+| `fast_status` | `fast-anything status --json` |
+
+The CLI has no command `diagnose`. For the other tools, read `fast-anything --help`.
+
 ## Broken on purpose
 The route to each of these entries is longer than 8,000 tokens, because the upstream files are long:
 

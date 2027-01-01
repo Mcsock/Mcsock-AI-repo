@@ -13,6 +13,8 @@ This file tells the current state of the work. Replace old text. Do not add a hi
   - The complete doctor on the final code gives 827 passed, 0 failed, 5 skipped and 1 that waits for the owner (Codex). It takes 458 seconds.
   - The old code and the new code gave the same answer for 4,256 of 4,258 recorded calls. The two differences are changes of only punctuation.
 - All 37 vendored repos were synced on 2027-01-01 (commit `13c64d4e7`), and 23 of them changed. The installed skills are equal to the repo (0 differences). `graphify` on this PC is 0.9.139.
+  - After the sync, three programs on this PC were older than the repo. `fast-anything` is now 4.5.0, `ctx7` is 0.13.10 and `rust-anything` is 6.5.0. The skill `fast-profile` is now in `skills.json`.
+  - The new skill `fast-anything` names MCP tools that our config does not include. [The tools guide](tools/CONTEXT.md#fast-anything-without-its-mcp-server) gives the CLI commands. A test on a sample project found the slow function.
 - A line `Nguồn cũ:` that names only files of the project itself does not count as research now (2026-12-31). Before, the hook accepted such a file if its name was in the output of an earlier search. In 18 real lines, the hook now refuses the 7 lines that name only files of the project.
 - The hooks and their checks are faster ([spec 012](specs/012-faster-checks/spec.md), 2026-12-31). The complete doctor gives 664 passed, 0 failed and 1 that waits for the owner (Codex). The answers for the recorded sessions of Claude Code are equal ([all numbers](specs/012-faster-checks/research.md#results)).
   - The complete doctor takes 319 to 350 seconds in two runs (before: 434 to 454). It shows a defect in a list or a document after 4 seconds and stops.
@@ -30,7 +32,7 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - The hooks are faster ([spec 010](specs/010-faster-hooks/spec.md)). No rule changed its decision: 915 answers from real sessions are equal. The end of a turn with changed files takes 4.9 seconds or less (before: 9.5 or more). The first edit in a long session takes 1.1 seconds (before: 3.4). The full doctor takes 374 seconds (before: 450) ([all numbers](specs/010-faster-hooks/research.md#results)).
 - The doctor has the option `--fast` for the time of a change. It takes 249 seconds, 67% of the time of the full run. The owner accepted this on 2026-12-28. The full run stays necessary before a commit. All tasks of spec 010 are complete.
 - The owner selected small corrections in Python and no port of the hooks to Rust, after a measurement on 2026-12-28.
-- The Rust tools are installed: Rust 1.101.0 with `clippy` and `rust-analyzer`, the CLI `rust-anything` 6.4.1 and the plugin `rust-analyzer-lsp`. In a sample project, `rust-analyzer` and `cargo check` found an error on purpose. `GATE-LANGUAGE` and `STOP-LANGUAGE` now include `.rs` files (constitution 10.0.0).
+- The Rust tools are installed: Rust 1.101.0 with `clippy` and `rust-analyzer`, the CLI `rust-anything` and the plugin `rust-analyzer-lsp`. In a sample project, `rust-analyzer` and `cargo check` found an error on purpose. `GATE-LANGUAGE` and `STOP-LANGUAGE` now include `.rs` files (constitution 10.0.0).
 - `rust-anything` is in `tools/`. `skillspector` found nothing dangerous in its skill and its plugin.
 - `fast-anything` (commit `3663054`) and the skills of `ast-grep` (commit `eeaf83b`) are in `tools/`. The owner approved them on 2026-12-28. The registry has 18 core skills. In a temporary clone with all files in Git, `check-icm.ps1` and `test_agent_doctor.py` pass.
 - [demolab](https://github.com/google-gemini/demolab) (commit `19edd06`) is not in this repo. This is a decision of the owner on 2026-12-28.
@@ -124,7 +126,7 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - Agent Doctor and `sync-personal-config.ps1` use only the usual config folders.
 
 ## Next actions
-- Codex still uses an older copy of the hooks. Run `python -I -B -X utf8 scripts/codex_hooks.py install`. Then the owner approves the six hooks in `/hooks` of Codex.
+- The owner approves the six hooks in `/hooks` of Codex. The current copy is installed, but Codex does not run a hook before the approval.
 0. After a pull of spec 010 on another computer, run `scripts/agent-doctor.ps1 -Sync -Install`. It installs the six new skills.
 1. Do the steps "Real session" of [the quickstart](specs/002-load-named-skills/quickstart.md) for each agent.
 2. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.

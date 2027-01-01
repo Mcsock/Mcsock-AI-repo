@@ -110,6 +110,7 @@
         "domain-modeling": "skills/mattpocock-skills/skills/engineering/domain-modeling",
         "effort-calibrator": "skills/fable-5-skills/skills/effort-calibrator",
         "fast-optimize": "tools/fast-anything/skills/fast-optimize",
+        "fast-profile": "tools/fast-anything/skills/fast-profile",
         "fast-resources": "tools/fast-anything/skills/fast-resources",
         "fast-verify": "tools/fast-anything/skills/fast-verify",
         "git-guardrails-claude-code": "skills/mattpocock-skills/skills/misc/git-guardrails-claude-code",
