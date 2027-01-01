@@ -27,6 +27,10 @@ This file tells the current state of the work. Replace old text. Do not add a hi
   - `gemini-frontend-design` and `deep-research` do almost the same work as `hallmark`, `impeccable` and `research`.
   - `nano-banana-parallax` and the image part of `research-visuals` need a Gemini API key. The environment variables of this computer have no such key.
   - `skillspector` gave a high risk to these two skills. We read each finding, and all of them were false. It did not examine `gemini-frontend-design` and `nano-banana-parallax` completely.
+- [markitdown](https://github.com/microsoft/markitdown) is not in this repo. This is a decision of the owner on 2027-01-01.
+  - Git tracks no PDF, Office or EPUB file in this repo. Thus the tool has nothing to convert here.
+  - The skills `pdf`, `docx`, `pptx` and `xlsx` of Claude Code and the tool `graphify` already read most of these formats.
+  - The repo of markitdown has no `SKILL.md`. It is a Python library with a CLI. If a task needs it, run it with `uvx --from "markitdown[pdf,docx,pptx,xlsx]" markitdown <file>`. Do not add it to `tools/`.
 - An installed rule file can have [local rules](_shared/agent-doctor.md#behavior) for only one computer. The two sync scripts keep them, and the export does not copy them to this repo. The owner asked for this on 2026-12-30.
 - Results on the final code of spec 010: doctor 413 passed and 0 failed, `--prove` 569 passed, and all hook test files pass. `pyright` finds 198 errors. The 3 new ones are not defects.
 - [Spec 013](specs/013-fix-stress-defects/spec.md) corrected the 35 defects of the hooks. Astra and Neon wrote the code, and Claude corrected and merged it. Results on the final code: doctor 811 passed, 0 failed and 1 waiting, in 421 seconds.
