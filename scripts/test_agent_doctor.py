@@ -289,7 +289,7 @@ class DoctorTests(unittest.TestCase):
         config, old = doctor.tomllib.loads(shown), doctor.tomllib.loads(plain)
         self.assertEqual(config['mcp_servers']['context7']['env']['GOOD_HOME'], 'C:\\tools')
         del config['mcp_servers']['rea']['env']['MY_PAT']
-        for name in ('rea', 'chrome-devtools', 'agent-desktop'):
+        for name in ('rea', 'chrome-devtools', 'agent-desktop', 'fast-anything'):
             self.assertEqual(config['mcp_servers'][name], old['mcp_servers'][name])
         shown = (repo / mcp).read_text(encoding='utf-8')
         self.assertNotIn('S3CRET', shown)

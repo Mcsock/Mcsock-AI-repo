@@ -46,12 +46,18 @@ REA_BROWSER_EXECUTABLE = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 
 [mcp_servers.chrome-devtools]
 command = "C:/Program Files/nodejs/node.exe"
-args = ["<USERPROFILE>/AppData/Roaming/npm/node_modules/chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js", "--isolated", "--no-usage-statistics", "--no-performance-crux"]
+args = ["<USERPROFILE>/AppData/Roaming/npm/node_modules/chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js", "--isolated", "--no-usage-statistics", "--no-performance-crux", "--memoryDebugging"]
 
 [mcp_servers.agent-desktop]
 env = { AGENT_DESKTOP_HOME = '<USERPROFILE>\AppData\Local\AgentDesktop\state-1.4' }
 command = '<USERPROFILE>\AppData\Roaming\npm\node_modules\agent-desktop\bin\agent-desktop-win32-x64.exe'
 args = ["mcp"]
+
+[mcp_servers.fast-anything]
+command = 'C:\Program Files\nodejs\node.exe'
+args = ['<USERPROFILE>\AppData\Roaming\npm\node_modules\@el4cteo\fast-anything\dist\cli.js', "mcp"]
+startup_timeout_sec = 30.0
+tool_timeout_sec = 600.0
 
 [windows]
 sandbox = "elevated"

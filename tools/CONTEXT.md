@@ -28,7 +28,7 @@ The hooks read the names and the entries from this table. Each vendored repo of 
 | `ast-grep` | [open](ast-grep/ast-grep/skills/ast-grep/SKILL.md) | Find and change code by its structure |
 
 ## Fast Anything without its MCP server
-The skill `fast-anything` names MCP tools, for example `fast_diagnose`. Our config does not include that MCP server. Use the CLI in the project folder:
+The skill `fast-anything` names MCP tools, for example `fast_diagnose`. Claude Code and Codex have that server ([installation](../_shared/agent-install.md#code-tools)). Antigravity does not have it. Without the server, use the CLI in the project folder:
 
 | MCP tool in the skill | Command |
 |---|---|

@@ -35,8 +35,9 @@ Core baseline configured across Codex ([codex/config.template.toml](codex/config
 |---|---|---|---|
 | `context7` | Backend + UI Libs | Official library documentation lookup | HTTPS endpoint in Codex. `npx @upstash/context7-mcp` in Antigravity |
 | `rea` *(on-demand RE)* | Backend / RE | Reverse Engineering (`ghidra`, `jadx`, `apktool`, `adb`, `wabt`, `rizin`, `objdump`) | In Antigravity, it is in the disabled plugin `pack-game-re/mcp_config.json`. In Codex, `config.toml` has `enabled = false` by default. The CLI `rea.cmd` is in `<USERPROFILE>\.local\bin` |
-| `chrome-devtools` | Design + Web QA | Browser DOM, network, console, performance & a11y debugging | `--isolated --no-usage-statistics --no-performance-crux` |
+| `chrome-devtools` | Design + Web QA | Browser DOM, network, console, performance & a11y debugging | `--isolated --no-usage-statistics --no-performance-crux --memoryDebugging` |
 | `agent-desktop` | Desktop Auto | Windows desktop UI automation & accessibility tree | Global npm package `agent-desktop` |
+| `fast-anything` | Code performance | Find slow code and measure a change | Global npm package. In Codex and Claude Code (user scope), not in Antigravity. It uses the folder of the session |
 | `figma-context-mcp` *(optional per project)* | Design Track | Extract live Figma layout, tokens & component trees | Vendored in `mcp-servers/figma-context-mcp`. For a Figma project, enable it with `FIGMA_API_KEY` |
 
 ## 4. Antigravity Plugins & Preferences

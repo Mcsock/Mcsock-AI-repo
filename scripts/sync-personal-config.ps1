@@ -283,6 +283,7 @@ function Export-SanitizedCodexConfig {
         'mcp_servers.rea.env',
         'mcp_servers.chrome-devtools',
         'mcp_servers.agent-desktop',
+        'mcp_servers.fast-anything',
         'windows',
         'sandbox_workspace_write',
         'features',

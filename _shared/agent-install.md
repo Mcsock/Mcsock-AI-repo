@@ -53,6 +53,10 @@ winget install --id Rustlang.Rustup --exact --override "-y --profile minimal --d
 
 - Keep `typescript` at version 6. Version 7 has no `tsserver.js`, and `typescript-language-server` needs that file.
 - `tools/` has the skills of `ast-grep` and `fast-anything`. The programs come from npm.
+- The skill `fast-anything` needs its MCP server. The [Codex template](../personal-config/codex/config.template.toml) has it. For Claude Code, run this command one time:
+  ```powershell
+  claude mcp add --scope user fast-anything -- node "$env:APPDATA\npm\node_modules\@el4cteo\fast-anything\dist\cli.js" mcp
+  ```
 - Get the program `fast-anything` only from npm. An issue of that project warns about malware on a website with almost the same name.
 - Rust needs the MSVC linker. Thus install the C++ tools of Visual Studio and a Windows SDK first. The Rust tools use approximately 1 GB on the disk.
 - Get `rust-anything` from its [GitHub releases](https://github.com/erkamyaman/rust-anything/releases/latest). Download the Windows zip and `SHA256SUMS`. Compare the full checksum. Then copy `rust-anything.exe` to `~/.local/bin`. Do not use the npm version on Windows, because an agent cannot start it.
@@ -85,6 +89,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -DryRun
 powershell -ExecutionPolicy Bypass -File .\scripts\agent-doctor.ps1 -Sync
 ```
 - `-Rollback` restores the last backup.
+- After a sync, compare the programs with the repo: run `agent-doctor.ps1 -Probe`. It does not check `fast-anything` and `rust-anything`. For these two, compare `--version` with the version in the repo.
+- An upstream folder comes from the main branch, and a program comes from a release. Thus a skill can name a tool that the newest release does not have.
 - `-Check` compares the installed `graphify` with the repo version. It finds installations from `uv` and `pip install --user`. It does not find a custom `UV_TOOL_DIR` or a `pip` installation for all users.
 
 ## Add a vendored repo

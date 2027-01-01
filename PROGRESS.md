@@ -15,7 +15,7 @@ This file tells the current state of the work. Replace old text. Do not add a hi
   - The old code and the new code gave the same answer for 4,256 of 4,258 recorded calls. The two differences are changes of only punctuation.
 - All 37 vendored repos were synced on 2027-01-01 (commit `13c64d4e7`), and 23 of them changed. The installed skills are equal to the repo (0 differences). `graphify` on this PC is 0.9.139.
   - After the sync, three programs on this PC were older than the repo. `fast-anything` is now 4.5.0, `ctx7` is 0.13.10 and `rust-anything` is 6.5.0. The skill `fast-profile` is now in `skills.json`.
-  - The new skill `fast-anything` names MCP tools that our config does not include. [The tools guide](tools/CONTEXT.md#fast-anything-without-its-mcp-server) gives the CLI commands. A test on a sample project found the slow function.
+  - The new skill `fast-anything` needs its MCP server. Claude Code and Codex now have it. Each agent called `fast_inspect` in a sample project, and the server used the correct folder. Without the server, use [the CLI](tools/CONTEXT.md#fast-anything-without-its-mcp-server).
 - A line `Nguồn cũ:` that names only files of the project itself does not count as research now (2026-12-31). Before, the hook accepted such a file if its name was in the output of an earlier search. In 18 real lines, the hook now refuses the 7 lines that name only files of the project.
 - The hooks and their checks are faster ([spec 012](specs/012-faster-checks/spec.md), 2026-12-31). The complete doctor gives 664 passed, 0 failed and 1 that waits for the owner (Codex). The answers for the recorded sessions of Claude Code are equal ([all numbers](specs/012-faster-checks/research.md#results)).
   - The complete doctor takes 319 to 350 seconds in two runs (before: 434 to 454). It shows a defect in a list or a document after 4 seconds and stops.
@@ -123,6 +123,9 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - Antigravity hooks: a passed test, a run that Claude started and the Antigravity app were not seen in a real session.
 
 ## Known defects
+- Two skills are newer than the newest release of their program after the sync of 2027-01-01:
+  - `memory-leak-debugging` names `get_memory_metrics`. `chrome-devtools-mcp` 1.17.0 does not have it. The other memory tools work, because Codex and Antigravity now start the server with `--memoryDebugging`.
+  - `reverse-engineer-anything` names `inspect_cpp_classes` and `read_file_bytes`. REA 7.1.0 (installed) and 7.2.0 (newest) do not have them. The owner decided on 2027-01-01 to keep 7.1.0.
 - The hooks have no known defect that a [stress case](_shared/rule-hooks.md#stress-cases) shows. Their known limits are in [the hook guide](_shared/rule-hooks.md#limits).
 - Agent Doctor and `sync-personal-config.ps1` use only the usual config folders.
 
