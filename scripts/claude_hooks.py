@@ -408,7 +408,7 @@ def repeated(data, paths):
         if given.get('gone') or 'content' in given or not rules.grepped(path) or not path.exists():
             continue
         for old, new in given.get('changes') or [(given.get('old_string'), given.get('new_string'))]:
-            found = rules.change(str(old), str(new or '')) if old else None
+            found = rules.change(str(old), str(new or '')) if old is not None else None
             row = [rules.digest(json.dumps(found)), rules.digest(f'{path}|{old}')]
             if found and row not in rows:
                 rows.append(row)

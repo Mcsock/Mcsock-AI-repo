@@ -95,6 +95,8 @@ class StructureTests(unittest.TestCase):
         self.check()
         self.add('_shared/CONTEXT.md', '\n'.join(f'[x]({link})' for link in bad))
         self.check(*(f'_shared/CONTEXT.md: no heading for {link}' for link in bad))
+        done = subprocess.run([sys.executable, '-I', str(HERE / 'icm_structure.py'), str(self.root), '_shared/CONTEXT.md'], capture_output=True, encoding='utf-8')
+        self.assertIn('_shared/CONTEXT.md: no heading for #gone', done.stdout, done.stderr)
 
     def test_number_of_vendored_repos(self):
         self.put('AGENTS.md', SAMPLE['AGENTS.md'].replace('4', '3'))

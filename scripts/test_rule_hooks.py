@@ -117,7 +117,7 @@ class RuleTests(unittest.TestCase):
         self.computer()
         self.assertEqual([], [text for text in (
             'hỏi codex và claude về research', 'chạy lại git push', 'dùng python', 'review giúp tôi, rồi code review', 'speckit là gì', '/compact', '/tmp/x và /c/Users', 'a/ponytail/b', r'C:\x\ponytail',
-            'https://github.com/x/ponytail', '[ponytail](https://x.y)', '```\nponytail\n```', '<pasted_content id="a1">\nponytail <b>\n</pasted_content id="a1">', 'mở ponytail.md và icm-architect.zip',
+            'https://github.com/x/ponytail', '[ponytail](https://x.y)', '[ponytail](https://x.y/a_(b))', '```\nponytail\n```', '~~~\nponytail\n~~~', '````\n```\nponytail\n````', '<pasted_content id="a1">\nponytail <b>\n</pasted_content id="a1">', 'mở ponytail.md và icm-architect.zip',
             'my-ponytail, ponytail-extra', '<task-notification>graphify</task-notification>', 'off-skill và off', 'skills/ponytail', '~/.claude/skills/ponytail', 'v1/ponytail',
             '<b>', 'pager và flutter', '') if self.names(text)])
 
@@ -241,7 +241,7 @@ class RuleTests(unittest.TestCase):
                 (item('codex', 'plugin'), 'Skill', {'skill': 'codex:setup'}, True), (item('codex', 'plugin'), 'Agent', {'subagent_type': 'codex:codex-rescue'}, True), (item('codex', 'plugin'), 'Skill', {'skill': 'codex'}, False),
                 (item('context7', 'plugin'), 'mcp__plugin_context7_context7__query-docs', {}, True), (item('shop db', 'mcp'), 'mcp__shop_db__list', {}, True), (item('shop', 'mcp'), 'mcp__shop_db__list', {}, False),
                 (item('context7', 'entry', 'server'), 'mcp__plugin_context7_context7__query-docs', {}, True), (item('map-server', 'entry', 'server'), 'mcp__map-server__find', {}, True),
-                (item('map-server', 'entry'), 'mcp__map-server__find', {}, False), (item('graphify', 'skill', 'cli'), 'Bash', {'command': 'cd x && graphify query "a"'}, True), (item('um', 'cli'), 'PowerShell', {'command': '& "C:/x/um.exe" fal'}, True), (item('ctx7', 'cli'), 'Bash', {'command': 'npx -y ctx7 docs'}, True),
+                (item('map-server', 'entry'), 'mcp__map-server__find', {}, False), (item('graphify', 'skill', 'cli'), 'Bash', {'command': 'cd x && graphify query "a"'}, True), (item('um', 'cli'), 'PowerShell', {'command': '& "C:/x/um.exe" fal'}, True), (item('ctx7', 'cli'), 'Bash', {'command': 'npx -y ctx7 docs'}, True), (item('um', 'cli'), 'Bash', {'command': 'time um fal'}, True), (item('um', 'cli'), 'Bash', {'command': 'A=1 timeout 30 um fal'}, True),
                 (item('graphify', 'cli'), 'Bash', {'command': 'echo graphify'}, False), (item('graphify', 'cli'), 'Bash', {'command': 'cat > a <<E\ngraphify query\nE'}, False), (item('graphify', 'skill'), 'Bash', {'command': 'graphify query'}, False),
                 ({**item('py-lsp', 'plugin'), 'lsp': ['.py', '.c']}, 'LSP', {'operation': 'hover', 'filePath': 'C:\\a b\\x.PY'}, True), ({**item('py-lsp', 'plugin'), 'lsp': ['.py']}, 'LSP', {'filePath': 'x.ts'}, False),
                 ({**item('py-lsp', 'plugin'), 'lsp': ['.py']}, 'Read', {'filePath': 'x.py'}, False), (item('codex', 'plugin'), 'LSP', {'filePath': 'x.py'}, False), ({**item('py-lsp', 'plugin'), 'lsp': ['.py']}, 'LSP', {}, False),
@@ -301,7 +301,7 @@ class RuleTests(unittest.TestCase):
         same = [rules.change(*pair) for pair in (('v = foo(1)', 'v = bar(1)'), ('  return foo(a, b)', '  return bar(a, b)'), ('foo', 'bar'), ('x\nfoo\ny', 'x\nbar\ny'))]
         self.assertEqual([(['foo'], ['bar'])] * 4, same)
         self.assertEqual(([], ['os', 'import']), rules.change('import re', 'import os\nimport re'))
-        for old, new in (('a', 'a'), ('a  b', 'a b'), ('f()', 'f[]'), ('a, b', 'a, b,')):
+        for old, new in (('a', 'a'), ('a  b', 'a b'), ('f()', 'f[]'), ('a, b', 'a, b,'), ('foo(a)', 'foo[a]'), ("x = 'a'", 'x = "a"')):
             self.assertIsNone(rules.change(old, new), (old, new))
 
     def test_files_that_ast_grep_reads(self):
@@ -390,7 +390,7 @@ class RuleTests(unittest.TestCase):
             self.assertEqual(call in yes, rules.does(*call, 'research'), call)
 
     def test_address_without_a_scheme_is_research(self):
-        for url, counts in (('docs.python.org/3', True), ('localhost:3000', False), ('127.0.0.1:80', False), ('back', False)):
+        for url, counts in (('docs.python.org/3', True), ('localhost.example.com/docs', True), ('http://localhost.example.com', True), ('http://[::1]:80/', False), ('localhost:3000', False), ('127.0.0.1:80', False), ('back', False)):
             self.assertEqual(counts, rules.does('mcp__Claude_Browser__navigate', {'url': url}, 'research'), url)
 
     def test_printed_library_source_is_research(self):
@@ -399,16 +399,34 @@ class RuleTests(unittest.TestCase):
                                 ("grep -rn 'inspect.getsource(' .", False), ("python - <<'E'\nt = 'inspect.getsource(x)'\nE", False),
                                 ("python -c 'import inspect, json; print(inspect.getsourcefile(json))'", False)):
             self.assertEqual(counts, rules.does('Bash', {'command': command}, 'research'), command)
+        for folder in ('lib', '.venv/Lib/site-packages'):
+            (self.project / folder).mkdir(parents=True)
+        (self.project / 'lib/helper.py').write_text('x = 1\n', encoding='utf-8')
+        (self.project / '.venv/Lib/site-packages/dep.py').write_text('x = 1\n', encoding='utf-8')
+        for folder, module, counts in (('lib', 'helper', False), ((self.project / 'lib').as_posix(), 'helper', False), ('.venv/Lib/site-packages', 'dep', True), ('a\\0b', 'json', True)):
+            command = f"python -c 'import sys; sys.path.insert(0, \"{folder}\"); import inspect, {module}; print(inspect.getsource({module}))'"
+            self.assertEqual(counts, rules.does('Bash', {'command': command}, 'research', self.project), command)
+
+    def test_time_of_a_record(self):
+        utc = rules.moment(b'{"timestamp": "2027-01-01T13:30:00.250Z"}')
+        self.assertEqual(1798810200250 * 10**6, utc)
+        for text in (b'2027-01-01T20:30:00.250+07:00', b'2027-01-01T08:00:00.250-05:30'):
+            self.assertEqual(utc, rules.moment(b'{"timestamp":"' + text + b'"}'), text)
+        self.assertEqual(0, rules.moment(b'{"timestamp": "soon"}'))
 
     def test_comments_in_every_language(self):
         for name, text in (('a.ts', 'const a = 1 // c\n'), ('b.ts', 'const a = 1 /* c */\n'), ('a.go', 'x := 1 // c\n'), ('a.sql', '-- c\nselect 1;\n'),
                            ('a.lua', 'x = 1 -- c\n'), ('a.css', '/* c */\na{}\n'), ('a.html', '<!-- c -->\n<p></p>\n'), ('a.sh', 'x=1 # c\n'), ('a.yml', 'a: 1 # c\n'),
-                           ('a.bat', 'REM c\n'), ('a.ps1', '<# c #>\n'), ('a.py', '\ufeffx = 2 # c\n'), ('b.py', 'x = (  # c\n'), ('c.py', 'def f():\n    "c"\n')):
+                           ('a.bat', 'REM c\n'), ('a.ps1', '<# c #>\n'), ('a.py', '\ufeffx = 2 # c\n'), ('b.py', 'x = (  # c\n'), ('c.py', 'def f():\n    "c"\n'),
+                           ('a.rb', '=begin\nc\n=end\nx = 1\n'), ('b.rb', 'x = 1 # c\n'), ('a.toml', 's = """\na\n"""\nx = 1 # c\n'), ('b.ps1', '$a = "x `" y" # c\n'),
+                           ('c.ts', 'const s = `${foo /* c */} b`;\n')):
             self.assertTrue(rules.comments(text, rules.language(Path(name))), name)
         for name, text in (('s.ts', 'const u = "http://x.dev/*"\n'), ('s.sh', 'echo "# no" ${#x}\n'), ('s.sql', "select '--no';\n"), ('s.yml', "a: '# no'\n"),
                            ('s.css', 'a{b:url(//x.dev)}\n'), ('s.ps1', '$p = "C:\\dir\\" + "#no"\n'), ('d.ts', 'x() // eslint-disable-line\n'),
                            ('Dockerfile', '# syntax=docker/dockerfile:1\nFROM a\n'), ('b.py', '#!/usr/bin/env python\nx = "# no"\ny = 1  # noqa: E501\n'),
-                           ('c.py', '# /// script\n# dependencies = ["a"]\n# ///\nx = 1\n'), ('d.py', 'x = """\n# Title\n"""\n'), ('e.ps1', '#Requires -Version 5\n$a = 1\n')):
+                           ('c.py', '# /// script\n# dependencies = ["a"]\n# ///\nx = 1\n'), ('d.py', 'x = """\n# Title\n"""\n'), ('e.ps1', '#Requires -Version 5\n$a = 1\n'),
+                           ('a.toml', 's = """\n# no\n"""\n'), ('b.toml', "s = '''\n# no\n'''\n"), ('c.toml', 's = "a \\" # no"\n'), ('f.ps1', '$a = "x `" # no"\n'),
+                           ('t.ts', 'const s = `/* no */ ${"// no"} // no`;\n'), ('t.go', 'x := `${a // no}`\n')):
             self.assertFalse(rules.comments(text, rules.language(Path(name))), name)
 
     def test_what_counts_as_a_test(self):
@@ -418,6 +436,19 @@ class RuleTests(unittest.TestCase):
                                 ('python -m pip install pytest', None), ('uv run pip install pytest', None), ('python -m pytest -q', True), ('uv run --with x pytest', True),
                                 ('coverage run -m pytest', True)):
             self.assertIs(tested, rules.test_result(command, 'fine'), command)
+
+    def test_a_run_where_no_test_passed(self):
+        for command, text, wanted in (
+                ('pytest -q', '1 skipped in 0.12s', False), ('pytest', '===== 2 xfailed in 0.10s =====', False), ('pytest', '3 passed, 1 skipped, 1 xfailed in 1s', True),
+                ('npm test', 'Test Suites: 1 skipped, 0 of 1 total\nTests:       1 skipped, 1 total', False), ('npm test', 'Tests:       1 skipped, 4 passed, 5 total', True),
+                ('npx vitest', ' Test Files  1 skipped (1)\n      Tests  2 skipped (2)', False), ('node --test a.js', '# pass 0\n# fail 0\n# skipped 1', False),
+                ('python -m unittest', 'Ran 1 test in 0.001s\n\nOK (skipped=1)', False), ('python -m unittest', 'Ran 11 tests in 0.001s\n\nOK (skipped=1)', True),
+                ('npm test', '  0 passing (1ms)\n  2 pending', False), ('npm test', '  3 passing (1ms)\n  2 pending', True),
+                ('dotnet test', 'Skipped! - Failed: 0, Passed: 0, Skipped: 1, Total: 1', False), ('dotnet test', 'Passed! - Failed: 0, Passed: 4, Skipped: 1, Total: 5', True)):
+            self.assertIs(wanted, rules.test_result(command, text), text)
+        for ok in (True, False):
+            self.assertIs(False, rules.test_result('npm test', '  1 passing (5ms)\n  1 failing\n', ok))
+        self.assertIs(True, rules.test_result('npm test', '  1 passing (5ms)\n  0 failing\n'))
 
     def test_parallel_tests_count_when_every_suite_passes(self):
         command = ('P="python -I -B"\nfor i in 0 1 2; do $P scripts/test_rules.py > "$O/r$i" 2>&1 & done\n'
@@ -735,10 +766,13 @@ class RuleTests(unittest.TestCase):
                              ('psql "postgres://me:hunter22@x.io/db"', 'hunter22'), ("Set-Content a.txt @'\nhunter22\n'@", 'hunter22'), ('tool --api-key=hunter22', 'hunter22'), ('redis-cli -h x.io -a hunter22 ping', 'hunter22'),
                              ('curl -H "Authorization:Bearer hunter22" https://x.io', 'hunter22'), ('curl --user-agent demo -u me:hunter22 https://x.io', 'hunter22'),
                              ('curl -H "Accept: a; b" -u me:hunter22 https://x.io', 'hunter22'), ('cat <<EOF\n  EOF\nhunter22\nEOF', 'hunter22'),
-                             ('cat <<-EOF\n\t  EOF\nhunter22\n\tEOF', 'hunter22')):
+                             ('cat <<-EOF\n\t  EOF\nhunter22\n\tEOF', 'hunter22'),
+                             ('export AUTHORIZATION=Bearer hunter22', 'hunter22'), ('PROXY_AUTHORIZATION=hunter22 curl x.io', 'hunter22'), ('export AUTH="Basic hunter22"', 'hunter22'),
+                             ('AUTH=Basic hunter22', 'hunter22'), ("h = {'Authorization': 'Bearer hunter22'}", 'hunter22'), ("$h = @{'Authorization' = \"Basic hunter22\"}", 'hunter22'),
+                             ('$h = @{Authorization="Bearer hunter22"}', 'hunter22'), ('curl --oauth2-bearer hunter22 https://x.io', 'hunter22'), ('curl --oauth2-bearer abc https://x.io', 'abc'), ('tool login Bearer hunter22', 'hunter22')):
             self.assertNotIn(secret, rules.hide(text), text)
         for text in ('pytest -q tests/test_token.py', 'python -u run.py', 'git push -u upstream main', 'git add -u src/', 'rg "token" src/', 'git credential fill',
-                     'docker run -p 8080:80 web', 'git log --author=me', 'npm run test -- --max-tokens 5', 'mkdir -p a/b'):
+                     'docker run -p 8080:80 web', 'git log --author=me', 'npm run test -- --max-tokens 5', 'mkdir -p a/b', 'git config author=me', 'rg "Bearer " src/', 'AUTHORITY=x pytest'):
             self.assertEqual(text, rules.hide(text))
         begin = time.perf_counter()
         for text in ('cat <<' + 'A' * 100 + '\n' + '\n' * 7900 + 'A' * 100 + '\n', "<<'E'\n" * 5000, 'curl -u ' * 9000, 'token' * 9000, 'pwd_' * 500, 'pass-' * 400, 'curl "' * 400):
@@ -860,7 +894,7 @@ class RuleTests(unittest.TestCase):
     def test_audit_does_not_name_an_interrupted_request(self):
         mark, ask = '[Request interrupted by user for tool use]', {'event': 'UserPromptSubmit', 'turn': 'a', 'transcript': str(self.log)}
         for row, wanted in (({'type': 'user', 'promptId': 'a', 'message': {'content': [{'type': 'text', 'text': mark}]}}, []), ({'type': 'user', 'promptId': 'a', 'message': {'content': mark}}, []),
-                            ({'type': 'user', 'promptId': 'b', 'message': {'content': mark}}, ['NOSTOP']), ({'type': 'user', 'promptId': 'a', 'message': None, 'x': mark}, ['NOSTOP']),
+                            ({'type': 'user', 'promptId': 'b', 'message': {'content': mark}}, ['NOSTOP']), ({'type': 'user', 'promptId': 'a', 'message': None, 'x': mark}, ['NOSTOP']), ({'type': 'user', 'promptId': 'a', 'message': {'content': 5}, 'x': mark}, ['NOSTOP']),
                             ({'type': 'user', 'promptId': 'a', 'message': {'content': [None, {'type': 'tool_result', 'content': mark}]}}, ['NOSTOP']),
                             ({'type': 'event_msg', 'payload': {'type': 'turn_aborted', 'turn_id': 'a'}}, []), ({'type': 'event_msg', 'payload': {'type': 'turn_aborted', 'turn_id': 'b'}}, ['NOSTOP'])):
             self.log.write_text(json.dumps(row) + '\n', encoding='utf-8')
@@ -1041,6 +1075,13 @@ class RuleTests(unittest.TestCase):
         text = '\n'.join(hook_audit.outcomes(rows, 'codex'))
         self.assertIn('tests: reminded 2, still open after it 0, settled 1, never checked again 1', text)
         self.assertIn('source: reminded 1, still open after it 1, settled 0, never checked again 0', text)
+        crashed = stop('a', [], 'error', error='ValueError at x')
+        for more, wanted in (((), 'settled 0, never checked again 1'), ((stop('a', []),), 'settled 1, never checked again 0')):
+            self.assertIn(wanted, '\n'.join(hook_audit.outcomes([rows[0], crashed, *more], 'codex')))
+
+    def test_a_crash_without_a_folder_is_shown_for_each_project(self):
+        text = self.printed([{'cwd': '', 'error': 'ValueError at x', 'decision': 'error'}], 'my project')
+        self.assertRegex(text, r'(?s)CRASH \(1\).*unknown project')
 
     def test_audit_shows_every_way_through_the_research_gate(self):
         edit = lambda turn, **more: {'agent': 'agy', 'session': 's', 'turn': turn, 'event': 'PreToolUse', 'end': 1, 'decision': 'passed', **more}

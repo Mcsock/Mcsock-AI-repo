@@ -129,7 +129,7 @@ python -X utf8 scripts/hook_audit.py 14 my-project
 | Step | Command | Time |
 |---|---|---|
 | During a change of one or more rules | `python -X utf8 scripts/hook_doctor.py --only GATE-STE STOP-STE` | Approximately 60 seconds or less for one rule |
-| One time after the last change, before a commit | `python -X utf8 scripts/hook_doctor.py` | Approximately 5.5 minutes |
+| One time after the last change, before a commit | `python -X utf8 scripts/hook_doctor.py` | Approximately 7.5 minutes |
 
 - The run without an option does all checks: the cases, the breaks, all Python tests in `scripts/` and `check-icm.ps1`. Do not run a part of it before or after it on the same code. Such a run gives no new information.
 - This run first examines the list of cases, the list of breaks and the documents. If one of them has a defect, it shows the defects after approximately 4 seconds, and the long checks do not start.
@@ -140,7 +140,7 @@ python -X utf8 scripts/hook_audit.py 14 my-project
 - A failure shows the expected result, the actual result, the rule and a command that repeats it.
 - It runs all hook test suites in parallel. The hooks of the tests and breaks run in Python programs that stay open. The hooks of the cases, and the tests that measure time, start as separate programs. [test_claude_hooks.py](../scripts/test_claude_hooks.py) has one or more tests for each code. The Codex and Antigravity suites run the same tests with their own events, commands and tool filters.
 - `LIVE-MATCH` compares the hooks on this computer with the source. `LIVE-TRUST` asks Codex (`codex app-server`) if the six hooks are trusted and on.
-- `SKIP` means that the agent is not on this computer.
+- `SKIP` means that the agent is not on this computer. For a test suite, it means that the suite passed, but some of its tests did not run. The line shows how many.
 - `GAP` means that the constitution has the code, but no hook does it. It is not a pass. The list is `NO_HOOK` in the doctor. When a hook does the code, the doctor reports the old list as a failure. At this time, the list is empty.
 - `WAIT` is only for Codex. It means that the installation is old or that the owner did not approve a hook. Only the owner can correct this. The doctor shows the necessary action. `WAIT` does not change the exit code.
 - The exit code is 0 with no `FAIL` and no `GAP`. It is 1 with a `FAIL`. It is 2 with a `GAP` and no `FAIL`.
@@ -274,7 +274,7 @@ Changes:
 
 Tests and comments:
 - The hook finds a test run by its command name (`pytest`, `npm test`, `go test`, `python test_x.py`). It does not see a custom wrapper, also if the names of test files come after it. The name of a script must contain `test`.
-- A failed run cancels an earlier pass. For parallel suites, the number of passes must be equal to the number of suites. A run that found no test is a failed run.
+- A failed run cancels an earlier pass. For parallel suites, the number of passes must be equal to the number of suites. A run that found no test is a failed run. A run that skipped each test is also a failed run.
 - If the turn deleted code, a new file in the same folder after the test can cause one more reminder about tests.
 - In HTML, Vue and Svelte, the hook reads the code in `<script>` and `<style>`. It does not read the attributes of a tag as code.
 - If another Stop hook (for example `/goal`) continues the work after a reminder, there is no second reminder. The log still shows the open items.

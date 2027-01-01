@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime
 import json
 from pathlib import Path
 import re
@@ -46,11 +46,13 @@ def edit_changes(raw):
 def map_tool(name, args):
     if name == 'write_file' and not args.get('Append'):
         return 'Write', {'file_path': str(args.get('Path') or ''), 'content': str(args.get('Content') or '')}
+    if name == 'write_file':
+        return 'Edit', {'file_path': str(args.get('Path') or ''), 'old_string': '', 'new_string': str(args.get('Content') or '')}
     if name == 'edit_file' and (changes := edit_changes(args.get('Edits'))):
         return 'Edit', {'file_path': str(args.get('Path') or ''), 'old_string': '\n'.join(old or '' for old, _ in changes),
                         'new_string': '\n'.join(new or '' for _, new in changes), 'changes': changes}
-    if name in ('write_file', 'edit_file'):
-        return 'Edit', {'file_path': str(args.get('Path') or ''), 'old_string': args.get('Target'), 'new_string': args.get('Replacement') or args.get('Content')}
+    if name == 'edit_file':
+        return 'Edit', {'file_path': str(args.get('Path') or ''), 'old_string': args.get('Target'), 'new_string': args.get('Replacement')}
     if name == 'run_command':
         return 'Bash', {'command': str(args.get('CommandLine') or '')}
     if name == 'read_file':
@@ -106,8 +108,8 @@ def translate_output(event, out):
 
 
 def written(row):
-    found = re.match(r'([\d-]+T[\d:.]+)Z', str(row.get('created_at')))
-    return int(datetime.fromisoformat(found[1]).replace(tzinfo=timezone.utc).timestamp() + 1) * 10**9 if found else 0
+    found = re.match(r'[\d-]+T[\d:.]+(?:Z|[+-]\d\d:\d\d)', str(row.get('created_at')))
+    return int(datetime.fromisoformat(found[0]).timestamp() + 1) * 10**9 if found else 0
 
 
 def replies(data):

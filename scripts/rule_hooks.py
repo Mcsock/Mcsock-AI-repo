@@ -68,9 +68,12 @@ STYLE_LANG = Pattern(r'''\blang\s*=\s*["']?(?:scss|sass|less)\b''', re.I)
 JS_TYPES = {'', 'module', 'text/javascript', 'application/javascript', 'text/ecmascript', 'application/ecmascript', 'text/typescript', 'application/typescript', 'text/babel', 'text/jsx'}
 SYNTAX = {kind: Pattern(f'{quoted}|(?P<comment>{found})', re.S | re.M | re.I) for kind, quoted, found in (
     ('slash', QUOTED, SLASHES), ('css', QUOTED, r'/\*.*?\*/'), ('scss', QUOTED, SLASHES),
-    ('ps', r'''@(["'])[ \t]*\r?\n.*?(?:^\1@|\Z)|''' + PLAIN, r'<\#.*?\#>|(?<![^\s;])\#[^\n]*'),
+    ('ps', r'''@(["'])[ \t]*\r?\n.*?(?:^\1@|\Z)|"(?:`[^\n]|[^"`\n])*"|'[^'\n]*\'''', r'<\#.*?\#>|(?<![^\s;])\#[^\n]*'),
+    ('toml', r'''"""(?:\\.|[^\\])*?(?:"""|\Z)|\'\'\'.*?(?:\'\'\'|\Z)|"(?:\\.|[^"\\\n])*"|'[^'\n]*\'''', r'(?<![^\s;])\#[^\n]*'),
+    ('rb', PLAIN, r'^=begin\b.*?(?:^=end\b[^\n]*|\Z)|(?<![^\s;])\#[^\n]*'),
     ('hash', PLAIN, r'(?<![^\s;])\#[^\n]*'), ('sql', PLAIN, r'--[^\n]*|/\*.*?\*/'),
     ('lua', PLAIN, r'--\[\[.*?\]\]|--[^\n]*'), ('batch', r'(?!)', r'^[ \t]*(?:@?rem\b|::)[^\n]*'))}
+TEMPLATE = Pattern(r'(?<!\\)\$\{([^{}`]*)\}')
 TEST_RUN = Pattern(r'(?:^|[;&|(\n])[ \t]*+(?:\w+=[^\s;&|(]+\s+)*(?:(?:npx|bunx)\s+|[^|;&(\n]{1,200}?\s(?:run|exec|-m)\s+(?:[^\s;&|(]+\s+){0,6}?)?'
                       r'''["']?(?:[^\s"';&|(]*[\\/])?(?:pytest|unittest|vitest|jest|ctest|rspec|phpunit)\b'''
                       r'|(?:^|[;&|(\n])[^|;&(\n]{0,200}?\b(?:npm|pnpm|yarn|bun|go|cargo|dotnet|mix|flutter|deno|make|mvn|gradle|gradlew)\b[^|;&(\n]*\btest\b'
@@ -82,11 +85,12 @@ LOOP = Pattern(r'\bfor\s+(\w+)\s+in\s([^\n;]{0,400})[;\n]\s*do\b(.*?)\bdone\b', 
 LABEL = Pattern(r'(?m)^\S{1,200}?:[ \t]*(?=(?:Ran \d+ tests?|OK|FAILED|[1-9]\d* (?:passed|failed))\b)')
 TEST_LIST = Pattern(r'(?<![\w./\\-])pip\d?\s+\w|\s--(?:collect-only|co|version|help|list(?:Tests)?)(?![\w-])|\s-h(?![\w-])')
 NOT_A_RUN = Pattern(r'[ \t]*(?:git|printf|pip\d?|write-output|write-host)\b', re.I)
-TEST_FAILED = Pattern(r'(?im)\b[1-9]\d* (?:failed|failures?|errors?(?! of\b))\b|(?<!expected )\b(?:failures|errors)=[1-9]|^[ \t]*(?:--- )?FAIL(?:ED)?\b'
+TEST_FAILED = Pattern(r'(?im)\b[1-9]\d* (?:failed|failing|failures?|errors?(?! of\b))\b|(?<!expected )\b(?:failures|errors)=[1-9]|^[ \t]*(?:--- )?FAIL(?:ED)?\b'
                          r'|\bresult: FAILED\b|^npm (?:ERR!|error)|^(?:[^a-z\s]\s*)?fail [1-9]')
 TEST_EMPTY = Pattern(r'(?im)^Ran 0 tests?\b[^\n]*(?:\s+OK\b)?|\bcollected 0 items\b|^No tests? (?:found|files)|\bno tests ran\b'
                      r'|(?:^ok[ \t]+[^\n]*)?\[no tests? (?:files|to run)\]'
-                     r'|\brunning 0 tests\b|(?:\btest result: ok\.\s+)?\b0 passed\b')
+                     r'|\brunning 0 tests\b|(?:\btest result: ok\.\s+)?\b0 pass(?:ed|ing)?\b|\bpass 0\b'
+                     r'|\b[1-9]\d* (?:skipped|xfailed)\b|^[ \t]*[1-9]\d* pending\b|^Skipped![^\n]*|^Ran (\d+) tests?\b[^\n]*\s+OK \(skipped=\1\)')
 NOT_STARTED = Pattern(r'(?m)^Traceback |command not found|is not recognized')
 TEST_PASSED = Pattern(r'(?im)\b[1-9]\d* (?:tests? )?(?:passed|passing|pass|ok)\b|^[ \t]*OK\b|^ok\s|\btest result: ok\b|^[ \t]*PASS\b|\bpass [1-9]'
                          r'|^[ \t]*Ran [1-9]\d* tests? in [\d.]+s[ \t]+OK\b|\bBUILD SUCCESS|\bPassed!|\bbad 0\b')
@@ -115,8 +119,9 @@ RUNNER = (r"""(?:^|[;&(\n]|\|\||\|[ \t]*xargs(?:\s+-\S+(?:\s+\d+)?)*\s)[ \t]*(?:
           r"""(?:(?:time|timeout\s+\S+|npx(?:\.cmd)?|bunx|uvx|(?:pnpm|yarn|npm|uv|poetry|bun)(?:\s+(?:run|exec|dlx|x))?|(?:python[\d.]*|py)(?:\.exe)?(?=[^\n;|&]*\s-m\s))\s+(?:-\S+\s+(?:[^\s-]\S*\s+)?)*){0,3}"""
           r"""(?:["'](?:[^"'\n]*[\\/])?|[^\s;&|("']*[\\/])?""")
 ONLY_HELP = Pattern(r'\s(?:--?version|--?help|-[hV]|help)(?![\w-])|\s-v\s*$')
-SEARCH = Pattern(CALL + r'''(?:gh(?:\.exe)?\s+(?:search|api\s+\S*(?:search|repos))|yt-dlp|opencli|mcporter|(?:npx\s+)?ctx7
-    |agent-reach(?:\.exe)?\s+(?!doctor|install|-)|(?:curl(?:\.exe)?|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\s[^\n;|&]*https?://(?!localhost|127\.))'''.replace('\n    ', ''), re.I)
+LOCAL = r'(?:localhost|127\.[\d.]+|\[::1\])(?![\w.-])'
+SEARCH = Pattern((CALL + r'''(?:gh(?:\.exe)?\s+(?:search|api\s+\S*(?:search|repos))|yt-dlp|opencli|mcporter|(?:npx\s+)?ctx7
+    |agent-reach(?:\.exe)?\s+(?!doctor|install|-)|(?:curl(?:\.exe)?|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\s[^\n;|&]*https?://(?!''' + LOCAL + '))').replace('\n    ', ''), re.I)
 SHELL_WORD = Pattern(r'''"[^"\n]*"|'[^'\n]*'|[^\s"']+''')
 SOURCE = Pattern(CALL + r'''(?:python[\d.]*|py)(?:\.exe)?["']?\s+(?:-[XW]\s+[^\s-]\S*\s+|-\w+\s+)*-c\s+(?:"([^"]*)"|'([^']*)')''', re.I)
 VALUE = r"""(?:"[^"]*"?|'[^']*'?|[^\s"';&|]+)"""
@@ -125,8 +130,9 @@ SECRETS = [(Pattern('(?i)' + pattern), found) for pattern, found in (
     (r'(://)[^\s/@"\']+@', r'\1***@'),
     (r'(https?://[^\s?"\']*\?)[^\s"\']+', r'\1***'),
     (r'((?:authorization|cookie)\s*:\s*|(?<![\w-])[\w-]*(?:token|api-?key|secret)\s*:\s+)[^"\'\n]+', r'\1***'),
-    (r"""((?<![\w$:./-])[\w$:./-]*(?:token|secret|passw(?:or)?d|pass|pwd|(?:api|access|account|private)[_-]?key|auth|cookie|credentials?)(?![a-z])[\w-]*["']?\s*[:=]\s*)""" + VALUE, r'\1***'),
-    (r'(\s--?[\w-]*(?:token|secret|password|passwd|pwd|api-?key|credential)(?!\w|-stdin)\s+)' + VALUE, r'\1***'),
+    (r"""((?<![\w$:./-])[\w$:./-]*(?:token|secret|passw(?:or)?d|pass|pwd|(?:api|access|account|private)[_-]?key|auth(?:orization)?|cookie|credentials?)(?![a-z])[\w-]*["']?\s*[:=]\s*)(?:(?:basic|bearer|digest|token)\s+)?""" + VALUE, r'\1***'),
+    (r'(\s--?[\w-]*(?:token|secret|password|passwd|pwd|api-?key|credential|bearer)(?!\w|-stdin)\s+)' + VALUE, r'\1***'),
+    (r'(\bbearer\s+)[\w.~+/=-]{6,}', r'\1***'),
     (r'(\bcurl\b' + SAME_COMMAND + r'\s(?:-u\s*|--user[\s=]+))' + VALUE, r'\1***'),
     (r'(\b(?:(?:docker|podman)\s+login|mysql\w*|sshpass)\b' + SAME_COMMAND + r'\s-p\s*)' + VALUE, r'\1***'),
     (r'(\bredis-cli\b' + SAME_COMMAND + r'\s-a\s*)' + VALUE, r'\1***'),
@@ -135,8 +141,8 @@ SECRETS = [(Pattern('(?i)' + pattern), found) for pattern, found in (
     (r'(\bgh\s+secret\s+set\b)[^\n;|]*', r'\1 ***'),
     (r'\b(?:sk-|gh[opsu]_|github_pat_|xox[a-z]-|AKIA|AIza|eyJ)[\w.-]{8,}', '***'),
     (r'\b(?:glpat-[\w.-]{16,}|(?:hf|npm)_[a-zA-Z0-9]{20,}|pypi-[\w.-]{20,}|(?:sk|rk)_(?:live|test)_[a-zA-Z0-9]{16,}|ya29\.[\w.-]{20,}|(?-i:ASIA)[a-zA-Z0-9]{16,})', '***'))]
-OUTSIDE = Pattern(r'https?://(?!localhost|127\.|\[::1\])')
-BARE_ADDRESS = Pattern(r'(?!localhost|127\.)[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)')
+OUTSIDE = Pattern(rf'https?://(?!{LOCAL})')
+BARE_ADDRESS = Pattern(rf'(?!{LOCAL})' + r'[\w-]+(?:\.[\w-]+)+(?:[/:?#]|$)')
 LIBRARY = Pattern(r'[\\/](?:site-packages|node_modules|c?python[\w.-]*[\\/]lib|lib[\\/]python[\d.]+)[\\/]', re.I)
 BOOT = ('import os, sys; path, mode = sys.argv[1:]; found = os.path.isfile(path); sys.path.insert(0, os.path.dirname(path)); '
         'found and __import__("rule_hooks").main(mode)')
@@ -165,7 +171,7 @@ WORD = Pattern(r'[^\W_]+')
 GAP = Pattern(r'[-_ ]{1,3}|[.:]')
 TARGET = Pattern(r'''(?i)(?<![\w-])(?:cho|của|for|of)[ \t]+(?:(?:cái|con|bản|app|the|my|this)[ \t]+){0,2}[`"'“‘*]*\Z''')
 TAG = Pattern(r'<([a-z][\w-]*)[^<>]*>')
-UNTYPED = Pattern(r'```.*?(?:```|\Z)|\[[^\[\]\n]*\]\([^()\n]*\)|https?://\S+', re.S)
+UNTYPED = Pattern(r'(`{3,}|~{3,}).*?(?:\1|\Z)|\[[^\[\]\n]*\]\((?:[^()\n]|\([^()\n]*\))*\)|https?://\S+', re.S)
 TOKEN = Pattern(r'[\w.~$%@:+*/\\#=&?-]+')
 FILE_NAME = Pattern(r'[/\\~].*[/\\]|[^/\\][/\\]|\\|\.[^\W\d]')
 FILE_EXT = (CODE - BARE) | set('htm xhtml md txt json jsonc jsonl xml csv tsv svg png jpg jpeg gif webp ico pdf zip tar gz bz2 xz 7z rar exe dll so dylib bin wasm conf cfg ini env log lock map bak tmp doc docx xls xlsx ppt pptx mp3 mp4 wav woff woff2 ttf otf asp aspx jsp'.split())
@@ -328,11 +334,11 @@ def clean_state():
 
 
 def moment(line):
-    found = re.search(rb'"timestamp":\s*"([\d-]+T[\d:.]+)Z"', line)
+    found = re.search(rb'"timestamp":\s*"([\d-]+T[\d:.]+(?:Z|[+-]\d\d:\d\d))"', line)
     if not found:
         return 0
-    from datetime import datetime, timezone
-    return int(datetime.fromisoformat(found[1].decode()).replace(tzinfo=timezone.utc).timestamp() * 1000) * 1_000_000
+    from datetime import datetime
+    return int(datetime.fromisoformat(found[1].decode()).timestamp() * 1000) * 1_000_000
 
 
 def tail_of(path):
@@ -516,6 +522,8 @@ def inspected(command, cwd):
             tree = ast.parse((double or single).translate(str.maketrans('\x01\x02\x03\x04\x05', SEPARATORS)))
         except (SyntaxError, ValueError, RecursionError):
             continue
+        named = [folder / node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+        own = [path for path in named if Path(os.path.abspath(path)).is_relative_to(os.path.abspath(root)) and not LIBRARY.search(f'{path}/')]
         imports = {}
         for node in tree.body:
             if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -532,7 +540,7 @@ def inspected(command, cwd):
             while isinstance(target, ast.Attribute):
                 target = target.value
             if isinstance(target, ast.Name) and (module := imports.get(target.id)):
-                if not any((base / module).is_dir() or (base / f'{module}.py').is_file() for base in (folder, root, root / 'src')):
+                if not any(os.path.isdir(base / module) or os.path.isfile(base / f'{module}.py') for base in (folder, root, root / 'src', *own)):
                     return True
     return False
 
@@ -814,7 +822,7 @@ def operated(item, tool, given):
     if 'mcp' in kinds and called.startswith(f'mcp__{key}_' if AGENT == 'agy' else f'mcp__{key}__'):
         return True
     return 'cli' in kinds and tool in ('Bash', 'PowerShell') and bool(re.search(
-        CALL + rf'(?:\w+=\S+\s+)*(?:npx(?:\.cmd)?\s+(?:-\S+\s+)*)?{re.escape(name)}(?:\.exe|\.cmd|\.ps1)?(?![\w.-])', prepared(given.get('command')), re.I))
+        CALL + rf'(?:\w+=\S+\s+)*(?:(?:time|timeout\s+\S+)\s+)*(?:npx(?:\.cmd)?\s+(?:-\S+\s+)*)?{re.escape(name)}(?:\.exe|\.cmd|\.ps1)?(?![\w.-])', prepared(given.get('command')), re.I))
 
 
 def above(path, name):
@@ -954,7 +962,8 @@ def change(old, new):
     old, new = old[start:], new[start:]
     end = len(os.path.commonprefix([old[::-1], new[::-1]]))
     found = old[:len(old) - end], new[:len(new) - end]
-    return found if any(re.match(r'\w', word) for side in found for word in side) else None
+    before, after = ([word for word in side if re.match(r'\w', word)] for side in found)
+    return found if before != after else None
 
 
 def upstream(path):
@@ -1220,12 +1229,14 @@ def comments(text, ext):
                     if mime in JS_TYPES:
                         found.update(comments(body, 'js'))
         return found
-    kinds = {'ps': {'ps1', 'psm1'}, 'hash': HASH - {'ps1', 'psm1'}, 'slash': SLASH, 'batch': BATCH}
+    kinds = {'ps': {'ps1', 'psm1'}, 'hash': HASH - {'ps1', 'psm1', 'toml', 'rb'}, 'slash': SLASH, 'batch': BATCH}
     kind = next((kind for kind, members in kinds.items() if ext in members), ext if ext in SYNTAX else None)
     if not kind:
         return Counter()
     found = [match['comment'].strip() for match in SYNTAX[kind].finditer(text) if match['comment']]
-    keep = KEEP_HASH if kind in ('hash', 'ps') else KEEP_SLASH
+    if ext in LANGUAGES['tsc'][1]:
+        found += [line for match in SYNTAX[kind].finditer(text) if match[0][0] == '`' for code in TEMPLATE.findall(match[0]) for line in comments(code, ext).elements()]
+    keep = KEEP_HASH if kind in ('hash', 'ps', 'toml', 'rb') else KEEP_SLASH
     return Counter(comment for comment in found if not keep.match(comment))
 
 

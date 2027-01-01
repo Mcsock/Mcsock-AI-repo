@@ -222,6 +222,23 @@ class DoctorTests(unittest.TestCase):
         self.assertIn('does not fit', old[3])
         self.assertEqual([], [*(self.root / 'prove').iterdir()])
 
+    def test_a_break_that_ends_the_hook_is_a_failure(self):
+        for start in ('os._exit(3)', 'raise SystemExit(1)'):
+            row = ('gate_ste_added_text',), 'rule_hooks.py', 'def answer(agent, handle, event=None, version=None):\n', f'def answer(agent, handle, event=None, version=None):\n    {start}\n', ('claude',)
+            for fast in (False, True):
+                with self.mode(fast), patch.object(doctor, 'BREAKS', [row]):
+                    found = doctor.prove(self.root / 'prove')
+                self.assertEqual(['FAIL'], [status for status, *_ in found], (start, fast))
+                self.assertIn('stops the hook', found[0][3])
+
+    def test_a_skipped_test_is_shown(self):
+        text = 'import unittest\nclass T(unittest.TestCase):\n    @unittest.skip("no")\n    def test_a(self): pass\n    def test_b(self): pass\nunittest.main()\n'
+        (self.root / 'sample.py').write_text(text, encoding='utf-8')
+        with patch.object(doctor, 'HERE', self.root):
+            self.assertEqual('1 skipped', doctor.run_program('sample.py'))
+            self.assertEqual('1 skipped', doctor.run_tests('sample.py', ['T.test_a', 'T.test_b']))
+            self.assertIsNone(doctor.run_tests('sample.py', ['T.test_b']))
+
     def test_a_break_in_the_shared_code_plays_for_one_agent(self):
         shared, own, moved = 'gate_ste_added_text', 'gate_ste_added_text', 'gate_icm_moved_file'
         self.assertNotIn('claude', doctor.CASES[moved][2])
@@ -421,13 +438,13 @@ class DoctorTests(unittest.TestCase):
     def test_fast_mode_keeps_the_events_apart(self):
         script = self.root / 'my hook.py'
         script.write_text('import os, sys, time\nfrom pathlib import Path\nprint(os.environ.get("MARK"), Path.cwd().name, sys.argv[1:], hasattr(os, "left"), "rule_hooks" in sys.modules, sys.stdin.read())\n'
-                          'sys.modules["rule_hooks"] = os.left = 1\ndel os.left\nask = os.environ.get("MARK")\nif ask == "stop":\n    sys.exit("no")\nif ask == "crash":\n    1 / 0\nif ask == "code":\n    sys.exit(3)\n'
+                          'sys.modules["rule_hooks"] = os.left = 1\ndel os.left\nask = os.environ.get("MARK")\nif ask == "stop":\n    sys.exit("no")\nif ask == "crash":\n    1 / 0\nif ask == "code":\n    sys.exit(3)\nif ask in ("end 0", "end 3"):\n    os._exit(int(ask[-1]))\n'
                           'if ask == "wait":\n    time.sleep(60)\n', encoding='utf-8')
         item = {'command': f'"{Path(sys.executable).as_posix()}" -I -X utf8 "{script.as_posix()}" run', 'timeout': 5}
         usual = {key: value for key, value in doctor.os.environ.items() if key != 'MARK'}
         for name in ('a', 'b'):
             (self.root / name).mkdir()
-        for mark, folder in (('x', 'a'), (None, 'b'), ('stop', 'a'), ('crash', 'b'), ('code', 'a'), ('é', 'b')):
+        for mark, folder in (('x', 'a'), (None, 'b'), ('stop', 'a'), ('crash', 'b'), ('code', 'a'), ('end 0', 'b'), ('end 3', 'a'), ('é', 'b')):
             given = item, 'giỏ'.encode(), {**usual, **({'MARK': mark} if mark else {})}, self.root / folder
             with self.mode(False):
                 real = doctor.execute(*given)

@@ -68,6 +68,27 @@ class DshHooksTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertIn('Research comes before code', json.dumps(self.hook('PreToolUse', tool_name=name, tool_input=given)))
 
+    def test_only_a_finished_command_is_a_success(self):
+        program = ('import json, sys; sys.path.insert(0, sys.argv[1]); import dsh_hooks, codex_hooks; '
+                   'print(json.dumps([codex_hooks.success(dsh_hooks.translate({"tool_name": "bash", "tool_input": {}, "tool_response": text})["tool_response"]) for text in json.load(sys.stdin)]))')
+        good = ('ok', '(no output)', 'the log says [exit code: 1]\n3 passed', '[killed by signal: SIGTERM]\n3 passed')
+        bad = ('x\n[exit code: 2]', '[exit code: 0]\n[exit code: 3]\n', '(no output)\n[timed out after 30000ms]\n[killed by signal: SIGTERM]', 'x\n[timed out after 5ms]',
+               'x\n[stopped: the user stopped it]', '[still running after 9000ms; moved to background job j1]', 'Error: no shell')
+        done = subprocess.run([sys.executable, '-I', '-B', '-c', program, str(SCRIPT.parent)], input=json.dumps(good + bad), capture_output=True, text=True, timeout=60, check=True)
+        self.assertEqual([True] * len(good) + [False] * len(bad), json.loads(done.stdout))
+
+    @unittest.skipUnless(os.name == 'nt', 'DSH uses PowerShell only on Windows')
+    def test_installed_command_starts_from_a_folder_with_a_space(self):
+        shim, script = self.home / 'py dir/run py.cmd', self.home / 'script dir/echo args.py'
+        for path, text in ((shim, f'@"{Path(sys.executable).as_posix()}" %*\r\n'), (script, 'print("started")\n')):
+            path.parent.mkdir()
+            path.write_text(text, encoding='utf-8')
+        program = 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import dsh_hooks; print(dsh_hooks.command_line(*map(Path, sys.argv[2:])))'
+        made = lambda *paths: subprocess.run([sys.executable, '-I', '-B', '-c', program, str(SCRIPT.parent), *map(str, paths)], capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+        done = subprocess.run(['powershell', '-NoProfile', '-Command', made(shim, script)], capture_output=True, text=True, timeout=60)
+        self.assertEqual((0, 'started'), (done.returncode, done.stdout.strip()), done.stderr)
+        self.assertEqual('C:/py/python.exe -I -B -X utf8 C:/a/b.py', made('C:/py/python.exe', 'C:/a/b.py'))
+
     def test_session_start_gives_the_rules(self):
         self.assertIn('Research before code', self.hook('SessionStart', source='startup')['hookSpecificOutput']['additionalContext'])
 

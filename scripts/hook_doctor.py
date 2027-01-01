@@ -146,14 +146,16 @@ def warm(words, payload, env, cwd, limit):
     except IndexError:
         server = subprocess.Popen([sys.executable, '-I', '-S', '-X', 'utf8', str(Path(__file__).resolve()), '--serve'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     assert server.stdin and server.stdout
-    timer = threading.Timer(limit, server.kill)
+    timer, begun = threading.Timer(limit, server.kill), time.perf_counter()
     timer.start()
     try:
         server.stdin.write(json.dumps([words, payload.decode('latin-1'), env, str(cwd)]).encode() + b'\n')
         server.stdin.flush()
         code, out, err = json.loads(server.stdout.readline())
     except (OSError, ValueError):
-        server.kill()
+        code = server.wait()
+        if time.perf_counter() - begun < limit:
+            return subprocess.CompletedProcess(words, code, b'', b'')
         raise subprocess.TimeoutExpired(words, limit) from None
     finally:
         timer.cancel()
@@ -1962,6 +1964,8 @@ def gate_pattern_other_changes(a):
         a.put(f'{name}.py', 'f()\n')
         a.put(f'{name}.ps1', 'foo 1\n')
         passes(a.send(a.changing(f'{name}.py', 'f()', 'f[]')))
+        a.put(f'{name}.py', 'f(x)\n')
+        passes(a.send(a.changing(f'{name}.py', 'f(x)', 'f[x]')))
         passes(a.send(a.changing(f'{name}.ps1', 'foo 1', 'bar 1')))
         if a.box.agent != 'codex':
             passes(a.ask_write(f'{name}.py', 'g()\n'))
@@ -2339,6 +2343,16 @@ def gate_pattern_edits_list(a):
         refused(said, 'ast-grep') if name == 'three.py' else passes(said)
 
 
+@case(NEEDS_PATTERN, agents=('agy',), home='tools')
+def gate_pattern_appended_text(a):
+    ready(a)
+    a.knows()
+    for name in ('one.py', 'two.py', 'three.py'):
+        a.put(name, 'x = 1\n')
+        said = a.send(('write_file', {'Path': str(a.project / name), 'Content': 'foo(1)\n', 'Append': True}))
+        refused(said, 'ast-grep') if name == 'three.py' else passes(said)
+
+
 @case('The hook MUST give one line for each item that exists')
 def start_notes_from_subfolder(a):
     for name, text in (('.specify/feature.json', '{}'), ('PROGRESS.md', 'x'), ('DESIGN.md', 'x'), ('graphify-out/graph.json', '{}'), ('specs/001-demo/tasks.md', '- [ ] T001 Write the guide\n')):
@@ -2450,11 +2464,21 @@ def stop_test_no_test_ran(a):
     a.prepares()
     lost = []
     for number, (command, output) in enumerate((('python -m unittest', 'Ran 0 tests in 0.000s\n\nOK'), ('go test ./...', '?   \texample.com/pkg\t[no test files]'),
+                                                ('pytest -q', '1 skipped in 0.12s'), ('python -m unittest', 'Ran 1 test in 0.001s\n\nOK (skipped=1)'),
                                                 ('cargo test', '\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s'))):
         next_code(a, 'a.py', f'x = {number + 2}\n')
         a.finish(*a.shelling(command), output, True)
         lost += [] if a.end() else [command]
     assert not lost, f'a run without a test counts as a pass: {lost}'
+
+
+@case(UNTESTED)
+def stop_test_failing_after_pass(a):
+    a.prepares()
+    next_code(a, 'a.py', 'x = 2\n')
+    a.tested()
+    a.finish(*a.shelling('npm test'), ('Process exited with code 1\n' if a.box.agent == 'codex' else '') + '  1 passing (5ms)\n  1 failing\n', False)
+    reminded(a.end(), 'test')
 
 
 @case(UNTESTED)
@@ -2507,6 +2531,16 @@ def stop_comment_html_script_comment(a):
 
 
 @case(COMMENTED)
+def stop_comment_toml_text(a):
+    silent(comments_in(a, 'a.toml', 'x = 1 # first\n', 's = """\n# Title\n"""\n'))
+
+
+@case(COMMENTED)
+def stop_comment_ruby_block(a):
+    reminded(comments_in(a, 'a.rb', 'x = 1 # first\n', '=begin\nnew comment\n=end\nx = 1\n'), 'comment')
+
+
+@case(COMMENTED)
 def stop_comment_html_quoted_marker(a):
     silent(comments_in(a, 'page.html', '<!-- new comment -->\n<p>Hi</p>\n', '<script>\nconst s = "<!-- marker -->";\n</script>\n'))
 
@@ -2550,6 +2584,15 @@ def safe_log_hides_tokens(a):
     assert not shown, f'the log shows tokens that start with {shown}'
 
 
+@case(HIDDEN, agents=('codex', 'agy'))
+def safe_log_hides_authorization(a):
+    word = 'Tr0ub4dorHorse99'
+    for command in (f'export AUTHORIZATION={word}', f'export AUTHORIZATION=Bearer {word}', f'curl --oauth2-bearer {word} https://example.com', f"run --headers '{{\"Authorization\": \"Basic {word}\"}}'"):
+        a.finish(*a.shelling(command), 'x', True)
+        assert word not in log_text(a), f'the log shows the value of: {command.replace(word, "***")}'
+    assert 'curl --oauth2-bearer ***' in log_text(a), 'the case is wrong: no command in the log'
+
+
 def rules():
     text = CONSTITUTION.read_text(encoding='utf-8')
     owner, found = '', []
@@ -2590,6 +2633,9 @@ def copy_hooks(target, source=HERE):
     target.mkdir(parents=True)
     for name in HOOKS:
         shutil.copy(source / name, target)
+
+
+ENDED = 'the hook ended with an error'
 
 
 class NotInstalled(Exception):
@@ -2646,6 +2692,8 @@ def play(name, agent, homes, tell=None):
         status, detail = 'GAP' if code_of(name) in NO_HOOK else 'FAIL', str(error)
     except Exception as error:
         status, detail = 'FAIL', f'{type(error).__name__}: {error}'
+    if status == 'FAIL' and a and (ended := next((text for text in a.problems if re.search(r': exit [1-9]', text)), '')):
+        detail = f'{ENDED}: {ended}. {detail}'
     if status == 'PASS' and code_of(name) in NO_HOOK:
         status, detail = 'FAIL', f'a hook now obeys {code_of(name)}: remove it from NO_HOOK in scripts/hook_doctor.py'
     if tell and a:
@@ -2781,7 +2829,14 @@ BREAKS = [
     (('gate_pattern_one_file',), CORE, "rules.digest(f'{path}|{old}')", "rules.digest(f'{path}')"),
     (('gate_pattern_one_file',), RULES, 'found = old[:len(old) - end], new[:len(new) - end]', 'found = old, new'),
     (('gate_pattern_one_patch',), CORE, "in given.get('changes') or [", 'in [', ('codex',)),
-    (('gate_pattern_other_changes',), RULES, "return found if any(re.match(r'\\w', word) for side in found for word in side) else None", 'return found'),
+    (('gate_pattern_other_changes',), RULES, 'return found if before != after else None', 'return found'),
+    (('gate_pattern_other_changes',), RULES, 'return found if before != after else None', 'return found if before or after else None'),
+    (('gate_pattern_appended_text',), AGY, "'old_string': '', 'new_string'", "'old_string': None, 'new_string'"),
+    (('stop_test_failing_after_pass',), RULES, '(?:failed|failing|failures?', '(?:failed|failures?'),
+    (('stop_test_no_test_ran',), RULES, '(?:skipped|xfailed)', '(?:xfailed)'),
+    (('stop_test_no_test_ran',), RULES, r'OK \(skipped=\1\)', r'OK \(skipped=no\)'),
+    (('stop_comment_toml_text', 'stop_comment_ruby_block'), RULES, "HASH - {'ps1', 'psm1', 'toml', 'rb'}, 'slash'", "HASH - {'ps1', 'psm1'}, 'slash'"),
+    (('safe_log_hides_authorization',), RULES, 'auth(?:orization)?|cookie|credentials?)(?![a-z])', 'auth|cookie|credentials?)(?![a-z])'),
     (('gate_pattern_other_changes',), RULES, 'return is_code(path) and language(path) not in UNREAD', 'return is_code(path)'),
     (('stop_language_no_use',), CORE, 'left.update(language_problems(data, root, code))', 'pass'),
     (('stop_language_run_from_claude',), AGY, 'rules.tool_of = rules.grepped = lambda path: None', 'pass'),
@@ -2807,7 +2862,7 @@ BREAKS = [
     (('safe_log_content',), RULES, 'def hide(text):\n', 'def hide(text):\n    return text\n', ('codex', 'agy')),
     (('safe_log_failed_write',), RULES, 'LOST[session] = error', 'return'),
     (('safe_log_failed_write',), RULES, 'set_mark(told)', 'pass'),
-    (('gate_research_inspect_project',), RULES, 'if not any((base / module).is_dir()', 'if True or not any((base / module).is_dir()'),
+    (('gate_research_inspect_project',), RULES, 'if not any(os.path.isdir(base / module)', 'if True or not any(os.path.isdir(base / module)'),
     (('gate_research_path_in_search_term',), CORE, 'pattern = search', 'pattern = False'),
     (('gate_research_printed_example',), RULES, 'SEARCH.search(command)', "SEARCH.search(str(given.get('command', '')))"),
     (('gate_research_http_error',), CORE, 'not http_error(text) and looked_up(', 'looked_up('),
@@ -2839,7 +2894,7 @@ BREAKS = [
      "others = [name for name in state[1] if not rules.watched(root, name) and (turn['files'].get(name) or [0])[0] != rules.stamp(root / name)]"),
     (('stop_icm_uppercase_extension',), CORE, "Path(name).suffix.lower() in ('.md', '.json')", "Path(name).suffix in ('.md', '.json')"),
     (('stop_silent_same_text_in_changed_file',), CORE, 'or hashed < 200)', ')'),
-    (('stop_comment_powershell_herestring',), RULES, "('ps', r'''@([\"'])[ \\t]*\\r?\\n.*?(?:^\\1@|\\Z)|''' + PLAIN,", "('ps', PLAIN,"),
+    (('stop_comment_powershell_herestring',), RULES, "('ps', r'''@([\"'])[ \\t]*\\r?\\n.*?(?:^\\1@|\\Z)|", "('ps', r'''"),
     (('stop_comment_html_script_comment',), RULES, "if mime in JS_TYPES:\n                        found.update(comments(body, 'js'))", 'pass'),
     (('stop_comment_html_quoted_marker',), RULES, r'<(?P<tag>script|style)\b(?P<attrs>[^>]*)>(?P<body>.*?)(?:</(?P=tag)\s*>|\Z)|', ''),
     (('stop_comment_slash_after_colon',), RULES, r"SLASHES = r'(?:(?<![:\\(])|(?<=[:(])(?=//(?:[ \t]|$))|(?<![a-zA-Z]:)(?<=:))//[^\n]*|/\*.*?\*/'", r"SLASHES = r'(?<![:\\(])//[^\n]*|/\*.*?\*/'"),
@@ -2916,6 +2971,8 @@ def breaks(folder, rules=None):
                 status, code, _, detail = play(name, agent, homes)
                 if f'{name}: {NotInstalled.__name__}: ' in detail:
                     return [('FAIL', code, agent, f'this break stops the installation: {label}')]
+                if f'{name}: {ENDED}: ' in detail:
+                    return [('FAIL', code, agent, f'this break stops the hook: {label}')]
                 rows.append(('PASS', code, agent, '') if status == 'FAIL' else ('FAIL', code, agent, f'{name} does not find this break: {label}'))
         errors = {row['error'] for log in homes.folder.rglob('mcsock-agent/log') for row in hook_audit.load(log)[0] if row.get('error')}
         return [('FAIL', code_of(names[0]), played, f'this break stops the hook with {min(errors)}: {label}')] if errors else rows
@@ -3015,12 +3072,18 @@ def compare_events(folder):
     return results
 
 
+def skipped(text):
+    found = re.search(r'(?m)^OK \(.*?skipped=(\d+)', text)
+    return f'{found[1]} skipped' if found else None
+
+
 def run_program(name):
     start = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File'] if name.endswith('.ps1') else [sys.executable, '-I', '-B', '-X', 'utf8']
     done = subprocess.run([*start, str(HERE / name)], capture_output=True, text=True, env={key: value for key, value in os.environ.items() if not key.upper().startswith('GIT_')},
                           encoding='utf-8', errors='replace', timeout=300)
     ran = name.endswith('.ps1') or re.search(r'(?m)^Ran [1-9]\d* tests?|^hook stress: [1-9]', done.stdout + done.stderr)
     assert done.returncode == 0 and ran, f'{(done.stdout + done.stderr).strip()[-3000:]}: run scripts/{name}'
+    return skipped(done.stderr)
 
 
 def programs():
@@ -3035,6 +3098,7 @@ def run_tests(script, names, measured=False):
     failed = re.findall(r'(?m)^(?:FAIL|ERROR): \w+ \((?:__main__\.)?([\w.]+)\)', done.stderr)
     assert done.returncode == 0 and ran and int(ran[1]), f'{len(failed)} failed {"" if failed else done.stderr[-300:]}: run python -X utf8 scripts/{script} {" ".join(failed)}'
     assert int(ran[1]) == len(names), f'{ran[1]} of {len(names)} tests ran'
+    return skipped(done.stderr)
 
 
 def coverage(script):

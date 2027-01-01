@@ -52,7 +52,7 @@ def homes(name):
 
 @cache
 def project_of(cwd):
-    return (rules.project_root(Path(cwd or '.')) or Path(cwd or '.')).as_posix()
+    return (rules.project_root(Path(cwd)) or Path(cwd)).as_posix() if cwd else 'unknown project'
 
 
 def tool_calls(transcript):
@@ -134,7 +134,7 @@ def unlogged(rows, agent, first, last):
     sessions, total, missed, found = 0, 0, 0, []
 
     def report(kind, when, session, cwd, detail):
-        found.append(({'id': '-', 't': when, 'agent': agent, 'session': session, 'project': project_of(cwd) if cwd else 'unknown project'}, kind, detail))
+        found.append(({'id': '-', 't': when, 'agent': agent, 'session': session, 'project': project_of(cwd)}, kind, detail))
 
     for session, cwd, began, edits in {'claude': claude_edits, 'codex': codex_edits, 'agy': agy_edits}[agent](first):
         shown |= {session} if edits else set()
@@ -171,7 +171,7 @@ def plain(path):
 def interrupted(log, turn):
     for row, _ in records(log, b'[Request interrupted by user'):
         said = row['message'].get('content') if isinstance(row.get('message'), dict) else None
-        texts = [said] if isinstance(said, str) else [part.get('text') for part in said or [] if isinstance(part, dict)]
+        texts = [said] if isinstance(said, str) else [part.get('text') for part in (said if isinstance(said, list) else []) if isinstance(part, dict)]
         if row.get('promptId') == turn and any(str(text).startswith('[Request interrupted by user') for text in texts):
             return True
     return any(isinstance(row.get('payload'), dict) and (row['payload'].get('type'), row['payload'].get('turn_id')) == ('turn_aborted', turn) for row, _ in records(log, b'"turn_aborted"'))
@@ -229,7 +229,7 @@ def outcomes(rows, agent):
     reminded, still, settled, gate, held, refused = Counter(), Counter(), Counter(), Counter(), {}, set()
     for row in (row for row in rows if row.get('agent') == agent):
         turn = row.get('session'), row.get('turn')
-        if row['event'] == 'Stop' and 'files' in row:
+        if row['event'] == 'Stop' and 'files' in row and row.get('decision') != 'error':
             if row.get('decision') == 'reminded':
                 held[turn] = row.get('left') or []
                 reminded.update(held[turn])
@@ -274,7 +274,7 @@ def main(days=14, wanted=''):
     print('', *(line for agent in ('claude', 'codex', 'agy') for line in outcomes(rows, agent)), sep='\n')
     found = defaultdict(list)
     for row, kind, detail in suspects(recent):
-        if wanted.lower() in row['project'].lower():
+        if wanted.lower() in row['project'].lower() or row['project'] == 'unknown project':
             found[kind].append((row, detail))
     print('\nEdits in the session records of each agent, compared with the log:')
     for agent in ('claude', 'codex', 'agy'):

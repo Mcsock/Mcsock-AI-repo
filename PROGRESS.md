@@ -3,6 +3,15 @@
 This file tells the current state of the work. Replace old text. Do not add a history. The history to 2026-12-27 is in Git: `git show 918ac10bb:PROGRESS.md`.
 
 ## Verified
+- DeepSeek Harness made an audit of the hooks on 2027-01-01, and Claude compared each finding with the code.
+  - The 16 main findings are closed. Finding 8 was half correct: the constitution requires the `WAIT` status of Codex, thus that part did not change.
+  - Six of the ten small findings have a correction. The other four did not change.
+  - Each correction in the hook code has a test or a case of the doctor.
+  - The doctor did not fail for a break that only stops the hook. It now shows `FAIL` for such a break, also in its fast mode.
+  - The export of `sync-personal-config.ps1` now hides secrets by key name, flag, URL, header and token prefix. The export of the current templates did not change.
+  - `optimize-agent-budget.ps1` now moves a removed skill folder to `skills-removed`. Before, it deleted the folder.
+  - The complete doctor on the final code gives 827 passed, 0 failed, 5 skipped and 1 that waits for the owner (Codex). It takes 458 seconds.
+  - The old code and the new code gave the same answer for 4,256 of 4,258 recorded calls. The two differences are changes of only punctuation.
 - All 37 vendored repos were synced on 2027-01-01 (commit `13c64d4e7`), and 23 of them changed. The installed skills are equal to the repo (0 differences). `graphify` on this PC is 0.9.139.
 - A line `Nguồn cũ:` that names only files of the project itself does not count as research now (2026-12-31). Before, the hook accepted such a file if its name was in the output of an earlier search. In 18 real lines, the hook now refuses the 7 lines that name only files of the project.
 - The hooks and their checks are faster ([spec 012](specs/012-faster-checks/spec.md), 2026-12-31). The complete doctor gives 664 passed, 0 failed and 1 that waits for the owner (Codex). The answers for the recorded sessions of Claude Code are equal ([all numbers](specs/012-faster-checks/research.md#results)).
@@ -75,6 +84,8 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - The hook log and its audit are correct ([spec 007](specs/007-correct-hook-log/spec.md), constitution 9.0.0). A refusal names each missing step, and the audit counts each step. LOOP counts each step separately. The audit finds a missing SessionStart (`NOSTART`) and a request without a Stop (`NOSTOP`). It also reads `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. If the hook cannot write the log, it tells the user one time for each session. No rule changed its decision. Old log files stay readable. On the real log, the counts are equal to a direct count of the log lines.
 
 ## Open uncertainties
+- The comparison of recorded calls had a time limit. Thus it does not include all sessions.
+- Nobody saw the corrections of 2027-01-01 in a real session of Codex, Antigravity or DeepSeek Harness. Simulated events cover them.
 - Nobody marked the 11 items of [the checklist](specs/013-fix-stress-defects/checklists/decisions.md) for the requirements of spec 013. They are for a reviewer.
 - The corrections of spec 013 were tested with simulated events and recorded sessions. Only Claude Code used them in a real session.
 - The time of the checks for one piece of hook work is an estimate of 11 minutes for one rule. No such work happened after spec 011.
@@ -113,7 +124,7 @@ This file tells the current state of the work. Replace old text. Do not add a hi
 - Agent Doctor and `sync-personal-config.ps1` use only the usual config folders.
 
 ## Next actions
-- The owner approves the six hooks in `/hooks` of Codex. The current copy is installed, but Codex does not run a hook before the approval.
+- Codex still uses an older copy of the hooks. Run `python -I -B -X utf8 scripts/codex_hooks.py install`. Then the owner approves the six hooks in `/hooks` of Codex.
 0. After a pull of spec 010 on another computer, run `scripts/agent-doctor.ps1 -Sync -Install`. It installs the six new skills.
 1. Do the steps "Real session" of [the quickstart](specs/002-load-named-skills/quickstart.md) for each agent.
 2. From 2027-01-03, run `python -X utf8 scripts/hook_audit.py 7`. Make sure that the data is complete. Then read the reminders of each rule. Remove a rule if more than half of its reminders are wrong.

@@ -384,6 +384,7 @@ def safe_log_hides_passwords(a):
                     f"""curl -d '{{"password": "{word}"}}' https://example.com""", f'curl "https://example.com/?api_key={word}"', f'redis-cli -a {word} ping', f'export CLIENT_SECRET="{word}"'):
         a.finish(*a.shelling(command), 'x', True)
         assert word not in log_text(a), f'the log shows the password of: {command.replace(word, "***")}'
+    assert 'redis-cli -a *** ping' in log_text(a), 'the case is wrong: no command in the log'
 
 
 @case('Quoted comments, file content and chat content MUST NOT go into the log')

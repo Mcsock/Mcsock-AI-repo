@@ -93,7 +93,7 @@ def problems(root, docs):
             if path not in known:
                 known[path] = anchors(read(path))
             if unquote(anchor) not in known[path]:
-                yield f'{Path(doc).resolve().relative_to(root).as_posix()}: no heading for {target}#{anchor}'
+                yield f'{(root / doc).resolve().relative_to(root).as_posix()}: no heading for {target}#{anchor}'
 
     for shelf in SHELVES:
         contract = f'{shelf}/CONTEXT.md'

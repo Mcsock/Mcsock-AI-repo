@@ -4,10 +4,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agy_hooks
+import claude_hooks as lean
 import hook_doctor as doctor
+import rule_hooks as rules
 import test_claude_hooks as base
 import test_codex_hooks as codex
 
@@ -170,6 +173,24 @@ class AgyOnlyTests(unittest.TestCase):
         for more, passes in (({}, True), ({'Append': True}, False)):
             said = a.ask('write_file', {'Path': str(a.project / 'notes.md'), 'Content': 'Old text.\n', **more})
             self.assertEqual(passes, said is None, more)
+
+    def test_the_same_text_at_the_end_of_three_files(self):
+        calls = [agy_hooks.map_tool('write_file', {'Path': name, 'Append': True, 'Content': 'foo(1)\n'})[1] for name in ('b.py', 'b.py', 'c.py', 'd.py')]
+        with tempfile.TemporaryDirectory() as folder, patch.object(rules, 'STATE', Path(folder) / 'state'), patch.object(rules, 'scratch', lambda path: False):
+            found = []
+            for given in calls:
+                path = Path(folder) / given['file_path']
+                path.write_text('x = 1\n', encoding='utf-8')
+                file, fresh, third = lean.repeated({'session_id': 's'}, [(path, given)])
+                found.append(third)
+                for row in fresh:
+                    file.parent.mkdir(exist_ok=True)
+                    rules.append(file, row)
+        self.assertEqual([False, False, False, True], found)
+
+    def test_time_of_a_reply(self):
+        utc = agy_hooks.written({'created_at': '2027-01-01T13:30:00Z'})
+        self.assertEqual((1798810201 * 10**9, utc, 0), (utc, agy_hooks.written({'created_at': '2027-01-01T20:30:00+07:00'}), agy_hooks.written({})))
 
     def test_only_a_finished_turn_is_checked(self):
         a = self.player()
